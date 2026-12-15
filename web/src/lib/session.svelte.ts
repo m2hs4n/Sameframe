@@ -1,0 +1,115 @@
+import { goto } from '$app/navigation';
+import { ApiError, setUnauthorizedHandler } from './api/client';
+import * as auth from './api/auth';
+import { events } from './api/events';
+import type { CapabilityFlag, User } from './api/types';
+
+/**
+ * The signed-in user.
+ *
+ * - `session.user`     current user (null when signed out / unknown)
+ * - `session.ensure()` loads `/auth/me` once (cached); used by route guards
+ * - `session.can(cap)` capability check; admins can do everything
+ * - `session.signOut()`
+ */
+
+export type Capability = 'createRooms' | 'upload' | 'download' | 'manageLibrary' | 'admin';
+
+const FLAG: Record<Exclude<Capability, 'admin'>, CapabilityFlag> = {
+	createRooms: 'canCreateRooms',
+	upload: 'canUpload',
+	download: 'canDownload',
+	manageLibrary: 'canManageLibrary'
+};
+
+/** Pure capability check, usable with any User (e.g. rows in the admin table). */
+export function userCan(user: User | null | undefined, cap: Capability): boolean {
+	if (!user || user.disabled) return false;
+	if (user.role === 'admin') return true;
+	if (cap === 'admin') return false;
+	return user[FLAG[cap]];
+}
+
+/** Paths that must never redirect to /login on a 401. */
+function isPublicPath(path: string) {
+	return path === '/login' || path.startsWith('/invite/');
+}
+
+export function loginUrl(next?: string): string {
+	const here = next ?? location.pathname + location.search + location.hash;
+	return here && here !== '/' && !isPublicPath(location.pathname)
+		? `/login?next=${encodeURIComponent(here)}`
+		: '/login';
+}
+
+class Session {
+	user = $state<User | null>(null);
+	/** 'unknown' until the first /auth/me answer. */
+	status = $state<'unknown' | 'signed-in' | 'signed-out'>('unknown');
+	#pending: Promise<User | null> | null = null;
+
+	get isAdmin(): boolean {
+		return this.user?.role === 'admin';
+	}
+
+	can(cap: Capability): boolean {
+		return userCan(this.user, cap);
+	}
+
+	/** Resolves with the current user, loading it once. Network errors propagate. */
+	ensure(): Promise<User | null> {
+		if (this.status !== 'unknown') return Promise.resolve(this.user);
+		this.#pending ??= auth
+			.me()
+			.then((u) => {
+				this.set(u);
+				return u;
+			})
+			.catch((e: unknown) => {
+				if (e instanceof ApiError && e.status === 401) {
+					this.set(null);
+					return null;
+				}
+				throw e;
+			})
+			.finally(() => {
+				this.#pending = null;
+			});
+		return this.#pending;
+	}
+
+	/** Re-reads /auth/me (e.g. after an admin changed your capabilities). */
+	async refresh(): Promise<void> {
+		try {
+			this.set(await auth.me());
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 401) this.set(null);
+		}
+	}
+
+	set(user: User | null) {
+		this.user = user;
+		this.status = user ? 'signed-in' : 'signed-out';
+		if (!user) events.close();
+	}
+
+	async signOut() {
+		try {
+			await auth.logout();
+		} catch {
+			/* signed out locally regardless */
+		}
+		this.set(null);
+		await goto('/login', { replace: true });
+	}
+
+	/** Called by the API client on any 401: forget the user and go to sign in. */
+	handleUnauthorized = () => {
+		if (this.status === 'signed-out' && isPublicPath(location.pathname)) return;
+		this.set(null);
+		if (!isPublicPath(location.pathname)) void goto(loginUrl(), { replace: true });
+	};
+}
+
+export const session = new Session();
+setUnauthorizedHandler(session.handleUnauthorized);

@@ -1,0 +1,45 @@
+<script lang="ts">
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import CloudOff from '@lucide/svelte/icons/cloud-off';
+	import Lock from '@lucide/svelte/icons/lock';
+	import RotateCw from '@lucide/svelte/icons/rotate-cw';
+	import SearchX from '@lucide/svelte/icons/search-x';
+	import { Button } from '#lib/ui';
+
+	type Props = { status: number; message?: string | null };
+	let { status, message }: Props = $props();
+
+	const Icon = $derived(status === 404 ? SearchX : status === 403 ? Lock : CloudOff);
+	const title = $derived(
+		status === 404
+			? 'This page doesn’t exist.'
+			: status === 403
+				? 'You don’t have access to this page.'
+				: status === 503
+					? 'Can’t reach Matinee.'
+					: 'Something went wrong.'
+	);
+	const text = $derived(
+		status === 404
+			? 'The link may be broken, or the page may have been removed.'
+			: message || 'Please try again.'
+	);
+</script>
+
+<svelte:head><title>{title} · Matinee</title></svelte:head>
+
+<div class="flex flex-col items-center gap-6 text-center">
+	<div class="flex size-14 items-center justify-center rounded-full bg-surface-2 text-muted">
+		<Icon size={26} strokeWidth={1.75} aria-hidden="true" />
+	</div>
+	<div class="flex max-w-md flex-col gap-2">
+		<h1 class="text-xl font-semibold text-balance">{title}</h1>
+		<p class="text-base text-muted">{text}</p>
+	</div>
+	<div class="flex flex-wrap justify-center gap-2">
+		{#if status >= 500}
+			<Button variant="primary" icon={RotateCw} onclick={() => location.reload()}>Try again</Button>
+		{/if}
+		<Button href="/" icon={ArrowLeft}>Back to rooms</Button>
+	</div>
+</div>

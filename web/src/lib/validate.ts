@@ -1,0 +1,78 @@
+/** Client-side mirrors of the server's validation rules (PROTOCOL §2.2, §2.4, §2.6). */
+
+export const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,32}$/;
+
+/** Returns an error message, or null when valid. */
+export function checkUsername(v: string): string | null {
+	if (v.length < 3) return 'Use at least 3 characters.';
+	if (v.length > 32) return 'Use at most 32 characters.';
+	if (!USERNAME_RE.test(v)) return 'Use only letters, numbers, dots, dashes and underscores.';
+	return null;
+}
+
+export function checkPassword(v: string): string | null {
+	if (v.length < 8) return 'Use at least 8 characters.';
+	if (v.length > 200) return 'Use at most 200 characters.';
+	return null;
+}
+
+export function checkDisplayName(v: string): string | null {
+	const t = v.trim();
+	if (t.length < 1) return 'Enter a name.';
+	if (t.length > 40) return 'Use at most 40 characters.';
+	return null;
+}
+
+export function checkRoomName(v: string): string | null {
+	const t = v.trim();
+	if (t.length < 1) return 'Give the room a name.';
+	if (t.length > 60) return 'Use at most 60 characters.';
+	return null;
+}
+
+// eslint-disable-next-line no-control-regex
+const BAD_NAME_CHARS = /[/\\\u0000-\u001f\u007f]/;
+
+/** File and folder names: 1–200 chars, no `/`, `\` or control characters. */
+export function checkItemName(v: string): string | null {
+	const t = v.trim();
+	if (t.length < 1) return 'Enter a name.';
+	if (t.length > 200) return 'Use at most 200 characters.';
+	if (BAD_NAME_CHARS.test(t)) return 'Names can’t contain / or \\.';
+	return null;
+}
+
+export const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+/** A random password for admin-created accounts (unambiguous characters). */
+export function generatePassword(length = 16): string {
+	const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+	const bytes = new Uint32Array(length);
+	crypto.getRandomValues(bytes);
+	return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
+
+/**
+ * A safe same-origin path to return to after signing in (`?next=`).
+ * Rejects absolute URLs, protocol-relative `//host` and backslash tricks.
+ */
+export function safeNext(next: string | null | undefined, fallback = '/'): string {
+	if (!next || !next.startsWith('/') || next.startsWith('//') || next.includes('\\')) {
+		return fallback;
+	}
+	if (next.startsWith('/login') || next.startsWith('/invite/')) return fallback;
+	return next;
+}
+
+/**
+ * Extracts a room id from what someone pasted into "Join by link or code":
+ * a full room link (`https://host/room/abc123?x`), a path (`/room/abc123`) or a bare code.
+ */
+export function parseRoomInput(input: string): string | null {
+	const v = input.trim();
+	if (!v) return null;
+	const m = v.match(/(?:^|\/)room\/([A-Za-z0-9_-]{1,64})(?:[/?#]|$)/);
+	if (m) return m[1];
+	if (/^[A-Za-z0-9_-]{4,64}$/.test(v)) return v;
+	return null;
+}

@@ -26,6 +26,7 @@
 		"format": "prettier --write .",
 		"test": "vitest --run",
 		"test:watch": "vitest",
+		"test:e2e": "playwright test -c scripts/e2e",
 		"screenshots": "node scripts/screenshots.ts"
 	},
 	"devDependencies": {
@@ -67,5 +68,8 @@
 				"@sveltejs/kit": "$@sveltejs/kit"
 			}
 		}
+	},
+	"dependencies": {
+		"hls.js": "^1.7.5"
 	}
 }

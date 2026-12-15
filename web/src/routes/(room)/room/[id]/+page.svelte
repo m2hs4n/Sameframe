@@ -1,19 +1,15 @@
 <script lang="ts">
-	// PLACEHOLDER — the room agent implements DESIGN §6 here (full-bleed, no app shell).
+	// The room (DESIGN §6): full-bleed, no app shell. Keyed by id (and a rejoin counter) so
+	// switching rooms or rejoining after a kick starts from a clean store and socket.
 	import { page } from '$app/state';
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
-	import Clapperboard from '@lucide/svelte/icons/clapperboard';
-	import { Button, EmptyState } from '#lib/ui';
+	import RoomView from '#lib/components/room/RoomView.svelte';
+
+	let generation = $state(0);
+	const id = $derived(page.params.id ?? '');
 </script>
 
 <svelte:head><title>Room · Matinee</title></svelte:head>
 
-<main class="flex min-h-dvh items-center justify-center p-6">
-	<EmptyState
-		icon={Clapperboard}
-		title="The room is coming soon."
-		description="Room {page.params.id}"
-	>
-		<Button href="/" icon={ArrowLeft}>Back to rooms</Button>
-	</EmptyState>
-</main>
+{#key `${id}:${generation}`}
+	<RoomView {id} onRejoin={() => generation++} />
+{/key}

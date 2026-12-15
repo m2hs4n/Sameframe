@@ -1,0 +1,591 @@
+/**
+ * Reactive room state + commands (the room page's single source of truth).
+ *
+ * - Fully resynchronised from every `hello` (initial join and every reconnect).
+ * - Playback messages with a lower `seq` than the one held are ignored.
+ * - play / pause / seek / rate are applied optimistically so controls feel instant; the
+ *   server's broadcast (or an `error` echoing the command id) settles them.
+ */
+import { formatDuration } from '../format';
+import {
+	rooms as roomsApi,
+	isApiError,
+	type ChatMessage,
+	type KickReason,
+	type Media,
+	type Member,
+	type PermName,
+	type PermOverrides,
+	type Playback,
+	type PlaybackMessage,
+	type QueueAddMode,
+	type RoomMeta,
+	type RoomSettings,
+	type SelfInfo,
+	type ServerMessage,
+	type UserRef
+} from '../api';
+import { ClockSync } from './clock';
+import { RoomConnection, type CloseInfo, type ConnectionState } from './connection';
+import { isOwnerLike, isPrivileged, LOCK_REASON } from './perms';
+import { targetPosition, type SyncState } from './sync';
+
+export type GoneReason = KickReason | 'locked' | 'not_found';
+
+/** A transient "who did what" notice (DESIGN §6.4), e.g. "Sam paused". */
+export type RoomEvent = { id: number; text: string };
+
+export type SyncInfo = {
+	state: SyncState;
+	/** player - target (s) */
+	drift: number | null;
+	target: number | null;
+};
+
+export type NoticeHandler = (message: string, tone: 'error' | 'info') => void;
+
+const CHAT_LIMIT = 300;
+const STATUS_MIN_GAP_MS = 260; // ≤ 4 per second
+
+const EMPTY_PLAYBACK: Playback = {
+	media: null,
+	playing: false,
+	position: 0,
+	rate: 1,
+	at: 0,
+	seq: 0
+};
+
+let eventId = 1;
+
+export class RoomStore {
+	readonly id: string;
+	readonly clock = new ClockSync();
+
+	/** 'loading' until the first hello; 'gone' when kicked / banned / deleted / locked. */
+	phase = $state<'loading' | 'live' | 'gone'>('loading');
+	gone = $state<GoneReason | null>(null);
+	connection = $state<ConnectionState>('connecting');
+	/** True once a hello arrived at least once (distinguishes first load from reconnects). */
+	everJoined = $state(false);
+
+	self = $state<SelfInfo | null>(null);
+	room = $state<RoomMeta | null>(null);
+	members = $state<Member[]>([]);
+	playback = $state<Playback>(EMPTY_PLAYBACK);
+	queue = $state<Media[]>([]);
+	chat = $state<ChatMessage[]>([]);
+	bans = $state<UserRef[]>([]);
+
+	/** Latest "who did what" event for the player chip. */
+	event = $state<RoomEvent | null>(null);
+	/** Clock / sync figures for the sync pill. */
+	latency = $state<number | null>(null);
+	offset = $state(0);
+	sync = $state<SyncInfo>({ state: 'idle', drift: null, target: null });
+
+	/** Authoritative playback (without optimistic overlay). */
+	#server: Playback = EMPTY_PLAYBACK;
+	/** Ids of in-flight playback commands (to revert on refusal). */
+	// Plain (non-reactive) bookkeeping below: nothing renders from these.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#pendingPlayback = new Set<number>();
+	#conn: RoomConnection;
+	#notice: NoticeHandler;
+	#lastStatus: string | null = null;
+	#statusTimer: ReturnType<typeof setTimeout> | null = null;
+	#statusSentAt = 0;
+	#wantedStatus: 'ready' | 'buffering' | 'error' | null = null;
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#reported = { ended: new Set<string>(), meta: new Set<string>() };
+	#lastCheck = 0;
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#playbackListeners = new Set<() => void>();
+
+	constructor(
+		id: string,
+		opts: { url: string; notice: NoticeHandler; WebSocketImpl?: typeof WebSocket }
+	) {
+		this.id = id;
+		this.#notice = opts.notice;
+		this.#conn = new RoomConnection(
+			opts.url,
+			{
+				message: (m) => this.#onMessage(m),
+				state: (s) => {
+					this.connection = s;
+					if (s !== 'open') this.clock.stop();
+				},
+				open: () =>
+					this.clock.start((c) => {
+						this.#conn.send({ t: 'ping', c });
+						return this.#conn.connected;
+					}),
+				close: (info) => void this.#onClose(info)
+			},
+			{ WebSocketImpl: opts.WebSocketImpl }
+		);
+		this.clock.subscribe(() => {
+			this.latency = this.clock.estimator.lastRtt;
+			this.offset = this.clock.estimator.offset;
+		});
+	}
+
+	connect() {
+		this.#conn.connect();
+	}
+
+	destroy() {
+		this.#conn.close();
+		this.clock.stop();
+		if (this.#statusTimer) clearTimeout(this.#statusTimer);
+	}
+
+	retryNow() {
+		this.#conn.retryNow();
+	}
+
+	/** Called by the player whenever authoritative or optimistic playback changes. */
+	onPlayback(fn: () => void): () => void {
+		this.#playbackListeners.add(fn);
+		return () => this.#playbackListeners.delete(fn);
+	}
+
+	serverNow = () => this.clock.serverNow();
+
+	/* ---------------------------------------------------------------------------------- */
+	/* Derived helpers                                                                    */
+	/* ---------------------------------------------------------------------------------- */
+
+	get perms() {
+		return this.self?.perms ?? { control: false, queue: false, chat: false };
+	}
+
+	can(p: PermName): boolean {
+		return this.perms[p];
+	}
+
+	/** Reason to show on a locked control, or null when allowed. */
+	lockReason(p: PermName): string | null {
+		return this.can(p) ? null : LOCK_REASON[p];
+	}
+
+	get privileged(): boolean {
+		return !!this.self && isPrivileged(this.self);
+	}
+
+	get ownerLike(): boolean {
+		return !!this.self && isOwnerLike(this.self);
+	}
+
+	get media(): Media | null {
+		return this.playback.media;
+	}
+
+	memberById(id: string | null | undefined): Member | undefined {
+		return id ? this.members.find((m) => m.user.id === id) : undefined;
+	}
+
+	nameOf(id: string | null | undefined): string {
+		if (!id) return 'Someone';
+		if (id === this.self?.userId) return 'You';
+		return this.memberById(id)?.user.name ?? 'Someone';
+	}
+
+	/** Room position right now (s), from the (possibly optimistic) playback. */
+	position(): number {
+		return targetPosition(this.playback, this.clock.serverNow());
+	}
+
+	/* ---------------------------------------------------------------------------------- */
+	/* Incoming messages                                                                  */
+	/* ---------------------------------------------------------------------------------- */
+
+	#onMessage(m: ServerMessage) {
+		switch (m.t) {
+			case 'hello':
+				this.clock.seed(m.now);
+				this.self = m.self;
+				this.room = m.room;
+				this.members = m.members;
+				this.queue = m.queue;
+				this.chat = m.chat.slice(-CHAT_LIMIT);
+				this.bans = m.bans;
+				// Always accept: after a server restart seq may start lower.
+				this.#setServerPlayback(m.playback);
+				this.phase = 'live';
+				this.gone = null;
+				this.everJoined = true;
+				// The server resets our status to idle on a new connection.
+				this.#lastStatus = null;
+				if (this.#wantedStatus) this.reportStatus(this.#wantedStatus);
+				return;
+			case 'pong':
+				this.clock.onPong(m.c, m.s);
+				return;
+			case 'playback':
+				this.#onPlaybackMsg(m);
+				return;
+			case 'queue':
+				this.queue = m.queue;
+				return;
+			case 'members':
+				this.members = m.members;
+				return;
+			case 'status': {
+				const i = this.members.findIndex((x) => x.user.id === m.userId);
+				if (i >= 0 && this.members[i].status !== m.status) this.members[i].status = m.status;
+				return;
+			}
+			case 'room':
+				this.room = m.room;
+				return;
+			case 'bans':
+				this.bans = m.bans;
+				return;
+			case 'chat':
+				this.chat.push(m.message);
+				if (this.chat.length > CHAT_LIMIT) this.chat.splice(0, this.chat.length - CHAT_LIMIT);
+				return;
+			case 'self':
+				this.self = m.self;
+				return;
+			case 'kicked':
+				this.#leave(m.reason);
+				return;
+			case 'error':
+				if (m.re != null && this.#pendingPlayback.has(m.re)) {
+					this.#pendingPlayback.delete(m.re);
+					this.#revert();
+				}
+				this.#notice(m.message, 'error');
+				return;
+		}
+	}
+
+	#onPlaybackMsg(m: PlaybackMessage) {
+		if (m.playback.seq < this.#server.seq) return;
+		const prev = this.#server;
+		this.#setServerPlayback(m.playback);
+		this.#pendingPlayback.clear();
+		const by = m.by;
+		if (!by || by === this.self?.userId) {
+			if (m.cause === 'ended' && m.playback.media && m.playback.media.id !== prev.media?.id) {
+				this.#event(`Up next: ${m.playback.media.title}`);
+			}
+			return;
+		}
+		const who = this.nameOf(by);
+		const pb = m.playback;
+		switch (m.cause) {
+			case 'play':
+				this.#event(`${who} played`);
+				break;
+			case 'pause':
+				this.#event(`${who} paused`);
+				break;
+			case 'seek':
+				this.#event(`${who} jumped to ${formatDuration(pb.position)}`);
+				break;
+			case 'rate':
+				this.#event(`${who} set speed to ${pb.rate}×`);
+				break;
+			case 'media':
+				if (pb.media && pb.media.id !== prev.media?.id)
+					this.#event(`${who} started ${pb.media.title}`);
+				break;
+			case 'stop':
+				this.#event(`${who} stopped playback`);
+				break;
+		}
+	}
+
+	#setServerPlayback(p: Playback) {
+		if (p.media?.id !== this.#server.media?.id) {
+			this.#reported.ended.clear();
+			this.#reported.meta.clear();
+		}
+		this.#server = p;
+		this.playback = p;
+		this.#emitPlayback();
+	}
+
+	#revert() {
+		this.playback = this.#server;
+		this.#emitPlayback();
+	}
+
+	#emitPlayback() {
+		for (const fn of this.#playbackListeners) fn();
+	}
+
+	#event(text: string) {
+		this.event = { id: eventId++, text };
+	}
+
+	#leave(reason: GoneReason) {
+		this.gone = reason;
+		this.phase = 'gone';
+		this.clock.stop();
+	}
+
+	async #onClose(info: CloseInfo) {
+		if (!info.willReconnect) {
+			if (this.phase === 'gone') return;
+			this.#leave(info.kicked ?? (info.code === 4002 ? 'signed_out' : 'kick'));
+			return;
+		}
+		// An upgrade that never produced `hello` may have been refused: ask REST why.
+		if (!info.beforeHello || Date.now() - this.#lastCheck < 4000) return;
+		this.#lastCheck = Date.now();
+		try {
+			const { room, banned } = await roomsApi.getRoom(this.id);
+			if (banned) {
+				this.#conn.close();
+				this.#leave('ban');
+			} else if (room.settings.locked && !this.everJoined) {
+				this.#conn.close();
+				this.#leave('locked');
+			}
+		} catch (e) {
+			if (isApiError(e) && e.status === 404) {
+				this.#conn.close();
+				this.#leave(this.everJoined ? 'room_deleted' : 'not_found');
+			}
+			// 401 → the API client's handler redirects to sign in; network → keep retrying.
+		}
+	}
+
+	/* ---------------------------------------------------------------------------------- */
+	/* Commands                                                                           */
+	/* ---------------------------------------------------------------------------------- */
+
+	#send(cmd: Parameters<RoomConnection['send']>[0]): number | null {
+		const id = this.#conn.send(cmd);
+		if (id === null && cmd.t !== 'status' && cmd.t !== 'ended' && cmd.t !== 'meta') {
+			this.#notice('Not connected. Trying to reconnect…', 'error');
+		}
+		return id;
+	}
+
+	/**
+	 * `seq` for a playback command: always the last seq received from the server. The server
+	 * drops a command only if someone else changed playback since (PROTOCOL §3.3), so our own
+	 * rapid follow-ups (three quick seeks) all apply.
+	 */
+	#cmdSeq() {
+		return this.#server.seq;
+	}
+
+	#optimistic(patch: Partial<Playback>) {
+		const now = this.clock.serverNow();
+		const base = this.playback;
+		const position = patch.position ?? targetPosition(base, now);
+		this.playback = { ...base, position, at: now, ...patch, seq: base.seq };
+		this.#emitPlayback();
+	}
+
+	#playbackCmd(
+		cmd:
+			| { t: 'play'; position: number }
+			| { t: 'pause'; position: number }
+			| { t: 'seek'; position: number }
+			| { t: 'rate'; rate: number },
+		patch: Partial<Playback>
+	) {
+		if (!this.playback.media) return;
+		if (!this.can('control')) {
+			this.#notice(LOCK_REASON.control, 'info');
+			return;
+		}
+		const seq = this.#cmdSeq();
+		const id = this.#send({ ...cmd, seq });
+		if (id === null) return;
+		this.#pendingPlayback.add(id);
+		this.#optimistic(patch);
+	}
+
+	play(position = this.position()) {
+		const d = this.playback.media?.duration;
+		// Pressing play at the very end restarts from the beginning.
+		if (d != null && position >= d - 0.5) position = 0;
+		this.#playbackCmd({ t: 'play', position }, { playing: true, position });
+	}
+
+	pause(position = this.position()) {
+		this.#playbackCmd({ t: 'pause', position }, { playing: false, position });
+	}
+
+	togglePlay(position?: number) {
+		if (this.playback.playing) this.pause(position);
+		else this.play(position);
+	}
+
+	seek(position: number) {
+		const d = this.playback.media?.duration;
+		position = Math.max(0, d != null ? Math.min(position, d) : position);
+		this.#playbackCmd({ t: 'seek', position }, { position });
+	}
+
+	seekBy(delta: number) {
+		this.seek(this.position() + delta);
+	}
+
+	setRate(rate: number) {
+		const position = this.position();
+		this.#playbackCmd({ t: 'rate', rate }, { rate, position });
+	}
+
+	/* ---- reports ---------------------------------------------------------------------- */
+
+	/** Player status for the People tab; deduplicated and throttled to ≤ 4 / s. */
+	reportStatus(status: 'ready' | 'buffering' | 'error') {
+		this.#wantedStatus = status;
+		if (status === this.#lastStatus) return;
+		const wait = STATUS_MIN_GAP_MS - (Date.now() - this.#statusSentAt);
+		if (wait > 0) {
+			if (!this.#statusTimer) {
+				this.#statusTimer = setTimeout(() => {
+					this.#statusTimer = null;
+					if (this.#wantedStatus) this.reportStatus(this.#wantedStatus);
+				}, wait);
+			}
+			return;
+		}
+		if (this.#conn.send({ t: 'status', status }) !== null) {
+			this.#lastStatus = status;
+			this.#statusSentAt = Date.now();
+		}
+	}
+
+	reportEnded(mediaId: string) {
+		if (this.#reported.ended.has(mediaId) || this.playback.media?.id !== mediaId) return;
+		if (this.#conn.send({ t: 'ended', mediaId }) !== null) this.#reported.ended.add(mediaId);
+	}
+
+	reportMeta(mediaId: string, duration: number) {
+		const m = this.playback.media;
+		if (!m || m.id !== mediaId || m.duration != null || this.#reported.meta.has(mediaId)) return;
+		if (!Number.isFinite(duration) || duration <= 0) return;
+		if (this.#conn.send({ t: 'meta', mediaId, duration }) !== null)
+			this.#reported.meta.add(mediaId);
+	}
+
+	/* ---- queue ------------------------------------------------------------------------ */
+
+	#queueCmd(cmd: Parameters<RoomConnection['send']>[0]): boolean {
+		if (!this.can('queue')) {
+			this.#notice(LOCK_REASON.queue, 'info');
+			return false;
+		}
+		return this.#send(cmd) !== null;
+	}
+
+	addUrl(url: string, mode: QueueAddMode) {
+		return this.#queueCmd({ t: 'queue.add', url, mode });
+	}
+
+	addFile(fileId: string, mode: QueueAddMode) {
+		return this.#queueCmd({ t: 'queue.add', fileId, mode });
+	}
+
+	removeItem(itemId: string) {
+		const before = this.queue;
+		if (this.#queueCmd({ t: 'queue.remove', itemId })) {
+			this.queue = before.filter((m) => m.id !== itemId);
+		}
+	}
+
+	moveItem(itemId: string, toIndex: number) {
+		const from = this.queue.findIndex((m) => m.id === itemId);
+		if (from < 0 || from === toIndex) return;
+		if (this.#queueCmd({ t: 'queue.move', itemId, toIndex })) {
+			const next = [...this.queue];
+			const [item] = next.splice(from, 1);
+			next.splice(toIndex, 0, item);
+			this.queue = next;
+		}
+	}
+
+	playItem(itemId: string) {
+		this.#queueCmd({ t: 'queue.play', itemId });
+	}
+
+	skip() {
+		this.#queueCmd({ t: 'queue.next' });
+	}
+
+	clearQueue() {
+		if (this.#queueCmd({ t: 'queue.clear' })) this.queue = [];
+	}
+
+	stop() {
+		this.#queueCmd({ t: 'stop' });
+	}
+
+	/* ---- chat ------------------------------------------------------------------------- */
+
+	sendChat(text: string): boolean {
+		const t = text.trim();
+		if (!t) return false;
+		if (!this.can('chat')) {
+			this.#notice(LOCK_REASON.chat, 'info');
+			return false;
+		}
+		return this.#send({ t: 'chat', text: t.slice(0, 2000) }) !== null;
+	}
+
+	/* ---- moderation ------------------------------------------------------------------- */
+
+	kick(userId: string) {
+		this.#send({ t: 'member.kick', userId });
+	}
+
+	ban(userId: string) {
+		this.#send({ t: 'member.ban', userId });
+	}
+
+	unban(userId: string) {
+		if (this.#send({ t: 'member.unban', userId }) !== null) {
+			this.bans = this.bans.filter((b) => b.id !== userId);
+		}
+	}
+
+	setPerms(userId: string, overrides: Partial<PermOverrides>) {
+		if (this.#send({ t: 'member.perms', userId, overrides }) === null) return;
+		// Optimistic glyph update; the `members` broadcast settles it.
+		const m = this.memberById(userId);
+		if (m && this.room) {
+			const o = { ...m.overrides, ...overrides };
+			m.overrides = o;
+			if (m.role === 'member' && !m.isAdmin) {
+				const s = this.room.settings;
+				m.perms = {
+					control: o.control ?? s.defaultControl,
+					queue: o.queue ?? s.defaultQueue,
+					chat: o.chat ?? s.defaultChat
+				};
+			}
+		}
+	}
+
+	setRole(userId: string, role: 'moderator' | 'member') {
+		this.#send({ t: 'member.role', userId, role });
+	}
+
+	transfer(userId: string) {
+		this.#send({ t: 'room.transfer', userId });
+	}
+
+	updateRoom(patch: { name?: string; settings?: Partial<RoomSettings> }) {
+		if (this.#send({ t: 'room.update', ...patch }) === null) return false;
+		if (this.room) {
+			this.room = {
+				...this.room,
+				name: patch.name ?? this.room.name,
+				settings: { ...this.room.settings, ...patch.settings }
+			};
+		}
+		return true;
+	}
+}

@@ -1,5 +1,6 @@
 <script lang="ts" module>
-	export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+	/** `media`: light-on-dark for controls drawn over video (same in both themes). */
+	export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'media';
 	export type ButtonSize = 'sm' | 'md';
 </script>
 
@@ -75,7 +76,8 @@
 		secondary: 'bg-surface-2 text-text border border-line hover:bg-surface-3 active:bg-surface-3',
 		ghost: 'text-text hover:bg-surface-2 active:bg-surface-3',
 		danger:
-			'bg-danger/12 text-danger border border-danger/30 hover:bg-danger/20 active:bg-danger/25 font-semibold'
+			'bg-danger/12 text-danger border border-danger/30 hover:bg-danger/20 active:bg-danger/25 font-semibold',
+		media: 'text-white hover:bg-white/15 active:bg-white/20'
 	};
 
 	const sizes = $derived(

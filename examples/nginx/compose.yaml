@@ -1,0 +1,39 @@
+# Matinee + nginx in Docker, using matinee.conf. Mount your certificates at /etc/letsencrypt
+# (for example from certbot on the host). For an nginx installed on the host, publish
+# Matinee on 127.0.0.1:8080 instead and use matinee.conf as a site file.
+
+name: matinee-nginx
+
+services:
+  matinee:
+    build: ../..
+    # image: ghcr.io/OWNER/matinee:latest
+    restart: unless-stopped
+    environment:
+      MATINEE_PUBLIC_URL: https://${MATINEE_DOMAIN:-watch.example.com}
+      MATINEE_TRUST_PROXY: "true"
+    volumes:
+      - matinee-data:/data
+
+  nginx:
+    image: nginx:stable
+    restart: unless-stopped
+    depends_on:
+      - matinee
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./matinee.conf:/matinee.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    # Same site file as on a host install, with the upstream pointed at the `matinee` service.
+    command:
+      - sh
+      - -c
+      - >-
+        rm -f /etc/nginx/conf.d/default.conf &&
+        sed 's/127.0.0.1:8080/matinee:8080/' /matinee.conf > /etc/nginx/conf.d/matinee.conf &&
+        exec nginx -g 'daemon off;'
+
+volumes:
+  matinee-data:

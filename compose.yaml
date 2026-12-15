@@ -1,0 +1,34 @@
+# Matinee — `docker compose up -d` and open http://localhost:8080
+#
+# No configuration is required. To customise, copy .env.example to .env and edit it;
+# every variable in .env is passed to the container. The first admin password is printed
+# once in the log:  docker compose logs matinee | grep -A3 "first admin"
+
+name: matinee
+
+services:
+  matinee:
+    # Builds from this repository. To use a published image instead, comment out `build:`
+    # and uncomment `image:` (replace OWNER with the GitHub user or organisation).
+    build: .
+    # image: ghcr.io/OWNER/matinee:latest
+    restart: unless-stopped
+    ports:
+      - "${MATINEE_PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - matinee-data:/data
+    # Bind mounts: run as the owner of the host directory, see examples/bind-mount.
+    # user: "1000:1000"
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "python3", "/usr/local/lib/matinee/healthcheck.py"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  matinee-data:

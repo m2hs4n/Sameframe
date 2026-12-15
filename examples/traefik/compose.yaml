@@ -1,0 +1,53 @@
+# Matinee behind Traefik v3 with Let's Encrypt (TLS challenge).
+#
+#   1. Point a DNS record at this host; open ports 80 and 443.
+#   2. Set MATINEE_DOMAIN and ACME_EMAIL (here or in a .env file next to this file).
+#   3. docker compose up -d
+#
+# Already running Traefik? Copy only the `matinee` service with its labels and attach it
+# to your Traefik network; adjust the entrypoint and certresolver names.
+
+name: matinee-traefik
+
+services:
+  traefik:
+    image: traefik:v3
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      # Upload chunks are up to 64 MiB: give slow uplinks time to send one (default 60s).
+      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=10m
+      - --certificatesresolvers.le.acme.tlschallenge=true
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:-admin@example.com}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - letsencrypt:/letsencrypt
+
+  matinee:
+    build: ../..
+    # image: ghcr.io/OWNER/matinee:latest
+    restart: unless-stopped
+    environment:
+      MATINEE_PUBLIC_URL: https://${MATINEE_DOMAIN:-watch.example.com}
+      MATINEE_TRUST_PROXY: "true"
+    volumes:
+      - matinee-data:/data
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.matinee.rule=Host(`${MATINEE_DOMAIN:-watch.example.com}`)
+      - traefik.http.routers.matinee.entrypoints=websecure
+      - traefik.http.routers.matinee.tls.certresolver=le
+      - traefik.http.services.matinee.loadbalancer.server.port=8080
+
+volumes:
+  matinee-data:
+  letsencrypt:

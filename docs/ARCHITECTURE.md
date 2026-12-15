@@ -431,7 +431,8 @@ These are requirements, not suggestions.
 
 ## 13. Configuration
 
-All via environment variables (full reference in `docs/CONFIGURATION.md`):
+All via environment variables (full reference in `docs/CONFIGURATION.md`). Paths below are
+the Docker image's values; the bare binary defaults to `./data` and `./public`.
 
 | Variable | Default | Purpose |
 |---|---|---|

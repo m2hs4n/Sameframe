@@ -1,0 +1,32 @@
+# Keep the build context small: only sources go in.
+.git
+.github
+**/.DS_Store
+**/*.swp
+.idea
+.vscode
+
+# Rust
+server/target
+server/data
+
+# Node / SvelteKit
+**/node_modules
+web/build
+web/.svelte-kit
+web/test-results
+web/playwright-report
+web/.screenshots
+
+# Runtime data, local env, scratch
+data
+.env
+.env.*
+scratch
+tmp
+
+# Not needed in the image
+docs
+examples
+*.md
+!web/**/*.md

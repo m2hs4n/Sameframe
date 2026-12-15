@@ -1,0 +1,24 @@
+# Rust
+/server/target/
+
+# Node / SvelteKit
+node_modules/
+/web/build/
+/web/.svelte-kit/
+/web/test-results/
+/web/playwright-report/
+
+# Runtime data
+/data/
+/server/data/
+
+# Local env
+.env
+.env.local
+!.env.example
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

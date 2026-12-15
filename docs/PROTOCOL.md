@@ -1,0 +1,445 @@
+# Matinee — Wire protocol
+
+The contract between `server/` and `web/`. If the two disagree, this file wins; change it
+first, then the code.
+
+Conventions
+
+- Base path `/api`. Bodies are JSON (`Content-Type: application/json`) unless stated.
+- JSON keys are `camelCase`. Ids are opaque strings. Times are epoch **milliseconds**
+  (numbers). Durations and positions are **seconds** (floats).
+- Auth is the session cookie `matinee_session`. Every endpoint except `POST /auth/login`,
+  `GET /invites/:code`, `POST /auth/register` and `GET /health` requires it → `401` otherwise.
+- State-changing requests (`POST`/`PATCH`/`PUT`/`DELETE`) and WebSocket upgrades must carry
+  an `Origin` header matching the request host (or `MATINEE_PUBLIC_URL`) → `403` otherwise.
+- Errors: non-2xx with
+
+  ```json
+  { "error": { "code": "forbidden", "message": "You are not allowed to upload files." } }
+  ```
+
+  Codes: `bad_request` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404,
+  `conflict` 409, `too_large` 413, `unsupported_media` 415, `rate_limited` 429,
+  `internal` 500. `message` is safe to show to the user.
+
+---
+
+## 1. Shared types
+
+```ts
+type User = {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;          // "#rrggbb"
+  role: "admin" | "user";
+  canCreateRooms: boolean;      // admins: always true
+  canUpload: boolean;
+  canDownload: boolean;
+  canManageLibrary: boolean;
+  disabled: boolean;
+  createdAt: number;
+  lastSeenAt: number | null;
+};
+
+type UserRef = { id: string; name: string; avatarColor: string };   // name = displayName
+
+type RoomSettings = {
+  listed: boolean;              // shown on everyone's dashboard
+  locked: boolean;              // no new joins (existing known members may still enter)
+  defaultControl: boolean;      // member defaults
+  defaultQueue: boolean;
+  defaultChat: boolean;
+  autoplayNext: boolean;
+};
+
+type RoomInfo = {
+  id: string;
+  name: string;
+  ownerId: string;
+  owner: UserRef;
+  settings: RoomSettings;
+  createdAt: number;
+  lastActiveAt: number;
+  online: number;               // connected users right now
+  nowPlaying: { title: string; thumbnail: string | null; kind: "video" | "audio" } | null;
+};
+
+type Media = {
+  id: string;                   // unique per queue entry
+  source: "youtube" | "file" | "direct" | "hls";
+  kind: "video" | "audio";
+  url: string;                  // youtube: canonical watch URL; file: "/api/files/{id}/stream"
+  ref: string | null;           // youtube video id | file id | null
+  title: string;
+  thumbnail: string | null;     // absolute URL or "/api/files/{id}/thumb"
+  duration: number | null;      // seconds if known
+  addedBy: UserRef;
+  addedAt: number;
+};
+
+type Playback = {
+  media: Media | null;
+  playing: boolean;
+  position: number;             // seconds, valid at server time `at`
+  rate: number;                 // 0.25 … 3
+  at: number;                   // server epoch ms; may be up to 1500 ms in the future
+  seq: number;
+};
+
+type RoomRole = "owner" | "moderator" | "member";
+type Perms = { control: boolean; queue: boolean; chat: boolean };       // effective
+type PermOverrides = { control: boolean | null; queue: boolean | null; chat: boolean | null };
+
+type Member = {
+  user: UserRef;
+  role: RoomRole;               // global admins are reported as "owner"-equivalent via isAdmin
+  isAdmin: boolean;
+  perms: Perms;                 // effective
+  overrides: PermOverrides;     // raw per-member overrides
+  status: "idle" | "ready" | "buffering" | "error";
+  connections: number;          // tabs/devices
+};
+
+type ChatMessage = {
+  id: string;
+  kind: "user" | "system";
+  user: UserRef | null;         // null for system
+  text: string;
+  at: number;
+};
+
+type Folder = { id: string; parentId: string | null; name: string; createdBy: UserRef | null; createdAt: number };
+
+type LibraryFile = {
+  id: string;
+  folderId: string | null;
+  name: string;                 // display name incl. extension
+  size: number;                 // bytes
+  mime: string;
+  kind: "video" | "audio";
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  videoCodec: string | null;
+  audioCodec: string | null;
+  container: string | null;
+  compat: "ok" | "transcode";   // "transcode": may not play in browsers until converted
+  status: "processing" | "ready" | "failed";
+  error: string | null;
+  thumbnail: string | null;     // "/api/files/{id}/thumb?v=…" or null
+  owner: UserRef | null;
+  source: "upload" | "download";
+  sourceUrl: string | null;
+  createdAt: number;
+};
+
+type DownloadJob = {
+  id: string;
+  url: string;
+  title: string | null;
+  thumbnail: string | null;
+  folderId: string | null;
+  quality: "best" | "2160" | "1440" | "1080" | "720" | "480";
+  status: "held" | "scheduled" | "queued" | "probing" | "downloading" | "processing"
+        | "completed" | "failed" | "cancelled";
+  progress: number;             // 0 … 1
+  speed: number | null;         // bytes/s
+  eta: number | null;           // seconds
+  error: string | null;
+  fileId: string | null;
+  startAt: number | null;       // scheduled start
+  createdBy: UserRef | null;
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+};
+```
+
+---
+
+## 2. REST
+
+### 2.1 Health and meta
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/health` | `{ "status": "ok", "version": "x.y.z" }` |
+
+### 2.2 Auth
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| POST | `/auth/login` | `{ username, password }` | `{ user: User }` + `Set-Cookie`. Wrong credentials → `401`. Rate limited: 10 attempts / 5 min per IP+username → `429`. |
+| POST | `/auth/logout` | – | `204`, clears cookie |
+| GET | `/auth/me` | – | `{ user: User }` |
+| PATCH | `/auth/me` | `{ displayName?, avatarColor? }` | `{ user: User }` |
+| POST | `/auth/password` | `{ current, new }` | `204`. All other sessions of the user are revoked. |
+| GET | `/invites/:code` | – | `{ valid: boolean }` (public) |
+| POST | `/auth/register` | `{ code, username, password, displayName? }` | `{ user: User }` + cookie (public; needs a valid invite) |
+
+Validation: `username` 3–32 chars `[a-zA-Z0-9_.-]`, unique case-insensitively; `password`
+8–200 chars; `displayName` 1–40 chars (defaults to username); `avatarColor` `#rrggbb`.
+
+### 2.3 Admin (role `admin` only → `403` otherwise)
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/admin/users` | – | `{ users: User[] }` |
+| POST | `/admin/users` | `{ username, password, displayName?, role?, canCreateRooms?, canUpload?, canDownload?, canManageLibrary? }` | `{ user }` `201` |
+| PATCH | `/admin/users/:id` | any of `{ displayName, role, canCreateRooms, canUpload, canDownload, canManageLibrary, disabled, password }` | `{ user }`. Disabling or changing password revokes sessions and closes sockets. An admin cannot demote, disable or delete themselves; the last admin cannot be removed. |
+| DELETE | `/admin/users/:id` | – | `204` |
+| GET | `/admin/invites` | – | `{ invites: Invite[] }` |
+| POST | `/admin/invites` | `{ maxUses?: number (default 1), expiresInHours?: number (default 168), canCreateRooms?, canUpload?, canDownload?, canManageLibrary? }` | `{ invite: Invite }` `201` |
+| DELETE | `/admin/invites/:code` | – | `204` |
+| GET | `/admin/stats` | – | `{ users, rooms, files, libraryBytes, diskFreeBytes, diskTotalBytes, version, ffmpegVersion, ytdlpVersion }` |
+
+```ts
+type Invite = { code: string; maxUses: number; uses: number; expiresAt: number; createdAt: number;
+                canCreateRooms: boolean; canUpload: boolean; canDownload: boolean; canManageLibrary: boolean };
+```
+
+New-user defaults when a flag is omitted: `canCreateRooms: true`, others `false`.
+The invite link the UI shows is `{origin}/invite/{code}`.
+
+### 2.4 Rooms
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/rooms` | – | `{ mine: RoomInfo[], listed: RoomInfo[], recent: RoomInfo[] }` — `mine`: owned; `listed`: listed rooms not owned; `recent`: other rooms the user has joined, by last visit (max 20). No room appears twice. |
+| POST | `/rooms` | `{ name, settings?: Partial<RoomSettings> }` | `{ room: RoomInfo }` `201`. Needs `canCreateRooms`. |
+| GET | `/rooms/:id` | – | `{ room: RoomInfo, banned: boolean }` |
+| PATCH | `/rooms/:id` | `{ name?, settings?: Partial<RoomSettings> }` | `{ room }`. Owner/admin. Also broadcast to the live room. |
+| DELETE | `/rooms/:id` | – | `204`. Owner/admin. Connected clients receive `kicked {reason:"room_deleted"}`. |
+| GET | `/rooms/:id/ws` | – | WebSocket upgrade (§3). `403` if banned, or locked and never joined; `404` if unknown. |
+
+Defaults: `listed: false, locked: false, defaultControl: true, defaultQueue: true,
+defaultChat: true, autoplayNext: true`. `name` 1–60 chars.
+
+### 2.5 Media resolve
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| POST | `/media/resolve` | `{ url }` | `{ media: { source, kind, url, ref, title, thumbnail, duration }, embeddable: boolean }` |
+
+Classification never fetches the given host. YouTube: watch / `youtu.be` / shorts / embed /
+live / music URLs → `youtube`, title and thumbnail from YouTube oEmbed (3 s timeout; on
+failure title = `"YouTube video"`). `.m3u8` → `hls`. Audio extensions
+(`mp3 m4a aac ogg oga opus flac wav weba`) → `direct` audio. Video extensions
+(`mp4 m4v webm mov ogv mkv`) → `direct` video. Any other http(s) URL → `direct` video with
+`embeddable: false` (the UI warns it may not play and offers "Download to library").
+Non-http(s) → `400`.
+
+### 2.6 Library
+
+| Method | Path | Body / query | Result |
+|---|---|---|---|
+| GET | `/library` | `?folder={id}` (omit for root) | `{ folder: Folder \| null, breadcrumbs: Folder[], folders: Folder[], files: LibraryFile[] }` (folders by name, files by name) |
+| GET | `/library/search` | `?q=` (min 2 chars), `?kind=video\|audio` | `{ files: LibraryFile[] }` (max 100) |
+| GET | `/library/folders` | – | `{ folders: Folder[] }` — the whole tree, flat (for pickers) |
+| POST | `/folders` | `{ name, parentId: string \| null }` | `{ folder }` `201`. Needs `canUpload`. Duplicate sibling name → `409`. |
+| PATCH | `/folders/:id` | `{ name?, parentId? }` | `{ folder }`. Creator, `canManageLibrary`, admin. Moving into itself/descendant → `400`. |
+| DELETE | `/folders/:id` | – | `204`. Recursive. Same rights as PATCH. |
+| GET | `/files/:id` | – | `{ file: LibraryFile }` |
+| PATCH | `/files/:id` | `{ name?, folderId? }` | `{ file }`. Owner, `canManageLibrary`, admin. |
+| DELETE | `/files/:id` | – | `204`. Same rights. |
+| POST | `/files/:id/convert` | – | `{ file }` `202` — starts an H.264/AAC transcode; `status` becomes `processing`. Same rights as PATCH. |
+| GET | `/files/:id/stream` | `Range` supported | media bytes, `200`/`206`. `409` while `processing`. |
+| GET | `/files/:id/thumb` | – | `image/webp`, cacheable; `404` if none |
+| GET | `/files/:id/download` | – | same bytes with `Content-Disposition: attachment` |
+
+Names: 1–200 chars, no `/`, `\`, or control characters.
+
+### 2.7 Uploads (resumable)
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| POST | `/uploads` | `{ name, size, folderId: string \| null }` | `{ upload: { id, received: 0, size, chunkSize } }` `201`. Needs `canUpload`. `size` > limit → `413`. |
+| GET | `/uploads/:id` | – | `{ upload: { id, received, size, chunkSize } }` |
+| PATCH | `/uploads/:id?offset=N` | raw bytes, `Content-Type: application/octet-stream` | `{ received }`. `offset` must equal the server's `received`, else `409` with the current value in `error.message` **and** an `Upload-Offset` response header. Writing past `size` → `400`. |
+| POST | `/uploads/:id/complete` | – | `{ file: LibraryFile }` (`status: "processing"`). `409` if `received != size`. |
+| DELETE | `/uploads/:id` | – | `204` |
+
+`chunkSize` is the recommended chunk size (8 MiB); the server accepts any chunk up to
+64 MiB. Only the creator may touch an upload.
+
+### 2.8 Downloads (server-side)
+
+All need `canDownload`. Non-admins see and manage only their own jobs; admins see all.
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/downloads` | – | `{ downloads: DownloadJob[] }` newest first |
+| POST | `/downloads/probe` | `{ url }` | `{ title, thumbnail, duration, isVideo, extractor }` (30 s timeout). Unsupported → `400`. |
+| POST | `/downloads` | `{ url, folderId: string \| null, quality?: (default "1080"), startAt?: number \| null, hold?: boolean }` | `{ download }` `201`. `hold: true` → `held`; `startAt` in the future → `scheduled`; else `queued`. |
+| POST | `/downloads/:id/start` | – | `{ download }` — `held`/`scheduled` → `queued` |
+| POST | `/downloads/:id/cancel` | – | `{ download }` — any active state → `cancelled` |
+| POST | `/downloads/:id/retry` | – | `{ download }` — `failed`/`cancelled` → `queued` |
+| DELETE | `/downloads/:id` | – | `204` — removes a finished/failed/cancelled/held job record (not the file) |
+
+### 2.9 Events (Server-Sent Events)
+
+`GET /events` → `text/event-stream`. A comment line every 20 s keeps it alive.
+
+| `event:` | `data:` | Sent to |
+|---|---|---|
+| `download` | `DownloadJob` | job creator and admins |
+| `download.removed` | `{ id }` | job creator and admins |
+| `file` | `LibraryFile` (created or updated) | everyone |
+| `file.removed` | `{ id, folderId }` | everyone |
+| `folder` | `{ parentId }` — "this folder's listing changed" | everyone |
+
+Progress events for one job are throttled to at most 2 per second.
+
+---
+
+## 3. Room WebSocket
+
+`GET /api/rooms/:id/ws`. Text frames, one JSON object each, discriminated by `t`.
+Maximum frame size 16 KB. The server sends WebSocket pings every 15 s and drops a
+connection silent for 45 s.
+
+### 3.1 Server → client
+
+```ts
+// First message after the upgrade. Complete room state.
+{ t: "hello",
+  self: { userId: string; role: RoomRole; isAdmin: boolean; perms: Perms },
+  room: { id, name, ownerId, settings: RoomSettings },
+  members: Member[],
+  playback: Playback,
+  queue: Media[],
+  chat: ChatMessage[],          // last 100
+  bans: UserRef[],              // only for owner/moderator/admin, else []
+  now: number }                 // server epoch ms
+
+{ t: "pong", c: number, s: number }
+
+// Playback changed. `by` = who caused it (null = server, e.g. auto-advance).
+{ t: "playback", playback: Playback, by: string | null,
+  cause: "play" | "pause" | "seek" | "rate" | "media" | "ended" | "stop" }
+
+{ t: "queue", queue: Media[] }                     // full replacement
+{ t: "members", members: Member[] }                // full replacement (join/leave/role/perm change)
+{ t: "status", userId: string, status: Member["status"] }
+{ t: "room", room: { id, name, ownerId, settings } }
+{ t: "bans", bans: UserRef[] }                     // to owner/moderators/admins
+{ t: "chat", message: ChatMessage }
+{ t: "self", self: { userId, role, isAdmin, perms } }   // your own role/perms changed
+
+// The connection is about to be closed by the server; do not auto-reconnect.
+{ t: "kicked", reason: "kick" | "ban" | "room_deleted" | "account_disabled" | "signed_out" }
+
+// A command was refused. `re` echoes the command's `id` when it had one.
+{ t: "error", code: "forbidden" | "bad_request" | "rate_limited" | "not_found" | "unsupported",
+  message: string, re?: number }
+```
+
+### 3.2 Client → server
+
+Every command may carry `id: number`; it is echoed in `error.re`. Successful commands are
+not acknowledged individually — their effect arrives as a broadcast.
+
+```ts
+{ t: "ping", c: number }                                   // c = client monotonic ms
+
+// --- playback (needs perms.control) ---
+// `seq` = the Playback.seq the client last saw. Older than the server's → silently dropped.
+{ t: "play",  position: number, seq: number }
+{ t: "pause", position: number, seq: number }
+{ t: "seek",  position: number, seq: number }
+{ t: "rate",  rate: number,     seq: number }              // 0.25 … 3
+
+// --- reports (any member) ---
+{ t: "status", status: "ready" | "buffering" | "error" }   // max 4 per second
+{ t: "ended",  mediaId: string }                           // current media finished locally
+{ t: "meta",   mediaId: string, duration: number }         // learned the duration
+
+// --- queue (needs perms.queue) ---
+// Exactly one of url / fileId. mode: "now" replaces the current media (old one is dropped),
+// "next" inserts at the front of the queue, "last" appends (default).
+// If nothing is playing, any mode starts the item immediately.
+{ t: "queue.add", url?: string, fileId?: string, mode?: "now" | "next" | "last" }
+{ t: "queue.remove", itemId: string }
+{ t: "queue.move", itemId: string, toIndex: number }
+{ t: "queue.play", itemId: string }                        // jump to this queued item now
+{ t: "queue.next" }                                        // skip to next; stops if queue empty
+{ t: "queue.clear" }
+{ t: "stop" }                                              // unload current media (keeps queue)
+
+// --- chat (needs perms.chat) ---
+{ t: "chat", text: string }                                // 1–2000 chars; max 5 per 3 s
+
+// --- moderation ---
+{ t: "member.kick",  userId: string }                      // owner/moderator
+{ t: "member.ban",   userId: string }                      // owner/moderator
+{ t: "member.unban", userId: string }                      // owner/moderator
+{ t: "member.perms", userId: string, overrides: Partial<PermOverrides> }   // owner/moderator
+{ t: "member.role",  userId: string, role: "moderator" | "member" }        // owner
+{ t: "room.transfer", userId: string }                     // owner: make this member the owner
+{ t: "room.update", name?: string, settings?: Partial<RoomSettings> }      // owner
+```
+
+### 3.3 Server behaviour
+
+**Join.** Upgrade allowed unless banned; if `locked`, only users with an existing
+`room_members` row, the owner, and admins. On join the server upserts the membership row,
+sends `hello` to the newcomer and `members` to the others. A user may hold several
+connections; `Member.connections` counts them and a system chat line is emitted only for
+the first join / last leave (debounced 3 s so a reload does not spam the chat).
+
+**Effective permissions.** Owner, moderators, admins: all `true`. Members:
+`override ?? room default` for each of the three.
+
+**Playback commands.** With `now` = server time and
+`expected = playing ? position + (now - at)/1000 * rate : position`:
+
+| Command | Dropped when | Otherwise |
+|---|---|---|
+| `play` | no media; or already playing and `\|position - expected\| ≤ 1.0` | `playing=true, position=cmd.position, at=now` |
+| `pause` | no media; or already paused and `\|position - playback.position\| ≤ 0.5` | `playing=false, position=cmd.position, at=now` |
+| `seek` | no media; or `\|position - expected\| ≤ 0.5` | `position=cmd.position, at=now` (playing unchanged) |
+| `rate` | no media; or equal to the current rate | re-base `position=expected, at=now`, then `rate=cmd.rate` |
+
+Positions are clamped to `[0, duration]` when the duration is known. Commands whose `seq`
+is lower than the current `seq` are dropped silently. Lack of permission → `error
+forbidden`. Each accepted command increments `seq` and broadcasts `playback`.
+
+**Starting media.** When an item becomes current (queue add into an idle room,
+`queue.play`, `queue.next`, auto-advance, mode `now`):
+`playing=true, position=0, rate=1, at=now+1500` and `playback {cause:"media"}` is broadcast,
+followed by `queue` if the queue changed.
+
+**`ended`.** Accepted from any member when `mediaId` equals the current media id and, if
+the duration is known, `expected ≥ duration - 3`. First valid report wins: if
+`autoplayNext` and the queue is non-empty the next item starts (cause `"ended"`); otherwise
+`playing=false, position=duration ?? expected` is broadcast (cause `"ended"`).
+Independently, when the duration is known the server arms its own timer for
+`duration + 2 s` of playback and advances by itself if no client reported.
+
+**`meta`.** If the current media's duration is unknown and `mediaId` matches, store it and
+re-broadcast `playback` with the same `seq + 1` semantics (cause `"seek"` is not used; use
+cause `"media"` without resetting position).
+
+**`queue.add`.** `url` is resolved exactly like `POST /media/resolve`. `fileId` must be a
+`ready` library file → `Media { source:"file", url:"/api/files/{id}/stream", ref:id, … }`.
+Queue length cap: 500. On success broadcast `queue` and/or `playback`.
+
+**Moderation.** `kick`: every connection of the target receives `kicked {reason:"kick"}`
+and is closed; they may rejoin. `ban`: same with `reason:"ban"`, `banned=1` persisted,
+further upgrades are refused. Targets must be plain members unless the actor is the owner
+or an admin; nobody can act on the owner; an admin can only be acted on by an admin.
+`member.perms` merges overrides (`null` clears one), then broadcasts `members` and sends
+`self` to the target. `member.role` likewise. `room.transfer` makes the target the owner
+and the previous owner a moderator. `room.update` persists and broadcasts `room`, then
+`members` (defaults may change effective perms) and `self` where it changed.
+
+**System chat lines** (kind `system`): joined, left, was kicked, was banned, changed the
+media ("Sam queued …", "Sam skipped …"). Not for play/pause/seek (too noisy; the UI shows
+those as a transient toast from `playback.by`).
+
+**Rate limits per connection.** 30 messages / second overall (excess → `error
+rate_limited`, repeated abuse → close); `chat` 5 / 3 s; `status` 4 / s.
+
+**Close codes.** `4001` kicked/banned/deleted (client must not reconnect), `4002` session
+ended, `1001` server shutting down (client reconnects), `1008` protocol violation.

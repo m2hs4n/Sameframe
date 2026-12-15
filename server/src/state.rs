@@ -5,9 +5,15 @@ use std::sync::Arc;
 
 use axum::http::HeaderValue;
 use sqlx::SqlitePool;
+use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
+use crate::api::uploads::UploadLocks;
 use crate::auth::ratelimit::LoginLimiter;
 use crate::config::Config;
+use crate::downloads::worker::Downloads;
+use crate::events::EventBus;
 use crate::room::registry::Registry;
 
 #[derive(Clone)]
@@ -23,6 +29,16 @@ pub struct Inner {
     pub http: reqwest::Client,
     /// The `Content-Security-Policy` header value (includes hashes of the SPA's inline scripts).
     pub csp: HeaderValue,
+    /// Library and download events for `GET /api/events`.
+    pub events: EventBus,
+    /// Cancelled when the server shuts down; background work and long responses stop.
+    pub shutdown: CancellationToken,
+    /// Background jobs (processing, downloads), awaited on shutdown.
+    pub tasks: TaskTracker,
+    /// `MATINEE_PROCESS_CONCURRENCY` slots for ffmpeg work.
+    pub process_slots: Semaphore,
+    pub upload_locks: UploadLocks,
+    pub downloads: Downloads,
 }
 
 impl AppState {

@@ -22,6 +22,11 @@ pub struct Config {
     pub allow_private_downloads: bool,
     pub trust_proxy: bool,
     pub log: String,
+    /// External tools (`MATINEE_FFMPEG_BIN`, `MATINEE_FFPROBE_BIN`, `MATINEE_YTDLP_BIN`):
+    /// a name looked up on `PATH` or a path.
+    pub ffmpeg_bin: String,
+    pub ffprobe_bin: String,
+    pub ytdlp_bin: String,
 }
 
 impl Config {
@@ -79,6 +84,9 @@ impl Config {
             allow_private_downloads: parse_bool("MATINEE_ALLOW_PRIVATE_DOWNLOADS")?,
             trust_proxy: parse_bool("MATINEE_TRUST_PROXY")?,
             log: var("MATINEE_LOG").unwrap_or_else(|| "info".into()),
+            ffmpeg_bin: var("MATINEE_FFMPEG_BIN").unwrap_or_else(|| "ffmpeg".into()),
+            ffprobe_bin: var("MATINEE_FFPROBE_BIN").unwrap_or_else(|| "ffprobe".into()),
+            ytdlp_bin: var("MATINEE_YTDLP_BIN").unwrap_or_else(|| "yt-dlp".into()),
         })
     }
 
@@ -91,6 +99,25 @@ impl Config {
 
     pub fn db_path(&self) -> PathBuf {
         self.data_dir.join("matinee.db")
+    }
+
+    /// Library blobs (`media/ab/<id>.<ext>`).
+    pub fn media_dir(&self) -> PathBuf {
+        self.data_dir.join("media")
+    }
+
+    /// Thumbnails (`thumbs/ab/<id>.webp`).
+    pub fn thumbs_dir(&self) -> PathBuf {
+        self.data_dir.join("thumbs")
+    }
+
+    /// Uploads and downloads in progress, intermediate processing outputs.
+    pub fn tmp_dir(&self) -> PathBuf {
+        self.data_dir.join("tmp")
+    }
+
+    pub fn max_upload_bytes(&self) -> u64 {
+        self.max_upload_mb.saturating_mul(1024 * 1024)
     }
 }
 
@@ -124,6 +151,9 @@ mod tests {
         assert_eq!(c.session_days, 30);
         assert!(!c.secure_cookies());
         assert!(!c.trust_proxy);
+        assert_eq!(c.ytdlp_bin, "yt-dlp");
+        assert_eq!(c.ffprobe_bin, "ffprobe");
+        assert_eq!(c.max_upload_bytes(), 20480 * 1024 * 1024);
     }
 
     #[test]

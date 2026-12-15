@@ -3,6 +3,8 @@
 
 use sqlx::SqlitePool;
 
+use crate::db;
+use crate::media::names;
 use crate::room::protocol::MediaKind;
 
 /// What the room needs to know about a `ready` library file.
@@ -18,7 +20,19 @@ pub struct LibraryMedia {
 
 /// Looks up a library file that is `ready` to stream. `Ok(None)` means "no such playable
 /// file" and is reported to the client as `not_found`.
-// TODO(library): query the `files` table (status = 'ready') once migration 0002 adds it.
-pub async fn ready_file(_db: &SqlitePool, _file_id: &str) -> sqlx::Result<Option<LibraryMedia>> {
-    Ok(None)
+pub async fn ready_file(db: &SqlitePool, file_id: &str) -> sqlx::Result<Option<LibraryMedia>> {
+    let file = db::files::get(db, file_id).await?;
+    Ok(file
+        .filter(|f| f.status == db::files::READY)
+        .map(|f| LibraryMedia {
+            kind: if f.kind == "audio" {
+                MediaKind::Audio
+            } else {
+                MediaKind::Video
+            },
+            title: names::stem(&f.name).to_owned(),
+            thumbnail: f.thumbnail_url(),
+            duration: f.duration,
+            id: f.id,
+        }))
 }

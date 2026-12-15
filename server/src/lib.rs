@@ -6,7 +6,10 @@ pub mod api;
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod downloads;
 pub mod error;
+pub mod events;
+pub mod exec;
 pub mod media;
 pub mod room;
 pub mod security;
@@ -24,6 +27,9 @@ use axum::Router;
 use axum::middleware::from_fn_with_state;
 use axum::serve::ListenerExt;
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::config::Config;
 use crate::room::registry::Registry;
@@ -56,14 +62,29 @@ pub async fn build(config: Config) -> anyhow::Result<(Router, AppState)> {
     let spa = Arc::new(web::Spa::new(&config.static_dir));
     let csp = security::content_security_policy(&spa.inline_script_hashes());
 
+    for dir in [config.media_dir(), config.thumbs_dir(), config.tmp_dir()] {
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .with_context(|| format!("creating {}", dir.display()))?;
+    }
+    media::process::clean_tmp(&config.tmp_dir()).await;
+
     let state = AppState::new(Inner {
         rooms: Registry::new(db.clone(), http.clone()),
         login_limiter: Default::default(),
+        events: Default::default(),
+        shutdown: CancellationToken::new(),
+        tasks: TaskTracker::new(),
+        process_slots: Semaphore::new(config.process_concurrency),
+        upload_locks: Default::default(),
+        downloads: Default::default(),
         config,
         db,
         http,
         csp,
     });
+    media::process::resume_pending(&state).await?;
+    downloads::worker::start(&state).await?;
     spawn_janitor(state.clone());
 
     let api = api::router().layer(from_fn_with_state(state.clone(), security::origin_guard));
@@ -86,6 +107,7 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
     let rooms = state.rooms.clone();
+    let shutdown_token = state.shutdown.clone();
     let listener = listener.tap_io(|tcp| {
         // Small realtime messages must not wait for Nagle's algorithm.
         let _ = tcp.set_nodelay(true);
@@ -97,15 +119,25 @@ pub async fn serve(
     .with_graceful_shutdown(async move {
         shutdown.await;
         tracing::info!("shutting down");
+        // Ends SSE streams and media responses, stops workers and kills external tools.
+        shutdown_token.cancel();
         rooms.shutdown(SHUTDOWN_GRACE).await;
     })
     .await
     .context("server error")?;
+    state.shutdown.cancel();
+    state.tasks.close();
+    if tokio::time::timeout(SHUTDOWN_GRACE, state.tasks.wait())
+        .await
+        .is_err()
+    {
+        tracing::warn!("background jobs did not stop in time");
+    }
     state.db.close().await;
     Ok(())
 }
 
-/// Periodic cleanup: expired sessions and stale login-limiter entries.
+/// Periodic cleanup: expired sessions, stale login-limiter entries, abandoned uploads.
 fn spawn_janitor(state: AppState) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(JANITOR_INTERVAL);
@@ -120,6 +152,9 @@ fn spawn_janitor(state: AppState) {
                 Ok(0) => {}
                 Ok(n) => tracing::debug!(sessions = n, "removed expired sessions"),
                 Err(e) => tracing::warn!(error = %e, "session cleanup failed"),
+            }
+            if let Err(e) = api::uploads::clean_stale(&state).await {
+                tracing::warn!(error = %e, "upload cleanup failed");
             }
         }
     });

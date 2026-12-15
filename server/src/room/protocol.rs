@@ -165,8 +165,12 @@ pub struct PermOverridesPatch {
 }
 
 /// Maps a present key (including `null`) to `Some(..)`, so `None` means "key absent".
-fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<bool>>, D::Error> {
-    Option::<bool>::deserialize(d).map(Some)
+pub(crate) fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 impl PermOverrides {

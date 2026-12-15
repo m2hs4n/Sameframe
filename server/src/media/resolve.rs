@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::room::protocol::{MediaKind, MediaSource};
 
-const AUDIO_EXT: &[&str] = &[
+pub(crate) const AUDIO_EXT: &[&str] = &[
     "mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "wav", "weba",
 ];
 const VIDEO_EXT: &[&str] = &["mp4", "m4v", "webm", "mov", "ogv", "mkv"];

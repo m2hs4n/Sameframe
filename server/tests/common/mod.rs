@@ -2,7 +2,10 @@
 
 #![allow(dead_code)]
 
+pub mod media;
+
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -22,6 +25,8 @@ pub const ADMIN_PASSWORD: &str = "admin-password-1";
 pub struct TestApp {
     pub addr: SocketAddr,
     pub base: String,
+    /// The data directory (`MATINEE_DATA_DIR`).
+    pub data: PathBuf,
     _dir: TempDir,
     stop: Option<oneshot::Sender<()>>,
 }
@@ -35,11 +40,20 @@ impl Drop for TestApp {
 }
 
 pub async fn spawn() -> TestApp {
-    spawn_with_web(&[]).await
+    spawn_full(&[], &[]).await
 }
 
 /// Like [`spawn`], with a web build made of `(relative path, contents)` files.
 pub async fn spawn_with_web(files: &[(&str, &[u8])]) -> TestApp {
+    spawn_full(files, &[]).await
+}
+
+/// Like [`spawn`], with extra `MATINEE_*` settings.
+pub async fn spawn_with_env(env: &[(&str, &str)]) -> TestApp {
+    spawn_full(&[], env).await
+}
+
+async fn spawn_full(files: &[(&str, &[u8])], env: &[(&str, &str)]) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().to_str().unwrap().to_owned();
     let web = format!("{data}/web");
@@ -52,7 +66,10 @@ pub async fn spawn_with_web(files: &[(&str, &[u8])]) -> TestApp {
         "MATINEE_DATA_DIR" => Some(data.clone()),
         "MATINEE_STATIC_DIR" => Some(web.clone()),
         "MATINEE_ADMIN_PASSWORD" => Some(ADMIN_PASSWORD.into()),
-        _ => None,
+        _ => env
+            .iter()
+            .find(|(name, _)| *name == k)
+            .map(|(_, v)| (*v).to_owned()),
     })
     .unwrap();
     let (router, state) = matinee_server::build(config).await.unwrap();
@@ -65,6 +82,7 @@ pub async fn spawn_with_web(files: &[(&str, &[u8])]) -> TestApp {
     TestApp {
         addr,
         base: format!("http://{addr}"),
+        data: dir.path().to_owned(),
         _dir: dir,
         stop: Some(stop),
     }
@@ -153,6 +171,53 @@ impl Client {
     pub async fn delete(&self, path: &str) -> (StatusCode, Value) {
         let (s, v, _) = self.send(Method::DELETE, path, None).await;
         (s, v)
+    }
+
+    /// A request with raw bytes and extra headers; returns the raw response body.
+    pub async fn raw(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<Vec<u8>>,
+    ) -> (StatusCode, reqwest::header::HeaderMap, Vec<u8>) {
+        let mut req = self
+            .http
+            .request(method, format!("{}{path}", self.base))
+            .header(ORIGIN, &self.base);
+        if let Some(c) = &self.cookie {
+            req = req.header(COOKIE, c);
+        }
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        if let Some(b) = body {
+            req = req.body(b);
+        }
+        let res = req.send().await.unwrap();
+        let status = res.status();
+        let headers = res.headers().clone();
+        (status, headers, res.bytes().await.unwrap().to_vec())
+    }
+
+    /// Opens `GET /api/events`.
+    pub async fn events(&self) -> Sse {
+        let res = self
+            .http
+            .get(format!("{}/api/events", self.base))
+            .header(COOKIE, self.cookie.clone().unwrap_or_default())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()["content-type"].to_str().unwrap(),
+            "text/event-stream"
+        );
+        Sse {
+            res,
+            buf: String::new(),
+        }
     }
 
     pub async fn try_login(&mut self, username: &str, password: &str) -> (StatusCode, Value) {
@@ -296,5 +361,79 @@ impl Ws {
                 Some(Ok(_)) => {}
             }
         }
+    }
+}
+
+/// A Server-Sent Events reader.
+pub struct Sse {
+    res: reqwest::Response,
+    buf: String,
+}
+
+impl Sse {
+    /// The next `(event, data)`; comments (keep-alives) are skipped.
+    pub async fn next(&mut self, timeout: Duration) -> (String, Value) {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            if let Some(pos) = self.buf.find("\n\n") {
+                let block: String = self.buf.drain(..pos + 2).collect();
+                let mut event = String::from("message");
+                let mut data = String::new();
+                for line in block.lines() {
+                    if let Some(v) = line.strip_prefix("event:") {
+                        event = v.trim().to_owned();
+                    } else if let Some(v) = line.strip_prefix("data:") {
+                        data.push_str(v.trim_start());
+                    }
+                }
+                if data.is_empty() {
+                    continue;
+                }
+                return (event, serde_json::from_str(&data).unwrap());
+            }
+            let chunk = tokio::time::timeout_at(deadline, self.res.chunk())
+                .await
+                .expect("timed out waiting for an SSE event")
+                .unwrap()
+                .expect("SSE stream ended");
+            self.buf.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    }
+
+    /// Skips events until one satisfies `pred`.
+    pub async fn until(
+        &mut self,
+        timeout: Duration,
+        pred: impl Fn(&str, &Value) -> bool,
+    ) -> (String, Value) {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let (e, v) = self.next(left).await;
+            if pred(&e, &v) {
+                return (e, v);
+            }
+        }
+    }
+}
+
+/// Polls `GET path` until `pred` holds on the JSON (or panics after `timeout`).
+pub async fn wait_json(
+    client: &Client,
+    path: &str,
+    timeout: Duration,
+    pred: impl Fn(&Value) -> bool,
+) -> Value {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let (_, v) = client.get(path).await;
+        if pred(&v) {
+            return v;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "condition not met in time; last: {v}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }

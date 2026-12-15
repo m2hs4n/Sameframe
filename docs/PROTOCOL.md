@@ -494,3 +494,49 @@ Decisions taken during implementation. They are part of the contract.
   `1001`, `1006`, `1008`, `1011`.
 - System chat lines: joined, left, was kicked, was banned, queued *T*, started *T*,
   skipped *T*, stopped *T*, cleared the queue.
+
+**Library**
+
+- `breadcrumbs` run from the top-level folder down to the current folder, inclusive.
+- Sibling folder names conflict case-insensitively (`409`).
+- Deleting a folder: a creator without `canManageLibrary` gets `403` if the subtree holds
+  folders or files owned by someone else.
+- A remux or conversion changes the display name's extension (`.mp4` / `.m4a`). Remux and
+  fast-start keep the main video and audio streams only.
+- Not media → `status: "failed"`, `error: "This is not a playable audio or video file."`.
+- A failed conversion returns the file to `ready` with the original bytes and
+  `error: "Conversion failed: …"` — a `ready` file may therefore carry an `error`.
+- `POST /files/:id/convert`: `400` on a failed file, `409` while processing.
+- `stream` / `download`: `409` while processing, `404` for a failed file. Multi-range or
+  malformed `Range` headers are ignored (full body, `200`). `HEAD` and `If-None-Match` are
+  supported. Thumbnails are immutable; their URL carries a `?v=` version.
+- Moving a file emits `file.removed` (old `folderId`) then `file`. Deleting a folder emits
+  `file.removed` for every contained file, then `folder {parentId}`.
+
+**Uploads**
+
+- Wrong offset: `409`, `error.message` is the bare offset (e.g. `"1048576"`), and the
+  `Upload-Offset` header carries the same number. Clients read the header.
+- Someone else's upload → `404`. `size ≤ 0` → `400`. Not enough free disk → `413`. A chunk
+  over 64 MiB → `413`. A chunk running past `size` → `400` and the chunk is discarded.
+- If the connection drops mid-chunk, the bytes already received are kept.
+- `complete` → `200`. If the target folder was deleted meanwhile, the file lands at the root.
+
+**Downloads**
+
+- Cancel applies to `held`, `scheduled`, `queued`, `probing`, `downloading`; `409` during
+  `processing` and for finished jobs. `DELETE` applies to `held`, `scheduled`, `completed`,
+  `failed`, `cancelled`; `409` for active jobs. Start / retry in the wrong state → `409`.
+  A job the caller may not see → `404`.
+- yt-dlp missing on the server: `probe`, create, start and retry → `400`
+  `"yt-dlp is not installed on this server."`. Listing still works.
+- A playlist URL → `400` from `probe`.
+- `progress` tops out at `0.99` until the job is `completed`.
+- The file's display name is the sanitised title plus the detected extension; its owner is
+  the job's creator.
+- After a restart, `probing` / `downloading` jobs return to `queued`.
+
+**Events**
+
+- An open SSE stream is not closed when its user is disabled; it ends with the session's
+  next reconnect.

@@ -2,8 +2,13 @@
 
 pub mod admin;
 pub mod auth;
+pub mod downloads;
+pub mod events;
+pub mod library;
 pub mod media;
 pub mod rooms;
+pub mod stream;
+pub mod uploads;
 
 use axum::extract::FromRequest;
 use axum::routing::get;
@@ -25,6 +30,11 @@ pub fn router() -> Router<AppState> {
         .merge(admin::router())
         .merge(rooms::router())
         .merge(media::router())
+        .merge(library::router())
+        .merge(stream::router())
+        .merge(uploads::router())
+        .merge(downloads::router())
+        .merge(events::router())
         .fallback(not_found)
 }
 

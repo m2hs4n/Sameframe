@@ -1,8 +1,12 @@
 //! SQLite pool and query modules, one per aggregate.
 
+pub mod downloads;
+pub mod files;
+pub mod folders;
 pub mod invites;
 pub mod rooms;
 pub mod sessions;
+pub mod uploads;
 pub mod users;
 
 use std::path::Path;

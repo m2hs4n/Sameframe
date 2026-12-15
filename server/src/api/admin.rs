@@ -1,6 +1,5 @@
 //! `/admin/*` (PROTOCOL §2.3). Every handler requires the `admin` role.
 
-use std::path::Path as FsPath;
 use std::time::Duration;
 
 use axum::extract::{Path, State};
@@ -9,7 +8,6 @@ use axum::routing::{delete, get, patch};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::process::Command;
 
 use super::Body;
 use crate::auth::{
@@ -18,6 +16,7 @@ use crate::auth::{
 use crate::db;
 use crate::db::users::{Caps, NewUser};
 use crate::error::{ApiError, ApiResult};
+use crate::exec;
 use crate::room::actor::SessionFilter;
 use crate::room::protocol::KickReason;
 use crate::state::AppState;
@@ -297,12 +296,11 @@ async fn delete_invite(
 async fn stats(State(state): State<AppState>, _: AdminUser) -> ApiResult<Json<Value>> {
     let users = db::users::count(&state.db).await?;
     let rooms = db::rooms::count(&state.db).await?;
-    // TODO(library): count files and sum their sizes once the files table exists.
-    let (files, library_bytes) = (0i64, 0i64);
-    let (free, total) = disk_space(&state.config.data_dir).unzip();
+    let (files, library_bytes) = db::files::totals(&state.db).await?;
+    let (free, total) = util::disk_space(&state.config.data_dir).unzip();
     let (ffmpeg, ytdlp) = tokio::join!(
-        tool_version("ffmpeg", "-version"),
-        tool_version("yt-dlp", "--version")
+        tool_version(&state, &state.config.ffmpeg_bin, "ffmpeg", "-version"),
+        tool_version(&state, &state.config.ytdlp_bin, "yt-dlp", "--version")
     );
     Ok(Json(json!({
         "users": users,
@@ -317,36 +315,17 @@ async fn stats(State(state): State<AppState>, _: AdminUser) -> ApiResult<Json<Va
     })))
 }
 
-/// `(free, total)` bytes of the filesystem holding `path`.
-fn disk_space(path: &FsPath) -> Option<(u64, u64)> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
-    let c = CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: `c` is a valid NUL-terminated path and `st` is a properly sized out-buffer
-    // that statvfs fully initialises when it returns 0.
-    let st = unsafe {
-        if libc::statvfs(c.as_ptr(), st.as_mut_ptr()) != 0 {
-            return None;
-        }
-        st.assume_init()
-    };
-    let frsize = st.f_frsize as u64;
-    Some((st.f_bavail as u64 * frsize, st.f_blocks as u64 * frsize))
-}
-
 /// Version string of an external tool, or `None` if it is missing or misbehaves.
-async fn tool_version(bin: &str, flag: &str) -> Option<String> {
-    let run = Command::new(bin).arg(flag).kill_on_drop(true).output();
-    let out = tokio::time::timeout(Duration::from_secs(5), run)
+async fn tool_version(state: &AppState, bin: &str, name: &str, flag: &str) -> Option<String> {
+    let mut cmd = exec::command(bin);
+    cmd.arg(flag);
+    let out = exec::run(cmd, Duration::from_secs(5), &state.shutdown)
         .await
-        .ok()?
         .ok()?;
     if !out.status.success() {
         return None;
     }
-    parse_version(bin, &String::from_utf8_lossy(&out.stdout))
+    parse_version(name, &String::from_utf8_lossy(&out.stdout))
 }
 
 fn parse_version(bin: &str, stdout: &str) -> Option<String> {
@@ -376,11 +355,5 @@ mod tests {
             Some("2025.01.15".into())
         );
         assert_eq!(parse_version("yt-dlp", ""), None);
-    }
-
-    #[test]
-    fn disk_space_of_tmp() {
-        let (free, total) = disk_space(&std::env::temp_dir()).unwrap();
-        assert!(total > 0 && free <= total);
     }
 }

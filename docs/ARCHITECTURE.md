@@ -202,8 +202,9 @@ element* is what makes or breaks this kind of app. Rules:
 - **Server-side dedupe**: `play` while already playing within 1 s of the expected position,
   `pause` while already paused, and `seek` within 0.5 s of the expected position are
   dropped. Even a misbehaving client cannot create a feedback loop.
-- **Stale commands**: every command carries the `seq` the client last saw. If it is older
-  than the server's `seq`, the command is dropped (first writer wins).
+- **Stale commands**: every command carries the `seq` the client last saw. If *someone
+  else* changed playback since then (or the media changed), the command is dropped — first
+  writer wins. A user's own rapid follow-ups are never dropped.
 
 ### 5.5 Room actor
 
@@ -408,8 +409,9 @@ These are requirements, not suggestions.
 
 - Argon2id passwords; hashed session tokens; login rate limit (per IP + username).
 - `Origin` must match the public URL on all state-changing requests and on WebSocket upgrade.
-- Security headers on every response: CSP (self + YouTube frames/scripts, media from any
-  https origin), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`,
+- Security headers on every response: CSP (self + YouTube frames/scripts, media and images from any
+  http(s) origin — plain-http sources only matter on plain-http installs; browsers block
+  mixed content on https regardless), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`,
   `frame-ancestors 'none'`.
 - All user text (names, chat, titles, file names) is rendered as text, never as HTML.
 - Uploads: size cap, type verified by `ffprobe`, stored under generated names.

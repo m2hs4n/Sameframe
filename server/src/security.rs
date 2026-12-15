@@ -23,13 +23,17 @@ pub fn content_security_policy(script_hashes: &[String]) -> HeaderValue {
         script_src.push(' ');
         script_src.push_str(h);
     }
+    // `http:` in img/media/connect-src: on a plain-http deployment (LAN, no TLS) direct
+    // `http://` video links, thumbnails and HLS playlists/segments (fetched by hls.js via
+    // XHR/fetch, hence connect-src) must load. On https deployments the browser's
+    // mixed-content rules block them regardless of this policy, so it costs nothing there.
     let csp = format!(
         "default-src 'self'; \
          script-src {script_src}; \
          style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data: blob: https:; \
-         media-src 'self' blob: https:; \
-         connect-src 'self' https:; \
+         img-src 'self' data: blob: https: http:; \
+         media-src 'self' blob: https: http:; \
+         connect-src 'self' https: http:; \
          font-src 'self' data:; \
          worker-src 'self' blob:; \
          frame-src https://www.youtube.com https://www.youtube-nocookie.com; \

@@ -344,7 +344,7 @@ not acknowledged individually — their effect arrives as a broadcast.
 { t: "ping", c: number }                                   // c = client monotonic ms
 
 // --- playback (needs perms.control) ---
-// `seq` = the Playback.seq the client last saw. Older than the server's → silently dropped.
+// `seq` = the Playback.seq the client last saw. Dropped silently when stale (see §3.3).
 { t: "play",  position: number, seq: number }
 { t: "pause", position: number, seq: number }
 { t: "seek",  position: number, seq: number }
@@ -401,9 +401,17 @@ the first join / last leave (debounced 3 s so a reload does not spam the chat).
 | `seek` | no media; or `\|position - expected\| ≤ 0.5` | `position=cmd.position, at=now` (playing unchanged) |
 | `rate` | no media; or equal to the current rate | re-base `position=expected, at=now`, then `rate=cmd.rate` |
 
-Positions are clamped to `[0, duration]` when the duration is known. Commands whose `seq`
-is lower than the current `seq` are dropped silently. Lack of permission → `error
-forbidden`. Each accepted command increments `seq` and broadcasts `playback`.
+Positions are clamped to `[0, duration]` when the duration is known. Lack of permission →
+`error forbidden`. Each accepted command increments `seq` and broadcasts `playback`.
+
+**Stale commands.** A command is stale — and dropped silently — only when, since the `seq`
+it carries, playback was changed *by someone else*: another user's accepted playback
+command, or any media change, stop, auto-advance or end of media (whoever caused it; old
+positions are meaningless for new media). A user's own earlier play / pause / seek / rate
+commands never make their later ones stale, so rapid repeated input (three quick seeks)
+is applied in full. `meta` updates never make anything stale. A `seq` higher than the
+current one is treated as current. The server remembers the origin of the last 64 changes;
+a command older than that window is stale.
 
 **Starting media.** When an item becomes current (queue add into an idle room,
 `queue.play`, `queue.next`, auto-advance, mode `now`):
@@ -418,8 +426,8 @@ Independently, when the duration is known the server arms its own timer for
 `duration + 2 s` of playback and advances by itself if no client reported.
 
 **`meta`.** If the current media's duration is unknown and `mediaId` matches, store it and
-re-broadcast `playback` with the same `seq + 1` semantics (cause `"seek"` is not used; use
-cause `"media"` without resetting position).
+re-broadcast `playback` with `seq + 1` and cause `"media"`, leaving position, `at` and
+`playing` untouched.
 
 **`queue.add`.** `url` is resolved exactly like `POST /media/resolve`. `fileId` must be a
 `ready` library file → `Media { source:"file", url:"/api/files/{id}/stream", ref:id, … }`.

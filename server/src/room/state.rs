@@ -31,6 +31,8 @@ pub const CHAT_MAX_CHARS: usize = 2000;
 pub const ROOM_NAME_MAX_CHARS: usize = 60;
 pub const MIN_RATE: f64 = 0.25;
 pub const MAX_RATE: f64 = 3.0;
+/// How many recent `seq` bumps the stale-command rule remembers.
+pub const SEQ_HISTORY: usize = 64;
 
 pub type ConnId = u64;
 
@@ -175,6 +177,17 @@ pub enum Effect {
     },
 }
 
+/// Who caused a `playback.seq` bump; decides which commands it makes stale.
+#[derive(Debug, Clone, PartialEq)]
+enum SeqOrigin {
+    /// An accepted play/pause/seek/rate from this user: stale for everyone else only.
+    User(String),
+    /// Media change, stop, unload, auto-advance or end of media: stale for everyone.
+    Barrier,
+    /// Duration filled in by `meta`: never makes anything stale.
+    Neutral,
+}
+
 #[derive(Debug, Clone)]
 struct Presence {
     connections: u32,
@@ -198,6 +211,9 @@ pub struct RoomState {
     owner_id: String,
     settings: RoomSettings,
     playback: Playback,
+    /// The last [`SEQ_HISTORY`] bumps as `(seq after the bump, origin)`, oldest first and
+    /// contiguous. Starts empty, so a restored `seq` acts as a barrier.
+    seq_history: VecDeque<(u64, SeqOrigin)>,
     queue: Vec<Media>,
     /// The current media played to its end and nothing followed.
     finished: bool,
@@ -221,6 +237,7 @@ impl RoomState {
             owner_id: init.owner_id,
             settings: init.settings,
             playback: init.playback,
+            seq_history: VecDeque::with_capacity(SEQ_HISTORY),
             queue: init.queue,
             finished: false,
             roster: init
@@ -858,7 +875,7 @@ impl RoomState {
                 "You are not allowed to control the player.",
             ));
         }
-        if self.playback.media.is_none() || seq < self.playback.seq {
+        if self.playback.media.is_none() || self.is_stale(uid, seq) {
             return Ok(Vec::new());
         }
         let expected = self.clamp_position(self.expected(now));
@@ -905,8 +922,42 @@ impl RoomState {
         };
         // Any user action on finished media revives it (e.g. seeking back and playing).
         self.finished = false;
-        self.playback.seq += 1;
+        self.bump_seq(SeqOrigin::User(uid.to_owned()));
         Ok(vec![self.playback_msg(Some(uid), cause)])
+    }
+
+    /// The single place `playback.seq` is bumped, so every bump is remembered.
+    fn bump_seq(&mut self, origin: SeqOrigin) {
+        self.playback.seq += 1;
+        if self.seq_history.len() == SEQ_HISTORY {
+            self.seq_history.pop_front();
+        }
+        self.seq_history.push_back((self.playback.seq, origin));
+    }
+
+    /// A command carrying `seq` (the last one its sender saw) is stale if, since then,
+    /// the playback was changed by anyone but that user's own playback commands — or if
+    /// the changes since then are no longer all remembered. `meta` bumps are neutral and a
+    /// `seq` ahead of the server's counts as current.
+    fn is_stale(&self, uid: &str, seq: u64) -> bool {
+        let Some(missed) = self.playback.seq.checked_sub(seq).filter(|&n| n > 0) else {
+            return false;
+        };
+        let Ok(missed) = usize::try_from(missed) else {
+            return true;
+        };
+        if missed > self.seq_history.len() {
+            return true;
+        }
+        self.seq_history
+            .iter()
+            .rev()
+            .take(missed)
+            .any(|(_, origin)| match origin {
+                SeqOrigin::User(u) => u != uid,
+                SeqOrigin::Barrier => true,
+                SeqOrigin::Neutral => false,
+            })
     }
 
     fn set_status(&mut self, uid: &str, status: MemberStatus) -> Vec<Effect> {
@@ -958,7 +1009,7 @@ impl RoomState {
         self.playback.playing = false;
         self.playback.position = end;
         self.playback.at = now;
-        self.playback.seq += 1;
+        self.bump_seq(SeqOrigin::Barrier);
         self.finished = true;
         vec![self.playback_msg(None, PlaybackCause::Ended)]
     }
@@ -974,7 +1025,7 @@ impl RoomState {
             return Ok(Vec::new());
         }
         media.duration = Some(duration);
-        self.playback.seq += 1;
+        self.bump_seq(SeqOrigin::Neutral);
         Ok(vec![self.playback_msg(None, PlaybackCause::Media)])
     }
 
@@ -986,8 +1037,9 @@ impl RoomState {
             position: 0.0,
             rate: 1.0,
             at: now + START_LEAD_MS,
-            seq: self.playback.seq + 1,
+            seq: self.playback.seq,
         };
+        self.bump_seq(SeqOrigin::Barrier);
         self.finished = false;
     }
 
@@ -1178,9 +1230,10 @@ impl RoomState {
 
     fn unload(&mut self, now: i64) {
         self.playback = Playback {
-            seq: self.playback.seq + 1,
+            seq: self.playback.seq,
             ..Playback::idle(now)
         };
+        self.bump_seq(SeqOrigin::Barrier);
         self.finished = false;
     }
 

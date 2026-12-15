@@ -541,6 +541,14 @@ async fn serves_the_spa() {
         csp.contains("'sha256-jajxeYVIwRnpYeIdQAnrCVaykHVFfL+sKIgsbVjP93M='"),
         "{csp}"
     );
+    // Plain-http media works on plain-http deployments (LAN without TLS).
+    for directive in [
+        "img-src 'self' data: blob: https: http:;",
+        "media-src 'self' blob: https: http:;",
+        "connect-src 'self' https: http:;",
+    ] {
+        assert!(csp.contains(directive), "{csp}");
+    }
     assert!(res.text().await.unwrap().contains("window.boot"));
 
     // Client-side routes fall back to index.html.

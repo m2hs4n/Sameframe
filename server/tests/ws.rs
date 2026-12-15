@@ -202,6 +202,34 @@ async fn two_users_sync_playback_queue_and_chat() {
 }
 
 #[tokio::test]
+async fn own_rapid_seeks_are_all_applied() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (bob, _) = app.user(&admin, "bob", json!({})).await;
+    let room = admin.create_room("Room").await;
+    let (mut a, hello) = admin.ws(&room).await;
+    let (mut b, _) = bob.ws(&room).await;
+    assert_eq!(hello["playback"]["seq"], 0);
+    a.send(json!({ "t": "queue.add", "url": "https://cdn.example.com/one.mp4" }))
+        .await;
+    let m = a.recv_t("playback").await;
+    let seq = m["playback"]["seq"].as_u64().unwrap();
+    b.recv_t("playback").await;
+
+    // Three seeks back-to-back, all carrying the seq of the last broadcast.
+    for pos in [30.0, 40.0, 50.0] {
+        a.send(json!({ "t": "seek", "position": pos, "seq": seq }))
+            .await;
+    }
+    for (i, pos) in [30.0, 40.0, 50.0].into_iter().enumerate() {
+        let m = b.recv_t("playback").await;
+        assert_eq!(m["cause"], "seek");
+        assert_eq!(m["playback"]["position"], pos);
+        assert_eq!(m["playback"]["seq"], seq + 1 + i as u64);
+    }
+}
+
+#[tokio::test]
 async fn kick_ban_and_refused_upgrade() {
     let app = common::spawn().await;
     let admin = app.admin().await;

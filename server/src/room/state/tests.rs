@@ -514,6 +514,164 @@ fn stale_seq_and_no_media_are_dropped_silently() {
     );
 }
 
+/// Seek from `conn` carrying `seq`; returns the number of `playback` broadcasts (0 or 1).
+fn seek(r: &mut RoomState, now: i64, conn: ConnId, position: f64, seq: u64) -> usize {
+    let fx = cmd(r, now, conn, ClientCmd::Seek { position, seq });
+    assert!(errors(&fx).is_empty());
+    playbacks(&fx).len()
+}
+
+#[test]
+fn own_rapid_commands_are_not_stale() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", Some(100.0)));
+    let t = T0 + 20_000;
+    // Three seeks within one round-trip, all carrying the seq alice last saw.
+    for pos in [30.0, 40.0, 50.0] {
+        assert_eq!(seek(&mut r, t, ALICE, pos, 1), 1, "seek to {pos}");
+    }
+    // The normal dedupe rules still apply.
+    assert_eq!(seek(&mut r, t, ALICE, 50.2, 1), 0);
+    // Other kinds of her own commands too.
+    let fx = cmd(
+        &mut r,
+        t,
+        ALICE,
+        ClientCmd::Pause {
+            position: 50.0,
+            seq: 1,
+        },
+    );
+    assert_eq!(playbacks(&fx).len(), 1);
+    let p = r.playback();
+    assert_eq!((p.position, p.playing, p.seq), (50.0, false, 5));
+}
+
+#[test]
+fn another_users_change_makes_older_seq_stale() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", Some(100.0)));
+    let t = T0 + 20_000;
+    assert_eq!(seek(&mut r, t, ALICE, 30.0, 1), 1);
+    // Bob had not seen alice's seek → dropped.
+    assert_eq!(seek(&mut r, t, BOB, 60.0, 1), 0);
+    assert_eq!(r.playback().position, 30.0);
+    // Once he has seen it, his command applies.
+    assert_eq!(seek(&mut r, t, BOB, 60.0, 2), 1);
+    assert_eq!((r.playback().position, r.playback().seq), (60.0, 3));
+    // And now alice's pre-bob seq is stale, even though her own seek is in between.
+    assert_eq!(seek(&mut r, t, ALICE, 10.0, 1), 0);
+    assert_eq!(seek(&mut r, t, ALICE, 10.0, 2), 0);
+    assert_eq!(seek(&mut r, t, ALICE, 10.0, 3), 1);
+}
+
+#[test]
+fn media_change_is_a_barrier_even_for_its_author() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", Some(100.0)));
+    let t = T0 + 20_000;
+    assert_eq!(seek(&mut r, t, OWNER, 30.0, 1), 1);
+    start(&mut r, t, media("m2", Some(100.0)));
+    assert_eq!(r.playback().seq, 3);
+    let t = t + 20_000;
+    assert_eq!(seek(&mut r, t, OWNER, 70.0, 2), 0);
+    assert_eq!(seek(&mut r, t, OWNER, 70.0, 1), 0);
+    assert_eq!(r.playback().seq, 3);
+    assert_eq!(seek(&mut r, t, OWNER, 70.0, 3), 1);
+
+    // End of media (parked, no autoplay target) is a barrier too.
+    cmd(&mut r, t, OWNER, ClientCmd::QueueClear);
+    let fx = r.tick(t + 1_000_000);
+    assert_eq!(playbacks(&fx)[0].2, PlaybackCause::Ended);
+    assert_eq!(seek(&mut r, t + 1_000_000, OWNER, 20.0, 4), 0);
+    assert_eq!(seek(&mut r, t + 1_000_000, OWNER, 20.0, 5), 1);
+}
+
+#[test]
+fn meta_bumps_never_make_commands_stale() {
+    let meta = |r: &mut RoomState| {
+        let fx = cmd(
+            r,
+            T0 + 100,
+            BOB,
+            ClientCmd::Meta {
+                media_id: "m1".into(),
+                duration: 600.0,
+            },
+        );
+        assert_eq!(playbacks(&fx).len(), 1);
+    };
+
+    // Between two of alice's own commands.
+    let mut r = room();
+    start(&mut r, T0, media("m1", None));
+    let t = T0 + 20_000;
+    assert_eq!(seek(&mut r, t, ALICE, 30.0, 1), 1);
+    meta(&mut r);
+    assert_eq!(seek(&mut r, t, ALICE, 40.0, 1), 1);
+    assert_eq!((r.playback().position, r.playback().seq), (40.0, 4));
+
+    // Bob carrying the pre-meta seq with no other change in between.
+    let mut r = room();
+    start(&mut r, T0, media("m1", None));
+    meta(&mut r);
+    assert_eq!(seek(&mut r, t, BOB, 40.0, 1), 1);
+    assert_eq!((r.playback().position, r.playback().seq), (40.0, 3));
+}
+
+#[test]
+fn seq_older_than_history_window_is_stale() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", Some(100.0)));
+    let t = T0 + 20_000;
+    // 65 own seeks: the start (seq 1) and the first seek (seq 2) fall out of the window.
+    for i in 0..=SEQ_HISTORY {
+        let pos = if i % 2 == 0 { 10.0 } else { 20.0 };
+        assert_eq!(seek(&mut r, t, ALICE, pos, 1), 1, "seek {i}");
+    }
+    assert_eq!(r.playback().seq, 1 + SEQ_HISTORY as u64 + 1);
+    // Everything after seq 1 is no longer fully remembered → stale.
+    assert_eq!(seek(&mut r, t, ALICE, 50.0, 1), 0);
+    // Everything after seq 2 is remembered and hers → current.
+    assert_eq!(seek(&mut r, t, ALICE, 50.0, 2), 1);
+}
+
+#[test]
+fn seq_ahead_of_server_is_current() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", Some(100.0)));
+    let t = T0 + 20_000;
+    assert_eq!(seek(&mut r, t, BOB, 40.0, 99), 1);
+    assert_eq!(r.playback().seq, 2);
+    assert_eq!(seek(&mut r, t, ALICE, 60.0, u64::MAX), 1);
+}
+
+#[test]
+fn restored_seq_acts_as_barrier() {
+    let mut r = RoomState::new(RoomInit {
+        id: "room1".into(),
+        name: "Movie night".into(),
+        owner_id: "owner".into(),
+        settings: RoomSettings::default(),
+        playback: Playback {
+            media: Some(media("m1", Some(100.0))),
+            playing: false,
+            position: 5.0,
+            rate: 1.0,
+            at: T0,
+            seq: 10,
+        },
+        queue: Vec::new(),
+        roster: Vec::new(),
+        chat_id_prefix: "c-".into(),
+    });
+    join(&mut r, ALICE, user("alice", false));
+    assert_eq!(seek(&mut r, T0, ALICE, 30.0, 9), 0);
+    assert_eq!(seek(&mut r, T0, ALICE, 30.0, 10), 1);
+    assert_eq!(seek(&mut r, T0, ALICE, 40.0, 10), 1);
+    assert_eq!((r.playback().position, r.playback().seq), (40.0, 12));
+}
+
 #[test]
 fn positions_are_clamped_to_duration() {
     let mut r = room();

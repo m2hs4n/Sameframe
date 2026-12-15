@@ -1,0 +1,238 @@
+//! `/auth/*`, `/invites/{code}` (PROTOCOL §2.2).
+
+use axum::extract::{Path, State};
+use axum::http::header::{SET_COOKIE, USER_AGENT};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::Body;
+use crate::auth::{
+    AuthUser, password, session, validate_color, validate_display_name, validate_password,
+    validate_username,
+};
+use crate::db;
+use crate::db::users::{NewUser, UserRow};
+use crate::error::{ApiError, ApiResult};
+use crate::room::actor::SessionFilter;
+use crate::room::protocol::KickReason;
+use crate::security::ClientIp;
+use crate::state::AppState;
+use crate::util;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/auth/login", post(login))
+        .route("/auth/logout", post(logout))
+        .route("/auth/me", get(me).patch(update_me))
+        .route("/auth/password", post(change_password))
+        .route("/auth/register", post(register))
+        .route("/invites/{code}", get(invite_valid))
+}
+
+fn user_json(u: &UserRow) -> Json<Value> {
+    Json(json!({ "user": u.to_api() }))
+}
+
+fn user_agent(headers: &HeaderMap) -> Option<&str> {
+    headers.get(USER_AGENT).and_then(|v| v.to_str().ok())
+}
+
+#[derive(Deserialize)]
+struct LoginReq {
+    username: String,
+    password: String,
+}
+
+async fn login(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Body(req): Body<LoginReq>,
+) -> ApiResult<impl IntoResponse> {
+    let now = util::now_ms();
+    let username = req.username.trim();
+    if !state.login_limiter.allowed(&ip, username, now) {
+        return Err(ApiError::rate_limited(
+            "Too many sign-in attempts. Try again in a few minutes.",
+        ));
+    }
+    let user = db::users::by_username(&state.db, username).await?;
+    let ok = password::verify(req.password, user.as_ref().map(|u| u.password_hash.clone())).await;
+    let user = match user {
+        Some(u) if ok => u,
+        _ => {
+            state.login_limiter.record_failure(&ip, username, now);
+            return Err(ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "Wrong username or password.",
+            ));
+        }
+    };
+    if user.disabled {
+        return Err(ApiError::forbidden("This account has been disabled."));
+    }
+    state.login_limiter.clear(&ip, username);
+    let mut user = user;
+    let cookie = session::start(&state, &user.id, user_agent(&headers)).await?;
+    db::users::touch_seen(&state.db, &user.id, now).await?;
+    user.last_seen_at = Some(now);
+    Ok((cookie, user_json(&user)))
+}
+
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<impl IntoResponse> {
+    if let Some(token) = session::token_from_headers(&headers) {
+        let hash = session::hash_token(token);
+        if let Some(found) = db::sessions::lookup(&state.db, &hash, util::now_ms()).await? {
+            db::sessions::delete(&state.db, &hash).await?;
+            state
+                .rooms
+                .end_sessions(
+                    &found.user.id,
+                    SessionFilter::Only(hash),
+                    KickReason::SignedOut,
+                )
+                .await;
+        }
+    }
+    let mut h = HeaderMap::new();
+    h.insert(SET_COOKIE, session::clear_cookie(&state));
+    Ok((StatusCode::NO_CONTENT, h))
+}
+
+/// Returns the current user and re-issues the cookie so its lifetime slides with use.
+async fn me(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let mut h = HeaderMap::new();
+    if let Some(token) = session::token_from_headers(&headers) {
+        h.insert(SET_COOKIE, session::cookie(&state, token));
+    }
+    (h, user_json(&auth.user))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateMe {
+    display_name: Option<String>,
+    avatar_color: Option<String>,
+}
+
+async fn update_me(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Body(req): Body<UpdateMe>,
+) -> ApiResult<Json<Value>> {
+    let mut user = auth.user;
+    if let Some(n) = req.display_name {
+        user.display_name = validate_display_name(&n)?;
+    }
+    if let Some(c) = req.avatar_color {
+        user.avatar_color = validate_color(&c)?;
+    }
+    db::users::update(&state.db, &user).await?;
+    state.rooms.user_updated(user.brief()).await;
+    Ok(user_json(&user))
+}
+
+#[derive(Deserialize)]
+struct ChangePassword {
+    current: String,
+    new: String,
+}
+
+async fn change_password(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Body(req): Body<ChangePassword>,
+) -> ApiResult<StatusCode> {
+    validate_password(&req.new)?;
+    let mut user = auth.user;
+    if !password::verify(req.current, Some(user.password_hash.clone())).await {
+        return Err(ApiError::bad_request(
+            "Your current password is not correct.",
+        ));
+    }
+    user.password_hash = password::hash(req.new).await?;
+    db::users::update(&state.db, &user).await?;
+    db::sessions::delete_for_user(&state.db, &user.id, Some(&auth.session)).await?;
+    state
+        .rooms
+        .end_sessions(
+            &user.id,
+            SessionFilter::Except(auth.session),
+            KickReason::SignedOut,
+        )
+        .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn invite_valid(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let valid = db::invites::get_valid(&state.db, &code, util::now_ms())
+        .await?
+        .is_some();
+    Ok(Json(json!({ "valid": valid })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RegisterReq {
+    code: String,
+    username: String,
+    password: String,
+    display_name: Option<String>,
+}
+
+async fn register(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Body(req): Body<RegisterReq>,
+) -> ApiResult<impl IntoResponse> {
+    let username = req.username.trim();
+    validate_username(username)?;
+    validate_password(&req.password)?;
+    let display_name = match req.display_name.as_deref() {
+        Some(d) if !d.trim().is_empty() => validate_display_name(d)?,
+        _ => username.to_owned(),
+    };
+    let now = util::now_ms();
+    let invalid = || ApiError::forbidden("This invite link is invalid or has expired.");
+    let invite = db::invites::get_valid(&state.db, &req.code, now)
+        .await?
+        .ok_or_else(invalid)?;
+    let hash = password::hash(req.password).await?;
+
+    let mut tx = state.db.begin().await?;
+    if !db::invites::consume(&mut *tx, &invite.code, now).await? {
+        return Err(invalid());
+    }
+    let color = db::users::pick_avatar_color();
+    let new = NewUser {
+        username,
+        display_name: &display_name,
+        password_hash: &hash,
+        role: "user",
+        caps: invite.caps(),
+        avatar_color: &color,
+    };
+    let user = match db::users::insert(&mut *tx, &util::new_id(), &new, now).await {
+        Ok(u) => u,
+        Err(e) if db::users::is_unique_violation(&e) => {
+            return Err(ApiError::conflict("That username is taken."));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    tx.commit().await?;
+
+    let cookie = session::start(&state, &user.id, user_agent(&headers)).await?;
+    Ok((cookie, user_json(&user)))
+}

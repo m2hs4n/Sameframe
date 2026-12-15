@@ -443,3 +443,54 @@ rate_limited`, repeated abuse → close); `chat` 5 / 3 s; `status` 4 / s.
 
 **Close codes.** `4001` kicked/banned/deleted (client must not reconnect), `4002` session
 ended, `1001` server shutting down (client reconnects), `1008` protocol violation.
+
+---
+
+## 4. Clarifications
+
+Decisions taken during implementation. They are part of the contract.
+
+**HTTP**
+
+- `POST /auth/login` on a disabled account with the right password → `403`. Only failed
+  attempts count towards the rate limit; a successful login clears the counter.
+- `POST /auth/register` → `200`. Invalid or expired invite → `403`. A taken username →
+  `409` and the invite is not consumed.
+- `POST /auth/password` with a wrong current password → `400`.
+- Admin guards: acting on yourself (demote / disable / delete) → `400`; removing the last
+  active admin → `409`. Invites accept `maxUses` 1–1000 and `expiresInHours` up to 8784.
+- Sessions slide on any authenticated request, but only `GET /auth/me` re-issues the cookie
+  with a fresh `Max-Age`. The SPA calls it on every boot.
+- Origin check: a missing `Origin` on a state-changing request → `403`. With
+  `MATINEE_PUBLIC_URL` set the origin must equal it; otherwise its host must equal `Host`
+  (or `X-Forwarded-Host` when `MATINEE_TRUST_PROXY` is on). Development proxies must
+  therefore **not** rewrite the origin (`changeOrigin: false` in Vite).
+- `GET /rooms`: `listed` and `recent` omit rooms the user is banned from.
+- Creating a room also creates the owner's membership row. Room ids are 10 characters,
+  other ids 16, from `[A-Za-z0-9_-]`.
+
+**WebSocket**
+
+- `members` lists **connected** users only. Global admins keep their real room role and
+  are reported with `isAdmin: true` and all permissions.
+- A room is *idle* when it has no media **or** its last item has finished and the queue is
+  empty. `queue.add` in any mode starts playback immediately in an idle room.
+- Auto-advance (client `ended` or the server's own timer) broadcasts `playback` with
+  `cause: "ended"`, `by: null`, followed by `queue`.
+- A `meta` duration update broadcasts `playback` with `cause: "media"`, `by: null`, an
+  incremented `seq`, and an **unchanged** `media.id`, position, `at` and `playing`.
+  Clients reload the player only when `media.id` changes, never on the cause alone.
+- Expected positions are clamped to `[0, duration]`; a `play` at 0 during the start
+  lead-in is therefore deduplicated.
+- `stop` needs the `queue` permission.
+- Moderation: targeting yourself → `error bad_request`; unknown target or queue item →
+  `error not_found`. Kicking an offline member is a no-op; banning an offline known member
+  works.
+- Sockets are closed with `kicked {reason:"signed_out"}` (code `4002`) on logout (that
+  session), on password change (the user's other sessions) and on an admin password reset;
+  with `account_disabled` (`4002`) when the account is disabled or deleted. Deleting a user
+  deletes their rooms (`room_deleted`, `4001`).
+- Reconnect policy for clients: never after `4001` / `4002`; always (with backoff) after
+  `1001`, `1006`, `1008`, `1011`.
+- System chat lines: joined, left, was kicked, was banned, queued *T*, started *T*,
+  skipped *T*, stopped *T*, cleared the queue.

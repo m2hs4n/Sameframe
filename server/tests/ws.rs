@@ -1,0 +1,371 @@
+//! Room WebSocket integration tests: two real clients against an in-process server.
+
+mod common;
+
+use matinee_server::util::now_ms;
+use serde_json::{Value, json};
+
+fn find<'a>(msgs: &'a [Value], t: &str) -> Option<&'a Value> {
+    msgs.iter().find(|m| m["t"] == t)
+}
+
+#[tokio::test]
+async fn two_users_sync_playback_queue_and_chat() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (alice, alice_id) = app.user(&admin, "alice", json!({})).await;
+    let (bob, bob_id) = app.user(&admin, "bob", json!({})).await;
+    let room = alice.create_room("Movie night").await;
+
+    // --- hello / presence
+    let (mut a, hello) = alice.ws(&room).await;
+    assert_eq!(hello["self"]["userId"], alice_id);
+    assert_eq!(hello["self"]["role"], "owner");
+    assert_eq!(hello["self"]["perms"]["control"], true);
+    assert_eq!(hello["room"]["name"], "Movie night");
+    assert_eq!(hello["playback"]["media"], Value::Null);
+    assert_eq!(hello["playback"]["seq"], 0);
+    assert!(hello["now"].as_i64().unwrap() > 0);
+    assert_eq!(hello["members"].as_array().unwrap().len(), 1);
+
+    let (mut b, hello) = bob.ws(&room).await;
+    assert_eq!(hello["self"]["role"], "member");
+    assert_eq!(hello["members"].as_array().unwrap().len(), 2);
+    assert_eq!(hello["bans"], json!([]));
+    let members = a.recv_t("members").await;
+    assert_eq!(members["members"].as_array().unwrap().len(), 2);
+    let joined = a.recv_t("chat").await;
+    assert_eq!(joined["message"]["kind"], "system");
+    assert_eq!(joined["message"]["text"], "bob joined");
+
+    // --- live room numbers show up in REST
+    let (_, info) = alice.get(&format!("/api/rooms/{room}")).await;
+    assert_eq!(info["room"]["online"], 2);
+
+    // --- clock sync
+    b.send(json!({ "t": "ping", "c": 1234.5 })).await;
+    let pong = b.recv_t("pong").await;
+    assert_eq!(pong["c"], 1234.5);
+    assert!((pong["s"].as_i64().unwrap() - now_ms()).abs() < 2000);
+
+    // --- queue.add into an idle room starts it with the lead-in
+    let before = now_ms();
+    a.send(json!({ "t": "queue.add", "url": "https://cdn.example.com/one.mp4" }))
+        .await;
+    for ws in [&mut a, &mut b] {
+        let m = ws.recv_t("playback").await;
+        assert_eq!(m["cause"], "media");
+        assert_eq!(m["by"], alice_id);
+        let p = &m["playback"];
+        assert_eq!(p["seq"], 1);
+        assert_eq!(p["playing"], true);
+        assert_eq!(p["position"], 0.0);
+        assert_eq!(p["media"]["source"], "direct");
+        assert_eq!(p["media"]["title"], "one");
+        assert_eq!(p["media"]["addedBy"]["id"], alice_id);
+        let at = p["at"].as_i64().unwrap();
+        assert!(
+            at >= before + 1500 && at <= now_ms() + 1500,
+            "lead-in at={at}"
+        );
+    }
+    let (_, info) = alice.get(&format!("/api/rooms/{room}")).await;
+    assert_eq!(info["room"]["nowPlaying"]["title"], "one");
+
+    // --- pause from bob reaches both, with seq + 1 and at = server time
+    let t0 = now_ms();
+    b.send(json!({ "t": "pause", "position": 3.25, "seq": 1 }))
+        .await;
+    for ws in [&mut a, &mut b] {
+        let m = ws.recv_t("playback").await;
+        assert_eq!(m["cause"], "pause");
+        assert_eq!(m["by"], bob_id);
+        assert_eq!(m["playback"]["seq"], 2);
+        assert_eq!(m["playback"]["playing"], false);
+        assert_eq!(m["playback"]["position"], 3.25);
+        let at = m["playback"]["at"].as_i64().unwrap();
+        assert!(at >= t0 && at <= now_ms());
+    }
+
+    // --- dedupe: the same pause again is dropped; nothing is broadcast
+    b.send(json!({ "t": "pause", "position": 3.3, "seq": 2 }))
+        .await;
+    let seen = b.barrier(1).await;
+    assert!(find(&seen, "playback").is_none(), "{seen:?}");
+
+    // --- seek and play from alice
+    a.send(json!({ "t": "seek", "position": 60.0, "seq": 2 }))
+        .await;
+    let m = b.recv_t("playback").await;
+    assert_eq!(
+        (m["cause"].as_str(), m["playback"]["seq"].as_u64()),
+        (Some("seek"), Some(3))
+    );
+    assert_eq!(m["playback"]["position"], 60.0);
+    a.send(json!({ "t": "play", "position": 60.0, "seq": 3 }))
+        .await;
+    let m = b.recv_t("playback").await;
+    assert_eq!(m["cause"], "play");
+    assert_eq!(m["playback"]["playing"], true);
+    assert_eq!(m["playback"]["seq"], 4);
+
+    // --- stale seq: bob still thinks seq is 3 → silently dropped
+    b.send(json!({ "t": "seek", "position": 10.0, "seq": 3 }))
+        .await;
+    let seen = b.barrier(2).await;
+    assert!(find(&seen, "playback").is_none(), "{seen:?}");
+
+    // --- meta fills in an unknown duration without moving the playhead
+    let media_id = m["playback"]["media"]["id"].as_str().unwrap().to_owned();
+    b.send(json!({ "t": "meta", "mediaId": media_id, "duration": 600.0 }))
+        .await;
+    let m = a
+        .recv_until(|m| m["t"] == "playback" && m["playback"]["seq"] == 5)
+        .await;
+    assert_eq!(m["cause"], "media");
+    assert_eq!(m["playback"]["position"], 60.0);
+    assert_eq!(m["playback"]["media"]["duration"], 600.0);
+
+    // --- revoke bob's control: he is told, and his commands are refused
+    a.send(json!({ "t": "member.perms", "userId": bob_id, "overrides": { "control": false } }))
+        .await;
+    let me = b.recv_t("self").await;
+    assert_eq!(me["self"]["perms"]["control"], false);
+    assert_eq!(me["self"]["perms"]["chat"], true);
+    let members = a.recv_t("members").await;
+    let bob_member = members["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["user"]["id"] == bob_id)
+        .unwrap();
+    assert_eq!(bob_member["overrides"]["control"], false);
+    assert_eq!(bob_member["perms"]["control"], false);
+    b.send(json!({ "t": "pause", "position": 61.0, "seq": 5, "id": 77 }))
+        .await;
+    let err = b.recv_t("error").await;
+    assert_eq!(err["code"], "forbidden");
+    assert_eq!(err["re"], 77);
+
+    // --- queue: add (last), then skip to it
+    b.send(json!({ "t": "queue.add", "url": "https://cdn.example.com/two.mp3", "mode": "last" }))
+        .await;
+    let q = a.recv_t("queue").await;
+    assert_eq!(q["queue"].as_array().unwrap().len(), 1);
+    assert_eq!(q["queue"][0]["kind"], "audio");
+    assert_eq!(q["queue"][0]["addedBy"]["id"], bob_id);
+    let line = a.recv_t("chat").await;
+    assert_eq!(line["message"]["text"], "bob queued two");
+    b.send(json!({ "t": "queue.next" })).await;
+    let m = a
+        .recv_until(|m| m["t"] == "playback" && m["by"] == bob_id)
+        .await;
+    assert_eq!(m["cause"], "media");
+    assert_eq!(m["playback"]["media"]["title"], "two");
+    assert_eq!(m["playback"]["seq"], 6);
+    let q = a.recv_t("queue").await;
+    assert_eq!(q["queue"], json!([]));
+
+    // --- library files are not available yet
+    a.send(json!({ "t": "queue.add", "fileId": "nope", "id": 5 }))
+        .await;
+    let err = a.recv_t("error").await;
+    assert_eq!(
+        (err["code"].as_str(), err["re"].as_u64()),
+        (Some("not_found"), Some(5))
+    );
+
+    // --- chat
+    b.send(json!({ "t": "chat", "text": "hello there" })).await;
+    for ws in [&mut a, &mut b] {
+        let c = ws
+            .recv_until(|m| m["t"] == "chat" && m["message"]["kind"] == "user")
+            .await;
+        assert_eq!(c["message"]["text"], "hello there");
+        assert_eq!(c["message"]["user"]["id"], bob_id);
+    }
+
+    // --- malformed input gets an error, not a disconnect
+    b.send(json!({ "t": "no.such.thing", "id": 3 })).await;
+    let err = b.recv_t("error").await;
+    assert_eq!(
+        (err["code"].as_str(), err["re"].as_u64()),
+        (Some("bad_request"), Some(3))
+    );
+
+    // --- a fresh connection sees the current state
+    let (_, hello) = bob.ws(&room).await;
+    assert_eq!(hello["playback"]["seq"], 6);
+    assert_eq!(hello["playback"]["media"]["title"], "two");
+    assert!(hello["chat"].as_array().unwrap().len() >= 3);
+    assert_eq!(hello["self"]["perms"]["control"], false);
+}
+
+#[tokio::test]
+async fn kick_ban_and_refused_upgrade() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (alice, _) = app.user(&admin, "alice", json!({})).await;
+    let (bob, bob_id) = app.user(&admin, "bob", json!({})).await;
+    let room = alice.create_room("Room").await;
+
+    // Upgrades need a matching Origin.
+    assert_eq!(bob.ws_refused(&room, false).await, 403);
+    assert_eq!(bob.ws_refused("nope", true).await, 404);
+    assert_eq!(app.client().ws_refused(&room, true).await, 401);
+
+    let (mut a, _) = alice.ws(&room).await;
+    let (mut b, _) = bob.ws(&room).await;
+    let (mut b2, _) = bob.ws(&room).await; // second tab
+    a.recv_t("members").await;
+
+    // Members cannot kick.
+    b.send(json!({ "t": "member.kick", "userId": "whoever", "id": 1 }))
+        .await;
+    assert_eq!(b.recv_t("error").await["code"], "forbidden");
+
+    // Kick closes every connection of the target with 4001.
+    a.send(json!({ "t": "member.kick", "userId": bob_id }))
+        .await;
+    for ws in [&mut b, &mut b2] {
+        let (seen, code) = ws.closed().await;
+        assert_eq!(find(&seen, "kicked").unwrap()["reason"], "kick");
+        assert_eq!(code, Some(4001));
+    }
+    a.recv_until(|m| m["t"] == "chat" && m["message"]["text"] == "bob was kicked")
+        .await;
+
+    // Kicked users may rejoin.
+    let (mut b, _) = bob.ws(&room).await;
+
+    // Ban: closed with 4001, ban list updated, upgrades refused afterwards.
+    a.send(json!({ "t": "member.ban", "userId": bob_id })).await;
+    let (seen, code) = b.closed().await;
+    assert_eq!(find(&seen, "kicked").unwrap()["reason"], "ban");
+    assert_eq!(code, Some(4001));
+    let bans = a.recv_t("bans").await;
+    assert_eq!(bans["bans"][0]["id"], bob_id);
+    assert_eq!(bob.ws_refused(&room, true).await, 403);
+    let (_, v) = bob.get(&format!("/api/rooms/{room}")).await;
+    assert_eq!(v["banned"], true);
+
+    // Unban lets them back in.
+    a.send(json!({ "t": "member.unban", "userId": bob_id }))
+        .await;
+    let bans = a.recv_t("bans").await;
+    assert_eq!(bans["bans"], json!([]));
+    // The unban is persisted asynchronously; retry briefly.
+    let mut joined = false;
+    for _ in 0..50 {
+        if bob.get(&format!("/api/rooms/{room}")).await.1["banned"] == false {
+            joined = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(joined);
+    let (_b, _) = bob.ws(&room).await;
+
+    // Deleting the room kicks everyone.
+    assert_eq!(
+        alice.delete(&format!("/api/rooms/{room}")).await.0.as_u16(),
+        204
+    );
+    let (seen, code) = a.closed().await;
+    assert_eq!(find(&seen, "kicked").unwrap()["reason"], "room_deleted");
+    assert_eq!(code, Some(4001));
+}
+
+#[tokio::test]
+async fn locked_rooms_and_account_changes_close_sockets() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (alice, _) = app.user(&admin, "alice", json!({})).await;
+    let (bob, bob_id) = app.user(&admin, "bob", json!({})).await;
+    let (carol, _) = app.user(&admin, "carol", json!({})).await;
+    let room = alice.create_room("Room").await;
+
+    let (mut a, _) = alice.ws(&room).await;
+    let (mut b, _) = bob.ws(&room).await;
+
+    // Locking through the WebSocket: known members may still enter, strangers may not.
+    a.send(json!({ "t": "room.update", "settings": { "locked": true } }))
+        .await;
+    let r = b.recv_t("room").await;
+    assert_eq!(r["room"]["settings"]["locked"], true);
+    a.barrier(1).await;
+    assert_eq!(carol.ws_refused(&room, true).await, 403);
+    let (_b2, _) = bob.ws(&room).await;
+    // Admins may always enter.
+    let (_adm, hello) = admin.ws(&room).await;
+    assert_eq!(hello["self"]["isAdmin"], true);
+    assert!(hello["self"]["perms"]["control"].as_bool().unwrap());
+
+    // Profile changes refresh the member list.
+    bob.patch("/api/auth/me", json!({ "displayName": "Robert" }))
+        .await;
+    loop {
+        let m = a.recv_t("members").await;
+        if m["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["user"]["name"] == "Robert")
+        {
+            break;
+        }
+    }
+
+    // Disabling an account closes its sockets with 4002.
+    let (s, _) = admin
+        .patch(
+            &format!("/api/admin/users/{bob_id}"),
+            json!({ "disabled": true }),
+        )
+        .await;
+    assert_eq!(s.as_u16(), 200);
+    let (seen, code) = b.closed().await;
+    assert_eq!(find(&seen, "kicked").unwrap()["reason"], "account_disabled");
+    assert_eq!(code, Some(4002));
+}
+
+#[tokio::test]
+async fn logout_signs_out_that_session_only() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (alice, _) = app.user(&admin, "alice", json!({})).await;
+    let mut alice_phone = app.client();
+    alice_phone.login("alice", "password-123").await;
+    let room = alice.create_room("Room").await;
+
+    let (mut desk, _) = alice.ws(&room).await;
+    let (mut phone, _) = alice_phone.ws(&room).await;
+    let (s, _, _) = alice_phone
+        .send(reqwest::Method::POST, "/api/auth/logout", None)
+        .await;
+    assert_eq!(s.as_u16(), 204);
+    let (seen, code) = phone.closed().await;
+    assert_eq!(find(&seen, "kicked").unwrap()["reason"], "signed_out");
+    assert_eq!(code, Some(4002));
+    // The desktop session is untouched.
+    desk.send(json!({ "t": "ping", "c": 1 })).await;
+    assert_eq!(desk.recv_t("pong").await["c"], 1);
+}
+
+#[tokio::test]
+async fn per_connection_rate_limits() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let room = admin.create_room("Room").await;
+    let (mut a, _) = admin.ws(&room).await;
+    for i in 0..6 {
+        a.send(json!({ "t": "chat", "text": format!("m{i}"), "id": i }))
+            .await;
+    }
+    let err = a.recv_t("error").await;
+    assert_eq!(err["code"], "rate_limited");
+    assert_eq!(err["re"], 5);
+    // The connection stays usable.
+    a.send(json!({ "t": "ping", "c": 1 })).await;
+    a.recv_t("pong").await;
+}

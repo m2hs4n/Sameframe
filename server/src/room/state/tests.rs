@@ -1,0 +1,1512 @@
+use super::*;
+use crate::room::protocol::{MediaKind, MediaSource, PermOverridesPatch, ReportedStatus};
+
+const T0: i64 = 1_700_000_000_000;
+const OWNER: ConnId = 1;
+const ALICE: ConnId = 2;
+const BOB: ConnId = 3;
+
+fn user(id: &str, admin: bool) -> UserBrief {
+    UserBrief {
+        id: id.into(),
+        name: id.to_uppercase(),
+        avatar_color: "#ffffff".into(),
+        is_admin: admin,
+    }
+}
+
+fn media(id: &str, duration: Option<f64>) -> Media {
+    Media {
+        id: id.into(),
+        source: MediaSource::Direct,
+        kind: MediaKind::Video,
+        url: format!("https://x.example/{id}.mp4"),
+        ref_: None,
+        title: format!("Title {id}"),
+        thumbnail: None,
+        duration,
+        added_by: user("owner", false).to_ref(),
+        added_at: T0,
+    }
+}
+
+fn new_room(settings: RoomSettings) -> RoomState {
+    RoomState::new(RoomInit {
+        id: "room1".into(),
+        name: "Movie night".into(),
+        owner_id: "owner".into(),
+        settings,
+        playback: Playback::idle(T0),
+        queue: Vec::new(),
+        roster: Vec::new(),
+        chat_id_prefix: "c-".into(),
+    })
+}
+
+/// Room with the owner, alice and bob connected.
+fn room() -> RoomState {
+    let mut r = new_room(RoomSettings::default());
+    join(&mut r, OWNER, user("owner", false));
+    join(&mut r, ALICE, user("alice", false));
+    join(&mut r, BOB, user("bob", false));
+    r
+}
+
+fn join(r: &mut RoomState, conn: ConnId, u: UserBrief) -> Vec<Effect> {
+    match r.join(T0, conn, u) {
+        JoinOutcome::Accepted(fx) => fx,
+        JoinOutcome::Refused(_) => panic!("join refused"),
+    }
+}
+
+fn cmd(r: &mut RoomState, now: i64, conn: ConnId, c: ClientCmd) -> Vec<Effect> {
+    r.command(now, conn, Some(Number::from(9)), c)
+}
+
+/// Puts `m` on air through the public API (queue.add + resolution).
+fn start(r: &mut RoomState, now: i64, m: Media) -> Vec<Effect> {
+    let fx = cmd(
+        r,
+        now,
+        OWNER,
+        ClientCmd::QueueAdd {
+            url: Some(m.url.clone()),
+            file_id: None,
+            mode: QueueMode::Now,
+        },
+    );
+    assert!(matches!(fx[0], Effect::Resolve { .. }));
+    r.queue_resolved(now, OWNER, None, QueueMode::Now, Ok(m))
+}
+
+fn playbacks(fx: &[Effect]) -> Vec<(Playback, Option<String>, PlaybackCause)> {
+    fx.iter()
+        .filter_map(|e| match e {
+            Effect::Send(
+                Target::All,
+                ServerMsg::Playback {
+                    playback,
+                    by,
+                    cause,
+                },
+            ) => Some((playback.clone(), by.clone(), *cause)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn errors(fx: &[Effect]) -> Vec<ErrorCode> {
+    fx.iter()
+        .filter_map(|e| match e {
+            Effect::Send(_, ServerMsg::Error { code, re, .. }) => {
+                assert_eq!(*re, Some(Number::from(9)), "error echoes the command id");
+                Some(*code)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn chat_lines(fx: &[Effect]) -> Vec<String> {
+    fx.iter()
+        .filter_map(|e| match e {
+            Effect::Send(_, ServerMsg::Chat { message }) => Some(message.text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn has_queue_msg(fx: &[Effect]) -> bool {
+    fx.iter()
+        .any(|e| matches!(e, Effect::Send(Target::All, ServerMsg::Queue { .. })))
+}
+
+fn has_persist_queue(fx: &[Effect]) -> bool {
+    fx.iter()
+        .any(|e| matches!(e, Effect::Persist(PersistOp::Queue(_))))
+}
+
+fn set_override(r: &mut RoomState, target: &str, control: Option<bool>) {
+    let fx = cmd(
+        r,
+        T0,
+        OWNER,
+        ClientCmd::MemberPerms {
+            user_id: target.into(),
+            overrides: PermOverridesPatch {
+                control: Some(control),
+                queue: None,
+                chat: None,
+            },
+        },
+    );
+    assert!(errors(&fx).is_empty());
+}
+
+// ------------------------------------------------------------------ presence
+
+#[test]
+fn join_sends_hello_members_and_line() {
+    let mut r = new_room(RoomSettings::default());
+    let fx = join(&mut r, OWNER, user("owner", false));
+    let Effect::Send(
+        Target::Conns(c),
+        ServerMsg::Hello {
+            self_,
+            members,
+            now,
+            bans,
+            ..
+        },
+    ) = &fx[0]
+    else {
+        panic!("first effect must be hello: {fx:?}")
+    };
+    assert_eq!(c, &vec![OWNER]);
+    assert_eq!(self_.role, RoomRole::Owner);
+    assert_eq!(self_.perms, Perms::ALL);
+    assert_eq!(*now, T0);
+    assert_eq!(members.len(), 1);
+    assert!(bans.is_empty());
+    assert!(matches!(
+        fx[1],
+        Effect::Send(Target::AllExcept(OWNER), ServerMsg::Members { .. })
+    ));
+    assert_eq!(chat_lines(&fx), vec!["OWNER joined"]);
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::Persist(PersistOp::Member { .. })))
+    );
+
+    // A second tab of the same user: no chat line, connection count 2.
+    let fx = join(&mut r, 10, user("owner", false));
+    assert!(chat_lines(&fx).is_empty());
+    assert_eq!(r.members()[0].connections, 2);
+    assert_eq!(r.online_users(), 1);
+    assert_eq!(r.connection_count(), 2);
+}
+
+#[test]
+fn leave_is_debounced() {
+    let mut r = room();
+    let fx = r.leave(T0, ALICE);
+    assert!(chat_lines(&fx).is_empty());
+    assert_eq!(r.members().len(), 2);
+    assert_eq!(r.next_deadline(), Some(T0 + PRESENCE_DEBOUNCE_MS));
+    // Reload within the debounce window: silent.
+    let fx = match r.join(T0 + 1000, 20, user("alice", false)) {
+        JoinOutcome::Accepted(fx) => fx,
+        _ => panic!(),
+    };
+    assert!(chat_lines(&fx).is_empty());
+    assert!(r.tick(T0 + 5000).is_empty());
+
+    // Real departure: line after the window.
+    r.leave(T0 + 6000, 20);
+    assert!(r.tick(T0 + 7000).is_empty());
+    let fx = r.tick(T0 + 6000 + PRESENCE_DEBOUNCE_MS);
+    assert_eq!(chat_lines(&fx), vec!["ALICE left"]);
+    assert_eq!(r.next_deadline(), None);
+    // Unknown connections are ignored.
+    assert!(r.leave(T0, 999).is_empty());
+}
+
+#[test]
+fn members_ordered_by_role() {
+    let mut r = room();
+    cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberRole {
+            user_id: "bob".into(),
+            role: AssignableRole::Moderator,
+        },
+    );
+    let ids: Vec<String> = r.members().into_iter().map(|m| m.user.id).collect();
+    assert_eq!(ids, vec!["owner", "bob", "alice"]);
+}
+
+#[test]
+fn status_broadcasts_changes_only() {
+    let mut r = room();
+    let st = ClientCmd::Status {
+        status: ReportedStatus::Buffering,
+    };
+    let fx = cmd(&mut r, T0, ALICE, st.clone());
+    assert!(matches!(
+        &fx[0],
+        Effect::Send(Target::All, ServerMsg::Status { user_id, status: MemberStatus::Buffering }) if user_id == "alice"
+    ));
+    assert!(cmd(&mut r, T0, ALICE, st).is_empty());
+}
+
+#[test]
+fn disconnect_coalesces_member_updates() {
+    let mut r = room();
+    join(&mut r, 11, user("alice", false));
+    let conns = r.conns_of("alice");
+    assert_eq!(conns, vec![ALICE, 11]);
+    let fx = r.disconnect(T0, &conns);
+    let members_msgs = fx
+        .iter()
+        .filter(|e| matches!(e, Effect::Send(_, ServerMsg::Members { .. })))
+        .count();
+    assert_eq!(members_msgs, 1);
+    assert_eq!(r.online_users(), 2);
+}
+
+// ------------------------------------------------------------------ playback
+
+#[test]
+fn start_media_uses_lead_in() {
+    let mut r = room();
+    let fx = start(&mut r, T0, media("m1", Some(100.0)));
+    let pb = playbacks(&fx);
+    assert_eq!(pb.len(), 1);
+    let (p, by, cause) = &pb[0];
+    assert_eq!(*cause, PlaybackCause::Media);
+    assert_eq!(by.as_deref(), Some("owner"));
+    assert!(p.playing);
+    assert_eq!(p.position, 0.0);
+    assert_eq!(p.rate, 1.0);
+    assert_eq!(p.at, T0 + START_LEAD_MS);
+    assert_eq!(p.seq, 1);
+    assert_eq!(chat_lines(&fx), vec!["OWNER started Title m1"]);
+    // Expected position is negative during the lead-in.
+    assert!(r.expected(T0) < 0.0);
+    assert!((r.expected(T0 + START_LEAD_MS + 2000) - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn play_pause_seek_rate() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", None));
+    let t = T0 + START_LEAD_MS + 10_000; // expected = 10 s
+
+    let fx = cmd(
+        &mut r,
+        t,
+        ALICE,
+        ClientCmd::Pause {
+            position: 10.0,
+            seq: 1,
+        },
+    );
+    let (p, by, cause) = &playbacks(&fx)[0];
+    assert_eq!(
+        (*cause, by.as_deref()),
+        (PlaybackCause::Pause, Some("alice"))
+    );
+    assert!(!p.playing);
+    assert_eq!((p.position, p.at, p.seq), (10.0, t, 2));
+
+    let fx = cmd(
+        &mut r,
+        t + 500,
+        BOB,
+        ClientCmd::Seek {
+            position: 42.0,
+            seq: 2,
+        },
+    );
+    let (p, _, cause) = &playbacks(&fx)[0];
+    assert_eq!(*cause, PlaybackCause::Seek);
+    assert!(!p.playing, "seek keeps the play state");
+    assert_eq!((p.position, p.at, p.seq), (42.0, t + 500, 3));
+
+    let fx = cmd(
+        &mut r,
+        t + 1000,
+        ALICE,
+        ClientCmd::Play {
+            position: 42.0,
+            seq: 3,
+        },
+    );
+    let (p, _, cause) = &playbacks(&fx)[0];
+    assert_eq!(*cause, PlaybackCause::Play);
+    assert!(p.playing);
+    assert_eq!((p.position, p.at, p.seq), (42.0, t + 1000, 4));
+
+    // Rate re-bases position at the current expected time.
+    let fx = cmd(
+        &mut r,
+        t + 3000,
+        ALICE,
+        ClientCmd::Rate { rate: 2.0, seq: 4 },
+    );
+    let (p, _, cause) = &playbacks(&fx)[0];
+    assert_eq!(*cause, PlaybackCause::Rate);
+    assert!((p.position - 44.0).abs() < 1e-9);
+    assert_eq!((p.rate, p.at, p.seq), (2.0, t + 3000, 5));
+    assert!((r.expected(t + 4000) - 46.0).abs() < 1e-9);
+    // Same rate again → dropped.
+    assert!(
+        cmd(
+            &mut r,
+            t + 3000,
+            ALICE,
+            ClientCmd::Rate { rate: 2.0, seq: 5 }
+        )
+        .is_empty()
+    );
+    // Out of range → bad_request.
+    let fx = cmd(&mut r, t, ALICE, ClientCmd::Rate { rate: 5.0, seq: 5 });
+    assert_eq!(errors(&fx), vec![ErrorCode::BadRequest]);
+    let fx = cmd(
+        &mut r,
+        t,
+        ALICE,
+        ClientCmd::Seek {
+            position: f64::NAN,
+            seq: 5,
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::BadRequest]);
+}
+
+#[test]
+fn dedupe_rules() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", None));
+    let t = T0 + START_LEAD_MS + 10_000; // playing, expected = 10
+
+    // play while playing near the expected position → dropped; far → accepted.
+    assert!(
+        cmd(
+            &mut r,
+            t,
+            ALICE,
+            ClientCmd::Play {
+                position: 10.9,
+                seq: 1
+            }
+        )
+        .is_empty()
+    );
+    // During the lead-in a play at 0 is a no-op too (expected clamps to 0).
+    assert!(
+        cmd(
+            &mut r,
+            T0,
+            ALICE,
+            ClientCmd::Play {
+                position: 0.0,
+                seq: 1
+            }
+        )
+        .is_empty()
+    );
+    // seek within 0.5 s of expected → dropped.
+    assert!(
+        cmd(
+            &mut r,
+            t,
+            ALICE,
+            ClientCmd::Seek {
+                position: 10.4,
+                seq: 1
+            }
+        )
+        .is_empty()
+    );
+    assert_eq!(r.playback().seq, 1);
+    let fx = cmd(
+        &mut r,
+        t,
+        ALICE,
+        ClientCmd::Play {
+            position: 12.0,
+            seq: 1,
+        },
+    );
+    assert_eq!(playbacks(&fx).len(), 1);
+
+    // pause, then pause again at nearly the same position → dropped.
+    cmd(
+        &mut r,
+        t,
+        ALICE,
+        ClientCmd::Pause {
+            position: 12.0,
+            seq: 2,
+        },
+    );
+    assert!(
+        cmd(
+            &mut r,
+            t + 5000,
+            BOB,
+            ClientCmd::Pause {
+                position: 12.4,
+                seq: 3
+            }
+        )
+        .is_empty()
+    );
+    // …but a pause that moves the position is accepted.
+    let fx = cmd(
+        &mut r,
+        t + 5000,
+        BOB,
+        ClientCmd::Pause {
+            position: 20.0,
+            seq: 3,
+        },
+    );
+    assert_eq!(playbacks(&fx)[0].0.position, 20.0);
+}
+
+#[test]
+fn stale_seq_and_no_media_are_dropped_silently() {
+    let mut r = room();
+    assert!(
+        cmd(
+            &mut r,
+            T0,
+            ALICE,
+            ClientCmd::Play {
+                position: 0.0,
+                seq: 0
+            }
+        )
+        .is_empty()
+    );
+    start(&mut r, T0, media("m1", None));
+    let t = T0 + 20_000;
+    cmd(
+        &mut r,
+        t,
+        ALICE,
+        ClientCmd::Pause {
+            position: 5.0,
+            seq: 1,
+        },
+    );
+    // Bob still holds seq 1 → his seek loses.
+    assert!(
+        cmd(
+            &mut r,
+            t,
+            BOB,
+            ClientCmd::Seek {
+                position: 50.0,
+                seq: 1
+            }
+        )
+        .is_empty()
+    );
+    assert_eq!(r.playback().position, 5.0);
+    // A newer client seq than the server's is fine.
+    assert_eq!(
+        playbacks(&cmd(
+            &mut r,
+            t,
+            BOB,
+            ClientCmd::Seek {
+                position: 50.0,
+                seq: 7
+            }
+        ))
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn positions_are_clamped_to_duration() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", Some(60.0)));
+    let fx = cmd(
+        &mut r,
+        T0 + 5000,
+        ALICE,
+        ClientCmd::Seek {
+            position: 600.0,
+            seq: 1,
+        },
+    );
+    assert_eq!(playbacks(&fx)[0].0.position, 60.0);
+    let fx = cmd(
+        &mut r,
+        T0 + 5000,
+        ALICE,
+        ClientCmd::Seek {
+            position: -4.0,
+            seq: 2,
+        },
+    );
+    assert_eq!(playbacks(&fx)[0].0.position, 0.0);
+}
+
+#[test]
+fn control_permission() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", None));
+    set_override(&mut r, "alice", Some(false));
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::Pause {
+            position: 1.0,
+            seq: 1,
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::Forbidden]);
+    // Room default off: bob loses control, alice explicitly granted keeps it.
+    set_override(&mut r, "alice", Some(true));
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::RoomUpdate {
+            name: None,
+            settings: Some(RoomSettingsPatch {
+                default_control: Some(false),
+                ..Default::default()
+            }),
+        },
+    );
+    // Only bob's effective perms changed → only bob gets `self`.
+    let selfs: Vec<&Target> = fx
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Send(t, ServerMsg::SelfChanged { .. }) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(selfs, vec![&Target::Conns(vec![BOB])]);
+    let fx = cmd(
+        &mut r,
+        T0,
+        BOB,
+        ClientCmd::Seek {
+            position: 30.0,
+            seq: 1,
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::Forbidden]);
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::Seek {
+            position: 30.0,
+            seq: 1,
+        },
+    );
+    assert!(errors(&fx).is_empty());
+    // Clearing the override falls back to the room default.
+    set_override(&mut r, "alice", None);
+    assert!(!r.perms_of("alice").control);
+    // Moderators always have control.
+    cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberRole {
+            user_id: "bob".into(),
+            role: AssignableRole::Moderator,
+        },
+    );
+    assert_eq!(r.perms_of("bob"), Perms::ALL);
+}
+
+#[test]
+fn admins_have_everything() {
+    let mut r = room();
+    join(&mut r, 50, user("root", true));
+    assert_eq!(r.perms_of("root"), Perms::ALL);
+    let m = r
+        .members()
+        .into_iter()
+        .find(|m| m.user.id == "root")
+        .unwrap();
+    assert!(m.is_admin);
+    assert_eq!(m.role, RoomRole::Member);
+}
+
+// ------------------------------------------------------------------ meta / ended
+
+#[test]
+fn meta_sets_unknown_duration_once() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", None));
+    let before = r.playback().clone();
+    let fx = cmd(
+        &mut r,
+        T0 + 100,
+        BOB,
+        ClientCmd::Meta {
+            media_id: "m1".into(),
+            duration: 90.0,
+        },
+    );
+    let (p, by, cause) = &playbacks(&fx)[0];
+    assert_eq!((*cause, by.clone()), (PlaybackCause::Media, None));
+    assert_eq!(p.seq, before.seq + 1);
+    assert_eq!(
+        (p.position, p.at, p.playing),
+        (before.position, before.at, before.playing)
+    );
+    assert_eq!(p.media.as_ref().unwrap().duration, Some(90.0));
+    // Known now → ignored; wrong id → ignored; invalid → bad_request.
+    assert!(
+        cmd(
+            &mut r,
+            T0,
+            BOB,
+            ClientCmd::Meta {
+                media_id: "m1".into(),
+                duration: 91.0
+            }
+        )
+        .is_empty()
+    );
+    assert!(
+        cmd(
+            &mut r,
+            T0,
+            BOB,
+            ClientCmd::Meta {
+                media_id: "zz".into(),
+                duration: 91.0
+            }
+        )
+        .is_empty()
+    );
+    let fx = cmd(
+        &mut r,
+        T0,
+        BOB,
+        ClientCmd::Meta {
+            media_id: "m1".into(),
+            duration: -1.0,
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::BadRequest]);
+}
+
+fn queue_url(r: &mut RoomState, now: i64, m: Media, mode: QueueMode) -> Vec<Effect> {
+    let fx = cmd(
+        r,
+        now,
+        ALICE,
+        ClientCmd::QueueAdd {
+            url: Some(m.url.clone()),
+            file_id: None,
+            mode,
+        },
+    );
+    assert!(errors(&fx).is_empty(), "{fx:?}");
+    r.queue_resolved(now, ALICE, None, mode, Ok(m))
+}
+
+#[test]
+fn ended_advances_with_autoplay() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", Some(100.0)));
+    queue_url(&mut r, T0, media("m2", Some(50.0)), QueueMode::Last);
+    let playing_from = T0 + START_LEAD_MS;
+
+    // Wrong id and too early → ignored.
+    assert!(
+        cmd(
+            &mut r,
+            playing_from + 99_000,
+            BOB,
+            ClientCmd::Ended {
+                media_id: "m2".into()
+            }
+        )
+        .is_empty()
+    );
+    assert!(
+        cmd(
+            &mut r,
+            playing_from + 50_000,
+            BOB,
+            ClientCmd::Ended {
+                media_id: "m1".into()
+            }
+        )
+        .is_empty()
+    );
+
+    let t = playing_from + 98_000; // within 3 s of the end
+    let fx = cmd(
+        &mut r,
+        t,
+        BOB,
+        ClientCmd::Ended {
+            media_id: "m1".into(),
+        },
+    );
+    let (p, by, cause) = &playbacks(&fx)[0];
+    assert_eq!((*cause, by.clone()), (PlaybackCause::Ended, None));
+    assert_eq!(p.media.as_ref().unwrap().id, "m2");
+    assert_eq!(p.at, t + START_LEAD_MS);
+    assert!(has_queue_msg(&fx) && has_persist_queue(&fx));
+    assert!(r.queue().is_empty());
+    // A late report for the old media is ignored (first writer wins).
+    assert!(
+        cmd(
+            &mut r,
+            t,
+            ALICE,
+            ClientCmd::Ended {
+                media_id: "m1".into()
+            }
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn ended_parks_without_autoplay_and_idle_add_starts() {
+    let mut r = new_room(RoomSettings {
+        autoplay_next: false,
+        ..Default::default()
+    });
+    join(&mut r, OWNER, user("owner", false));
+    join(&mut r, ALICE, user("alice", false));
+    start(&mut r, T0, media("m1", Some(10.0)));
+    let t = T0 + START_LEAD_MS + 10_500;
+    let fx = cmd(
+        &mut r,
+        t,
+        ALICE,
+        ClientCmd::Ended {
+            media_id: "m1".into(),
+        },
+    );
+    let (p, _, cause) = &playbacks(&fx)[0];
+    assert_eq!(*cause, PlaybackCause::Ended);
+    assert!(!p.playing);
+    assert_eq!(p.position, 10.0);
+    assert!(
+        cmd(
+            &mut r,
+            t,
+            ALICE,
+            ClientCmd::Ended {
+                media_id: "m1".into()
+            }
+        )
+        .is_empty()
+    );
+    assert_eq!(r.next_deadline(), None);
+
+    // Finished and nothing queued counts as idle: a "last" add starts right away.
+    let fx = queue_url(&mut r, t + 10, media("m2", None), QueueMode::Last);
+    assert_eq!(playbacks(&fx)[0].0.media.as_ref().unwrap().id, "m2");
+}
+
+#[test]
+fn server_end_timer_advances() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", Some(20.0)));
+    queue_url(&mut r, T0, media("m2", None), QueueMode::Last);
+    let deadline = T0 + START_LEAD_MS + 20_000 + END_GRACE_MS;
+    assert_eq!(r.next_deadline(), Some(deadline));
+    assert!(playbacks(&r.tick(deadline - 1)).is_empty());
+    let fx = r.tick(deadline);
+    let (p, by, cause) = &playbacks(&fx)[0];
+    assert_eq!((*cause, by.clone()), (PlaybackCause::Ended, None));
+    assert_eq!(p.media.as_ref().unwrap().id, "m2");
+    // Unknown duration → no timer.
+    assert_eq!(r.next_deadline(), None);
+
+    // Pausing disarms the timer; rate changes rescale it.
+    let mut r = room();
+    start(&mut r, T0, media("m1", Some(20.0)));
+    let t = T0 + START_LEAD_MS;
+    cmd(&mut r, t, OWNER, ClientCmd::Rate { rate: 2.0, seq: 1 });
+    assert_eq!(r.next_deadline(), Some(t + 10_000 + END_GRACE_MS));
+    cmd(
+        &mut r,
+        t + 1000,
+        OWNER,
+        ClientCmd::Pause {
+            position: 2.0,
+            seq: 2,
+        },
+    );
+    assert_eq!(r.next_deadline(), None);
+}
+
+// ------------------------------------------------------------------ queue
+
+#[test]
+fn queue_add_modes() {
+    let mut r = room();
+    // Idle room: the first item starts immediately, whatever the mode.
+    let fx = queue_url(&mut r, T0, media("m1", None), QueueMode::Last);
+    assert_eq!(playbacks(&fx)[0].2, PlaybackCause::Media);
+    assert!(!has_queue_msg(&fx));
+
+    let fx = queue_url(&mut r, T0, media("m2", None), QueueMode::Last);
+    assert!(playbacks(&fx).is_empty());
+    assert!(has_queue_msg(&fx) && has_persist_queue(&fx));
+    assert_eq!(chat_lines(&fx), vec!["ALICE queued Title m2"]);
+    queue_url(&mut r, T0, media("m3", None), QueueMode::Next);
+    let ids: Vec<&str> = r.queue().iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, vec!["m3", "m2"]);
+
+    // "now" replaces the current media and leaves the queue alone.
+    let fx = queue_url(&mut r, T0 + 10, media("m4", None), QueueMode::Now);
+    assert_eq!(playbacks(&fx)[0].0.media.as_ref().unwrap().id, "m4");
+    assert_eq!(r.queue().len(), 2);
+}
+
+#[test]
+fn queue_add_validation_and_permission() {
+    let mut r = room();
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::QueueAdd {
+            url: Some("https://a".into()),
+            file_id: Some("f".into()),
+            mode: QueueMode::Last,
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::BadRequest]);
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::QueueAdd {
+            url: None,
+            file_id: Some("f1".into()),
+            mode: QueueMode::Next,
+        },
+    );
+    let Effect::Resolve {
+        request,
+        mode,
+        user,
+        ..
+    } = &fx[0]
+    else {
+        panic!()
+    };
+    assert_eq!(request, &MediaRequest::File("f1".into()));
+    assert_eq!(*mode, QueueMode::Next);
+    assert_eq!(user.id, "alice");
+
+    // Resolution failures are reported to the sender.
+    let fx = r.queue_resolved(
+        T0,
+        ALICE,
+        Some(Number::from(9)),
+        QueueMode::Last,
+        Err(CmdError::new(ErrorCode::NotFound, "gone")),
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::NotFound]);
+
+    // Permission revoked while resolving → refused.
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberPerms {
+            user_id: "alice".into(),
+            overrides: PermOverridesPatch {
+                control: None,
+                queue: Some(Some(false)),
+                chat: None,
+            },
+        },
+    );
+    assert!(errors(&fx).is_empty());
+    let fx = r.queue_resolved(
+        T0,
+        ALICE,
+        Some(Number::from(9)),
+        QueueMode::Last,
+        Ok(media("x", None)),
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::Forbidden]);
+    let fx = cmd(&mut r, T0, ALICE, ClientCmd::QueueClear);
+    assert_eq!(errors(&fx), vec![ErrorCode::Forbidden]);
+}
+
+#[test]
+fn queue_cap() {
+    let mut r = room();
+    start(&mut r, T0, media("now", None));
+    for i in 0..QUEUE_CAP {
+        r.queue.push(media(&format!("q{i}"), None));
+    }
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::QueueAdd {
+            url: Some("https://x.example/a.mp4".into()),
+            file_id: None,
+            mode: QueueMode::Last,
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::BadRequest]);
+    // "now" does not grow the queue, so it is still allowed.
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::QueueAdd {
+            url: Some("https://x.example/a.mp4".into()),
+            file_id: None,
+            mode: QueueMode::Now,
+        },
+    );
+    assert!(matches!(fx[0], Effect::Resolve { .. }));
+}
+
+#[test]
+fn queue_remove_move_play_next_clear_stop() {
+    let mut r = room();
+    start(&mut r, T0, media("m0", None));
+    for id in ["a", "b", "c"] {
+        queue_url(&mut r, T0, media(id, None), QueueMode::Last);
+    }
+    let ids = |r: &RoomState| r.queue().iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::QueueMove {
+            item_id: "c".into(),
+            to_index: 0,
+        },
+    );
+    assert!(has_queue_msg(&fx) && has_persist_queue(&fx));
+    assert_eq!(ids(&r), vec!["c", "a", "b"]);
+    cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::QueueMove {
+            item_id: "c".into(),
+            to_index: 99,
+        },
+    );
+    assert_eq!(ids(&r), vec!["a", "b", "c"]);
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::QueueRemove {
+            item_id: "zz".into(),
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::NotFound]);
+    cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::QueueRemove {
+            item_id: "b".into(),
+        },
+    );
+    assert_eq!(ids(&r), vec!["a", "c"]);
+
+    let fx = cmd(
+        &mut r,
+        T0 + 1,
+        ALICE,
+        ClientCmd::QueuePlay {
+            item_id: "c".into(),
+        },
+    );
+    let (p, _, cause) = &playbacks(&fx)[0];
+    assert_eq!(
+        (cause, p.media.as_ref().unwrap().id.as_str()),
+        (&PlaybackCause::Media, "c")
+    );
+    assert_eq!(ids(&r), vec!["a"]);
+
+    let fx = cmd(&mut r, T0 + 2, ALICE, ClientCmd::QueueNext);
+    assert_eq!(playbacks(&fx)[0].0.media.as_ref().unwrap().id, "a");
+    assert_eq!(chat_lines(&fx), vec!["ALICE skipped Title c"]);
+    // Queue empty: next stops.
+    let fx = cmd(&mut r, T0 + 3, ALICE, ClientCmd::QueueNext);
+    let (p, _, cause) = &playbacks(&fx)[0];
+    assert_eq!(*cause, PlaybackCause::Stop);
+    assert!(p.media.is_none() && !p.playing);
+    // Nothing playing and nothing queued: no-op.
+    assert!(cmd(&mut r, T0 + 4, ALICE, ClientCmd::QueueNext).is_empty());
+
+    queue_url(&mut r, T0, media("x", None), QueueMode::Last); // starts (idle)
+    queue_url(&mut r, T0, media("y", None), QueueMode::Last);
+    let fx = cmd(&mut r, T0, ALICE, ClientCmd::QueueClear);
+    assert!(has_queue_msg(&fx));
+    assert!(r.queue().is_empty());
+    let fx = cmd(&mut r, T0 + 5, ALICE, ClientCmd::Stop);
+    assert_eq!(playbacks(&fx)[0].2, PlaybackCause::Stop);
+    assert!(cmd(&mut r, T0 + 6, ALICE, ClientCmd::Stop).is_empty());
+}
+
+// ------------------------------------------------------------------ chat
+
+#[test]
+fn chat_rules() {
+    let mut r = room();
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::Chat {
+            text: "  hello  ".into(),
+        },
+    );
+    let Effect::Send(Target::All, ServerMsg::Chat { message }) = &fx[0] else {
+        panic!()
+    };
+    assert_eq!(message.text, "hello");
+    assert_eq!(message.kind, ChatKind::User);
+    assert_eq!(message.user.as_ref().unwrap().id, "alice");
+    assert!(message.id.starts_with("c-"));
+
+    let fx = cmd(&mut r, T0, ALICE, ClientCmd::Chat { text: "   ".into() });
+    assert_eq!(errors(&fx), vec![ErrorCode::BadRequest]);
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::Chat {
+            text: "x".repeat(2001),
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::BadRequest]);
+
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberPerms {
+            user_id: "alice".into(),
+            overrides: PermOverridesPatch {
+                control: None,
+                queue: None,
+                chat: Some(Some(false)),
+            },
+        },
+    );
+    assert!(errors(&fx).is_empty());
+    let fx = cmd(&mut r, T0, ALICE, ClientCmd::Chat { text: "hi".into() });
+    assert_eq!(errors(&fx), vec![ErrorCode::Forbidden]);
+
+    for i in 0..150 {
+        cmd(
+            &mut r,
+            T0,
+            BOB,
+            ClientCmd::Chat {
+                text: format!("m{i}"),
+            },
+        );
+    }
+    let ServerMsg::Hello { chat, .. } = r.hello("bob", T0) else {
+        panic!()
+    };
+    assert_eq!(chat.len(), CHAT_HISTORY);
+    assert_eq!(chat.last().unwrap().text, "m149");
+}
+
+// ------------------------------------------------------------------ moderation
+
+fn kick(r: &mut RoomState, actor: ConnId, target: &str) -> Vec<Effect> {
+    cmd(
+        r,
+        T0,
+        actor,
+        ClientCmd::MemberKick {
+            user_id: target.into(),
+        },
+    )
+}
+
+#[test]
+fn kick_removes_all_connections() {
+    let mut r = room();
+    join(&mut r, 12, user("bob", false));
+    let fx = kick(&mut r, OWNER, "bob");
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::Kick { conns, reason: KickReason::Kick } if conns == &vec![BOB, 12]
+    )));
+    assert_eq!(chat_lines(&fx), vec!["BOB was kicked"]);
+    assert!(r.conns_of("bob").is_empty());
+    assert_eq!(r.online_users(), 2);
+    // Kicked users may come back.
+    join(&mut r, 13, user("bob", false));
+    // Members cannot kick.
+    let fx = kick(&mut r, ALICE, "bob");
+    assert_eq!(errors(&fx), vec![ErrorCode::Forbidden]);
+}
+
+#[test]
+fn moderation_target_rules() {
+    let mut r = room();
+    join(&mut r, 40, user("mod", false));
+    join(&mut r, 41, user("mod2", false));
+    join(&mut r, 42, user("root", true));
+    for m in ["mod", "mod2"] {
+        cmd(
+            &mut r,
+            T0,
+            OWNER,
+            ClientCmd::MemberRole {
+                user_id: m.into(),
+                role: AssignableRole::Moderator,
+            },
+        );
+    }
+    // Nobody acts on the owner, not even an admin.
+    assert_eq!(
+        errors(&kick(&mut r, 40, "owner")),
+        vec![ErrorCode::Forbidden]
+    );
+    assert_eq!(
+        errors(&kick(&mut r, 42, "owner")),
+        vec![ErrorCode::Forbidden]
+    );
+    // Moderators cannot act on moderators or admins; the owner cannot act on admins.
+    assert_eq!(
+        errors(&kick(&mut r, 40, "mod2")),
+        vec![ErrorCode::Forbidden]
+    );
+    assert_eq!(
+        errors(&kick(&mut r, 40, "root")),
+        vec![ErrorCode::Forbidden]
+    );
+    assert_eq!(
+        errors(&kick(&mut r, OWNER, "root")),
+        vec![ErrorCode::Forbidden]
+    );
+    // Not yourself; unknown users.
+    assert_eq!(
+        errors(&kick(&mut r, 40, "mod")),
+        vec![ErrorCode::BadRequest]
+    );
+    assert_eq!(
+        errors(&kick(&mut r, 40, "ghost")),
+        vec![ErrorCode::NotFound]
+    );
+    // Allowed: moderator → member, owner → moderator, admin → moderator.
+    assert!(errors(&kick(&mut r, 40, "alice")).is_empty());
+    assert!(errors(&kick(&mut r, OWNER, "mod2")).is_empty());
+    assert!(errors(&kick(&mut r, 42, "mod")).is_empty());
+    // Commands from a kicked connection are ignored.
+    assert!(kick(&mut r, 40, "bob").is_empty());
+    // Role changes are owner-only.
+    join(&mut r, 43, user("mod", false));
+    let fx = cmd(
+        &mut r,
+        T0,
+        43,
+        ClientCmd::MemberRole {
+            user_id: "bob".into(),
+            role: AssignableRole::Moderator,
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::Forbidden]);
+}
+
+#[test]
+fn ban_and_unban() {
+    let mut r = room();
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberBan {
+            user_id: "bob".into(),
+        },
+    );
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::Kick {
+            reason: KickReason::Ban,
+            ..
+        }
+    )));
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::Persist(PersistOp::Member { user_id, banned: true, .. }) if user_id == "bob"
+    )));
+    let bans = fx
+        .iter()
+        .find_map(|e| match e {
+            Effect::Send(Target::Conns(c), ServerMsg::Bans { bans }) => {
+                Some((c.clone(), bans.clone()))
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(bans.0, vec![OWNER], "bans go to privileged users only");
+    assert_eq!(bans.1[0].id, "bob");
+    assert_eq!(chat_lines(&fx), vec!["BOB was banned"]);
+
+    // A banned user's join is refused with a ban kick.
+    match r.join(T0, 30, user("bob", false)) {
+        JoinOutcome::Refused(fx) => {
+            assert_eq!(
+                fx,
+                vec![Effect::Kick {
+                    conns: vec![30],
+                    reason: KickReason::Ban
+                }]
+            )
+        }
+        _ => panic!("banned user joined"),
+    }
+    let ServerMsg::Hello { bans, .. } = r.hello("owner", T0) else {
+        panic!()
+    };
+    assert_eq!(bans.len(), 1);
+    let ServerMsg::Hello { bans, .. } = r.hello("alice", T0) else {
+        panic!()
+    };
+    assert!(bans.is_empty());
+
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberUnban {
+            user_id: "bob".into(),
+        },
+    );
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::Send(_, ServerMsg::Bans { bans }) if bans.is_empty()))
+    );
+    assert!(matches!(
+        r.join(T0, 31, user("bob", false)),
+        JoinOutcome::Accepted(_)
+    ));
+    // Unbanning someone not banned is a no-op.
+    assert!(
+        cmd(
+            &mut r,
+            T0,
+            OWNER,
+            ClientCmd::MemberUnban {
+                user_id: "bob".into()
+            }
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn perms_merge_and_notify_target() {
+    let mut r = room();
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberPerms {
+            user_id: "alice".into(),
+            overrides: PermOverridesPatch {
+                control: Some(Some(false)),
+                queue: Some(Some(true)),
+                chat: None,
+            },
+        },
+    );
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::Send(Target::All, ServerMsg::Members { .. })))
+    );
+    let self_msg = fx.iter().find_map(|e| match e {
+        Effect::Send(Target::Conns(c), ServerMsg::SelfChanged { self_ }) => {
+            Some((c.clone(), self_.clone()))
+        }
+        _ => None,
+    });
+    let (conns, s) = self_msg.unwrap();
+    assert_eq!(conns, vec![ALICE]);
+    assert!(!s.perms.control && s.perms.queue && s.perms.chat);
+    // Partial patch keeps the other overrides.
+    cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberPerms {
+            user_id: "alice".into(),
+            overrides: PermOverridesPatch {
+                control: Some(None),
+                queue: None,
+                chat: None,
+            },
+        },
+    );
+    let m = r
+        .members()
+        .into_iter()
+        .find(|m| m.user.id == "alice")
+        .unwrap();
+    assert_eq!(m.overrides.control, None);
+    assert_eq!(m.overrides.queue, Some(true));
+    // Members cannot change perms.
+    let fx = cmd(
+        &mut r,
+        T0,
+        BOB,
+        ClientCmd::MemberPerms {
+            user_id: "alice".into(),
+            overrides: PermOverridesPatch::default(),
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::Forbidden]);
+}
+
+#[test]
+fn promotion_shows_bans() {
+    let mut r = room();
+    cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberBan {
+            user_id: "bob".into(),
+        },
+    );
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberRole {
+            user_id: "alice".into(),
+            role: AssignableRole::Moderator,
+        },
+    );
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::Send(Target::Conns(c), ServerMsg::Bans { bans }) if c == &vec![ALICE] && bans.len() == 1
+    )));
+    assert_eq!(r.role_of("alice"), RoomRole::Moderator);
+}
+
+#[test]
+fn transfer_ownership() {
+    let mut r = room();
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::RoomTransfer {
+            user_id: "bob".into(),
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::Forbidden]);
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::RoomTransfer {
+            user_id: "alice".into(),
+        },
+    );
+    assert!(errors(&fx).is_empty());
+    assert_eq!(r.owner_id(), "alice");
+    assert_eq!(r.role_of("alice"), RoomRole::Owner);
+    assert_eq!(r.role_of("owner"), RoomRole::Moderator);
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::Persist(PersistOp::Room { owner_id, .. }) if owner_id == "alice"
+    )));
+    assert!(fx.iter().any(|e| matches!(e, Effect::Send(Target::All, ServerMsg::Room { room }) if room.owner_id == "alice")));
+    let selfs = fx
+        .iter()
+        .filter(|e| matches!(e, Effect::Send(_, ServerMsg::SelfChanged { .. })))
+        .count();
+    assert_eq!(selfs, 2);
+    // The previous owner is now a moderator and cannot act on the new owner.
+    assert_eq!(
+        errors(&kick(&mut r, OWNER, "alice")),
+        vec![ErrorCode::Forbidden]
+    );
+}
+
+#[test]
+fn room_update() {
+    let mut r = room();
+    let upd = |name: Option<&str>| ClientCmd::RoomUpdate {
+        name: name.map(String::from),
+        settings: Some(RoomSettingsPatch {
+            locked: Some(true),
+            ..Default::default()
+        }),
+    };
+    assert_eq!(
+        errors(&cmd(&mut r, T0, ALICE, upd(Some("x")))),
+        vec![ErrorCode::Forbidden]
+    );
+    assert_eq!(
+        errors(&cmd(&mut r, T0, OWNER, upd(Some("   ")))),
+        vec![ErrorCode::BadRequest]
+    );
+    let fx = cmd(&mut r, T0, OWNER, upd(Some("  New name ")));
+    assert!(
+        matches!(&fx[0], Effect::Persist(PersistOp::Room { name, settings, .. }) if name == "New name" && settings.locked)
+    );
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::Send(Target::All, ServerMsg::Room { .. })))
+    );
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::Send(Target::All, ServerMsg::Members { .. })))
+    );
+    assert_eq!(r.name(), "New name");
+    assert!(r.settings().locked);
+    // Updates arriving from REST are applied without a persist effect.
+    let fx = r.external_update(Some("Via REST".into()), None);
+    assert!(!fx.iter().any(|e| matches!(e, Effect::Persist(_))));
+    assert_eq!(r.name(), "Via REST");
+}
+
+#[test]
+fn user_updates_refresh_members() {
+    let mut r = room();
+    let mut a = user("alice", false);
+    assert!(r.user_updated(a.clone()).is_empty(), "unchanged");
+    a.name = "Alicia".into();
+    a.is_admin = true;
+    let fx = r.user_updated(a);
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::Send(Target::All, ServerMsg::Members { .. })))
+    );
+    assert!(fx.iter().any(|e| matches!(e, Effect::Send(Target::Conns(c), ServerMsg::SelfChanged { self_ }) if c == &vec![ALICE] && self_.is_admin)));
+    assert!(r.user_updated(user("stranger", false)).is_empty());
+}
+
+#[test]
+fn resume_snapshot_is_paused_at_expected() {
+    let mut r = room();
+    start(&mut r, T0, media("m1", Some(100.0)));
+    let snap = r.resume_snapshot(T0 + START_LEAD_MS + 7_000);
+    assert!(!snap.playing);
+    assert!((snap.position - 7.0).abs() < 1e-9);
+    // During the lead-in the snapshot clamps at 0.
+    assert_eq!(r.resume_snapshot(T0).position, 0.0);
+}
+
+#[test]
+fn room_names() {
+    assert_eq!(validate_room_name("  Hi  ").unwrap(), "Hi");
+    assert!(validate_room_name("").is_err());
+    assert!(validate_room_name(&"x".repeat(61)).is_err());
+    assert!(validate_room_name("a\nb").is_err());
+    assert!(validate_room_name(&"é".repeat(60)).is_ok());
+}

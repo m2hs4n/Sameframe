@@ -1,0 +1,140 @@
+//! Configuration from `MATINEE_*` environment variables (ARCHITECTURE §13).
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use anyhow::{Context, bail};
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub bind: SocketAddr,
+    pub data_dir: PathBuf,
+    pub static_dir: PathBuf,
+    /// Origin of `MATINEE_PUBLIC_URL` (`scheme://host[:port]`, no trailing slash).
+    pub public_origin: Option<String>,
+    pub admin_username: String,
+    pub admin_password: Option<String>,
+    pub session_days: i64,
+    pub max_upload_mb: u64,
+    pub max_download_mb: u64,
+    pub download_concurrency: usize,
+    pub process_concurrency: usize,
+    pub allow_private_downloads: bool,
+    pub trust_proxy: bool,
+    pub log: String,
+}
+
+impl Config {
+    pub fn from_env() -> anyhow::Result<Self> {
+        Self::from_lookup(|k| std::env::var(k).ok())
+    }
+
+    /// Builds the config from any key lookup (used by tests).
+    pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        let var = |k: &str| {
+            get(k)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+        let parse_num = |k: &str, default: u64| -> anyhow::Result<u64> {
+            match var(k) {
+                Some(v) => v.parse().with_context(|| format!("{k} must be a number")),
+                None => Ok(default),
+            }
+        };
+        let parse_bool = |k: &str| -> anyhow::Result<bool> {
+            match var(k).as_deref().map(str::to_ascii_lowercase).as_deref() {
+                None | Some("false" | "0" | "no" | "off") => Ok(false),
+                Some("true" | "1" | "yes" | "on") => Ok(true),
+                Some(v) => bail!("{k} must be true or false, got {v:?}"),
+            }
+        };
+
+        let bind = var("MATINEE_BIND")
+            .unwrap_or_else(|| "0.0.0.0:8080".into())
+            .parse()
+            .context("MATINEE_BIND must be host:port")?;
+        let public_origin = match var("MATINEE_PUBLIC_URL") {
+            Some(u) => Some(parse_origin(&u)?),
+            None => None,
+        };
+        let session_days = parse_num("MATINEE_SESSION_DAYS", 30)?.clamp(1, 3650) as i64;
+
+        Ok(Self {
+            bind,
+            data_dir: var("MATINEE_DATA_DIR")
+                .unwrap_or_else(|| "./data".into())
+                .into(),
+            static_dir: var("MATINEE_STATIC_DIR")
+                .unwrap_or_else(|| "./public".into())
+                .into(),
+            public_origin,
+            admin_username: var("MATINEE_ADMIN_USERNAME").unwrap_or_else(|| "admin".into()),
+            admin_password: get("MATINEE_ADMIN_PASSWORD").filter(|p| !p.is_empty()),
+            session_days,
+            max_upload_mb: parse_num("MATINEE_MAX_UPLOAD_MB", 20480)?,
+            max_download_mb: parse_num("MATINEE_MAX_DOWNLOAD_MB", 20480)?,
+            download_concurrency: parse_num("MATINEE_DOWNLOAD_CONCURRENCY", 2)?.max(1) as usize,
+            process_concurrency: parse_num("MATINEE_PROCESS_CONCURRENCY", 1)?.max(1) as usize,
+            allow_private_downloads: parse_bool("MATINEE_ALLOW_PRIVATE_DOWNLOADS")?,
+            trust_proxy: parse_bool("MATINEE_TRUST_PROXY")?,
+            log: var("MATINEE_LOG").unwrap_or_else(|| "info".into()),
+        })
+    }
+
+    /// Whether cookies must carry `Secure`.
+    pub fn secure_cookies(&self) -> bool {
+        self.public_origin
+            .as_deref()
+            .is_some_and(|o| o.starts_with("https://"))
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        self.data_dir.join("matinee.db")
+    }
+}
+
+/// Normalises a URL to its origin, e.g. `https://Watch.example.com/x` → `https://watch.example.com`.
+fn parse_origin(raw: &str) -> anyhow::Result<String> {
+    let url = url::Url::parse(raw).context("MATINEE_PUBLIC_URL must be an absolute URL")?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        bail!("MATINEE_PUBLIC_URL must be an http(s) URL");
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn cfg(pairs: &[(&str, &str)]) -> anyhow::Result<Config> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        Config::from_lookup(|k| map.get(k).cloned())
+    }
+
+    #[test]
+    fn defaults() {
+        let c = cfg(&[]).unwrap();
+        assert_eq!(c.bind.to_string(), "0.0.0.0:8080");
+        assert_eq!(c.data_dir, PathBuf::from("./data"));
+        assert_eq!(c.session_days, 30);
+        assert!(!c.secure_cookies());
+        assert!(!c.trust_proxy);
+    }
+
+    #[test]
+    fn public_url_normalised() {
+        let c = cfg(&[("MATINEE_PUBLIC_URL", "https://Watch.Example.com/some/path")]).unwrap();
+        assert_eq!(
+            c.public_origin.as_deref(),
+            Some("https://watch.example.com")
+        );
+        assert!(c.secure_cookies());
+        assert!(cfg(&[("MATINEE_PUBLIC_URL", "ftp://x")]).is_err());
+        assert!(cfg(&[("MATINEE_TRUST_PROXY", "maybe")]).is_err());
+    }
+}

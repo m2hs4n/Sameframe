@@ -1,0 +1,1405 @@
+//! The pure room state machine (ARCHITECTURE §5, PROTOCOL §3.3).
+//!
+//! No IO and no clock reads: every entry point receives `now` (server epoch ms) and
+//! returns a list of [`Effect`]s for the actor to carry out. Everything here is
+//! deterministic and unit-tested without sockets.
+
+use std::collections::{HashMap, VecDeque};
+
+use serde_json::Number;
+
+use super::protocol::{
+    AssignableRole, ChatKind, ChatMessage, ClientCmd, ErrorCode, KickReason, Media, Member,
+    MemberStatus, PermOverrides, Perms, Playback, PlaybackCause, QueueMode, RoomBrief, RoomRole,
+    RoomSettings, RoomSettingsPatch, SelfInfo, ServerMsg, UserRef,
+};
+
+/// Lead-in for newly started media so every client can load before the clock hits 0.
+pub const START_LEAD_MS: i64 = 1500;
+/// Join/leave chat lines are debounced by this much so a page reload stays silent.
+pub const PRESENCE_DEBOUNCE_MS: i64 = 3000;
+/// Server-side end timer fires this long after the media should have ended.
+pub const END_GRACE_MS: i64 = 2000;
+/// An `ended` report is accepted once playback is within this many seconds of the end.
+pub const ENDED_TOLERANCE_S: f64 = 3.0;
+pub const PLAY_DEDUPE_S: f64 = 1.0;
+pub const PAUSE_DEDUPE_S: f64 = 0.5;
+pub const SEEK_DEDUPE_S: f64 = 0.5;
+pub const QUEUE_CAP: usize = 500;
+pub const CHAT_HISTORY: usize = 100;
+pub const CHAT_MAX_CHARS: usize = 2000;
+pub const ROOM_NAME_MAX_CHARS: usize = 60;
+pub const MIN_RATE: f64 = 0.25;
+pub const MAX_RATE: f64 = 3.0;
+
+pub type ConnId = u64;
+
+/// What the room knows about a user: enough to render them and decide permissions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserBrief {
+    pub id: String,
+    pub name: String,
+    pub avatar_color: String,
+    pub is_admin: bool,
+}
+
+impl UserBrief {
+    pub fn to_ref(&self) -> UserRef {
+        UserRef {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            avatar_color: self.avatar_color.clone(),
+        }
+    }
+}
+
+/// Role stored in `room_members` (the owner is identified by `rooms.owner_id`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoredRole {
+    Moderator,
+    Member,
+}
+
+impl StoredRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StoredRole::Moderator => "moderator",
+            StoredRole::Member => "member",
+        }
+    }
+}
+
+/// A known member of the room (online or not), mirrored from `room_members`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberRecord {
+    pub user: UserBrief,
+    pub role: StoredRole,
+    pub overrides: PermOverrides,
+    pub banned: bool,
+}
+
+/// Everything needed to construct a room, as loaded from the database.
+#[derive(Debug, Clone)]
+pub struct RoomInit {
+    pub id: String,
+    pub name: String,
+    pub owner_id: String,
+    pub settings: RoomSettings,
+    pub playback: Playback,
+    pub queue: Vec<Media>,
+    pub roster: Vec<MemberRecord>,
+    /// Prefix that makes chat ids unique across actor incarnations.
+    pub chat_id_prefix: String,
+}
+
+/// Where a message goes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    All,
+    AllExcept(ConnId),
+    Conns(Vec<ConnId>),
+}
+
+/// Writes the actor performs on its persistence task.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PersistOp {
+    /// Replace the stored queue with this snapshot.
+    Queue(Vec<Media>),
+    /// Name, owner and settings of the room.
+    Room {
+        name: String,
+        owner_id: String,
+        settings: RoomSettings,
+    },
+    /// Upsert a membership row and touch its `last_seen_at`.
+    Member {
+        user_id: String,
+        role: StoredRole,
+        overrides: PermOverrides,
+        banned: bool,
+    },
+}
+
+/// What to resolve for a `queue.add`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MediaRequest {
+    Url(String),
+    File(String),
+}
+
+/// A command-level failure reported to the sender as `error`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CmdError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl CmdError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+    fn forbidden(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Forbidden, message)
+    }
+    fn bad_request(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::BadRequest, message)
+    }
+    fn not_found(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotFound, message)
+    }
+}
+
+// `Send` dominates in practice and effects are short-lived, so boxing the message
+// would only add an allocation per broadcast.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    Send(Target, ServerMsg),
+    /// Send `kicked` to these connections and close them. They have already been removed
+    /// from the state.
+    Kick {
+        conns: Vec<ConnId>,
+        reason: KickReason,
+    },
+    Persist(PersistOp),
+    /// Resolve media asynchronously, then feed the result to [`RoomState::queue_resolved`].
+    Resolve {
+        conn: ConnId,
+        user: UserRef,
+        id: Option<Number>,
+        request: MediaRequest,
+        mode: QueueMode,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct Presence {
+    connections: u32,
+    status: MemberStatus,
+    /// Order of arrival, used for a stable member ordering.
+    since: u64,
+}
+
+/// Result of a join attempt.
+#[derive(Debug, PartialEq)]
+pub enum JoinOutcome {
+    Accepted(Vec<Effect>),
+    /// The user is banned; the effects contain the `kicked` message.
+    Refused(Vec<Effect>),
+}
+
+#[derive(Debug)]
+pub struct RoomState {
+    id: String,
+    name: String,
+    owner_id: String,
+    settings: RoomSettings,
+    playback: Playback,
+    queue: Vec<Media>,
+    /// The current media played to its end and nothing followed.
+    finished: bool,
+    roster: HashMap<String, MemberRecord>,
+    conns: HashMap<ConnId, String>,
+    online: HashMap<String, Presence>,
+    arrivals: u64,
+    pending_leaves: HashMap<String, (i64, UserRef)>,
+    chat: VecDeque<ChatMessage>,
+    chat_id_prefix: String,
+    chat_counter: u64,
+}
+
+type CmdResult = Result<Vec<Effect>, CmdError>;
+
+impl RoomState {
+    pub fn new(init: RoomInit) -> Self {
+        Self {
+            id: init.id,
+            name: init.name,
+            owner_id: init.owner_id,
+            settings: init.settings,
+            playback: init.playback,
+            queue: init.queue,
+            finished: false,
+            roster: init
+                .roster
+                .into_iter()
+                .map(|m| (m.user.id.clone(), m))
+                .collect(),
+            conns: HashMap::new(),
+            online: HashMap::new(),
+            arrivals: 0,
+            pending_leaves: HashMap::new(),
+            chat: VecDeque::with_capacity(CHAT_HISTORY),
+            chat_id_prefix: init.chat_id_prefix,
+            chat_counter: 0,
+        }
+    }
+
+    // ------------------------------------------------------------------ accessors
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn playback(&self) -> &Playback {
+        &self.playback
+    }
+    pub fn queue(&self) -> &[Media] {
+        &self.queue
+    }
+    pub fn settings(&self) -> RoomSettings {
+        self.settings
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn owner_id(&self) -> &str {
+        &self.owner_id
+    }
+    /// Number of distinct users connected right now.
+    pub fn online_users(&self) -> usize {
+        self.online.len()
+    }
+    pub fn connection_count(&self) -> usize {
+        self.conns.len()
+    }
+    pub fn user_of(&self, conn: ConnId) -> Option<&str> {
+        self.conns.get(&conn).map(String::as_str)
+    }
+    /// Connections belonging to a user.
+    pub fn conns_of(&self, user_id: &str) -> Vec<ConnId> {
+        let mut v: Vec<ConnId> = self
+            .conns
+            .iter()
+            .filter(|(_, u)| u.as_str() == user_id)
+            .map(|(c, _)| *c)
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Media position the room should be at, at server time `now` (unclamped).
+    pub fn expected(&self, now: i64) -> f64 {
+        let p = &self.playback;
+        if p.playing {
+            p.position + (now - p.at) as f64 / 1000.0 * p.rate
+        } else {
+            p.position
+        }
+    }
+
+    fn duration(&self) -> Option<f64> {
+        self.playback.media.as_ref().and_then(|m| m.duration)
+    }
+
+    fn clamp_position(&self, pos: f64) -> f64 {
+        let pos = pos.max(0.0);
+        match self.duration() {
+            Some(d) => pos.min(d),
+            None => pos,
+        }
+    }
+
+    /// The playback to store for a restart: paused at the current expected position.
+    pub fn resume_snapshot(&self, now: i64) -> Playback {
+        let mut p = self.playback.clone();
+        p.position = self.clamp_position(self.expected(now));
+        p.playing = false;
+        p.at = now;
+        p
+    }
+
+    /// The earliest time at which [`RoomState::tick`] has work to do.
+    pub fn next_deadline(&self) -> Option<i64> {
+        let leave = self.pending_leaves.values().map(|(t, _)| *t).min();
+        match (leave, self.end_deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// When the server's own end timer fires: `duration + 2 s` of playback.
+    fn end_deadline(&self) -> Option<i64> {
+        let p = &self.playback;
+        if !p.playing || self.finished {
+            return None;
+        }
+        let d = p.media.as_ref()?.duration?;
+        let remaining_ms = ((d - p.position).max(0.0) / p.rate * 1000.0).ceil() as i64;
+        Some(p.at + remaining_ms + END_GRACE_MS)
+    }
+
+    // ------------------------------------------------------------------ roles & perms
+
+    fn is_admin(&self, user_id: &str) -> bool {
+        self.roster.get(user_id).is_some_and(|m| m.user.is_admin)
+    }
+
+    pub fn role_of(&self, user_id: &str) -> RoomRole {
+        if user_id == self.owner_id {
+            return RoomRole::Owner;
+        }
+        match self.roster.get(user_id).map(|m| m.role) {
+            Some(StoredRole::Moderator) => RoomRole::Moderator,
+            _ => RoomRole::Member,
+        }
+    }
+
+    /// Owner, moderators and admins.
+    fn is_privileged(&self, user_id: &str) -> bool {
+        self.is_admin(user_id) || self.role_of(user_id) != RoomRole::Member
+    }
+
+    /// Owner or admin.
+    fn is_owner_like(&self, user_id: &str) -> bool {
+        self.is_admin(user_id) || self.role_of(user_id) == RoomRole::Owner
+    }
+
+    pub fn perms_of(&self, user_id: &str) -> Perms {
+        if self.is_privileged(user_id) {
+            return Perms::ALL;
+        }
+        let o = self
+            .roster
+            .get(user_id)
+            .map(|m| m.overrides)
+            .unwrap_or_default();
+        Perms {
+            control: o.control.unwrap_or(self.settings.default_control),
+            queue: o.queue.unwrap_or(self.settings.default_queue),
+            chat: o.chat.unwrap_or(self.settings.default_chat),
+        }
+    }
+
+    fn self_info(&self, user_id: &str) -> SelfInfo {
+        SelfInfo {
+            user_id: user_id.to_owned(),
+            role: self.role_of(user_id),
+            is_admin: self.is_admin(user_id),
+            perms: self.perms_of(user_id),
+        }
+    }
+
+    pub fn room_brief(&self) -> RoomBrief {
+        RoomBrief {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            owner_id: self.owner_id.clone(),
+            settings: self.settings,
+        }
+    }
+
+    /// Connected users, owner first, then moderators, then members by arrival.
+    pub fn members(&self) -> Vec<Member> {
+        let mut list: Vec<(&String, &Presence)> = self.online.iter().collect();
+        list.sort_by_key(|(uid, p)| (self.role_of(uid), p.since));
+        list.into_iter()
+            .filter_map(|(uid, p)| {
+                let rec = self.roster.get(uid)?;
+                Some(Member {
+                    user: rec.user.to_ref(),
+                    role: self.role_of(uid),
+                    is_admin: rec.user.is_admin,
+                    perms: self.perms_of(uid),
+                    overrides: rec.overrides,
+                    status: p.status,
+                    connections: p.connections,
+                })
+            })
+            .collect()
+    }
+
+    fn bans(&self) -> Vec<UserRef> {
+        let mut v: Vec<UserRef> = self
+            .roster
+            .values()
+            .filter(|m| m.banned)
+            .map(|m| m.user.to_ref())
+            .collect();
+        v.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+        v
+    }
+
+    fn privileged_conns(&self) -> Vec<ConnId> {
+        let mut v: Vec<ConnId> = self
+            .conns
+            .iter()
+            .filter(|(_, u)| self.is_privileged(u))
+            .map(|(c, _)| *c)
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    pub fn hello(&self, user_id: &str, now: i64) -> ServerMsg {
+        ServerMsg::Hello {
+            self_: self.self_info(user_id),
+            room: self.room_brief(),
+            members: self.members(),
+            playback: self.playback.clone(),
+            queue: self.queue.clone(),
+            chat: self.chat.iter().cloned().collect(),
+            bans: if self.is_privileged(user_id) {
+                self.bans()
+            } else {
+                Vec::new()
+            },
+            now,
+        }
+    }
+
+    // ------------------------------------------------------------------ effect helpers
+
+    fn members_msg(&self) -> Effect {
+        Effect::Send(
+            Target::All,
+            ServerMsg::Members {
+                members: self.members(),
+            },
+        )
+    }
+
+    fn queue_msg(&self) -> Effect {
+        Effect::Send(
+            Target::All,
+            ServerMsg::Queue {
+                queue: self.queue.clone(),
+            },
+        )
+    }
+
+    fn playback_msg(&self, by: Option<&str>, cause: PlaybackCause) -> Effect {
+        Effect::Send(
+            Target::All,
+            ServerMsg::Playback {
+                playback: self.playback.clone(),
+                by: by.map(str::to_owned),
+                cause,
+            },
+        )
+    }
+
+    fn bans_msg(&self) -> Effect {
+        Effect::Send(
+            Target::Conns(self.privileged_conns()),
+            ServerMsg::Bans { bans: self.bans() },
+        )
+    }
+
+    fn self_msg(&self, user_id: &str) -> Option<Effect> {
+        let conns = self.conns_of(user_id);
+        (!conns.is_empty()).then(|| {
+            Effect::Send(
+                Target::Conns(conns),
+                ServerMsg::SelfChanged {
+                    self_: self.self_info(user_id),
+                },
+            )
+        })
+    }
+
+    fn persist_queue(&self) -> Effect {
+        Effect::Persist(PersistOp::Queue(self.queue.clone()))
+    }
+
+    fn persist_room(&self) -> Effect {
+        Effect::Persist(PersistOp::Room {
+            name: self.name.clone(),
+            owner_id: self.owner_id.clone(),
+            settings: self.settings,
+        })
+    }
+
+    fn persist_member(&self, user_id: &str) -> Option<Effect> {
+        let m = self.roster.get(user_id)?;
+        Some(Effect::Persist(PersistOp::Member {
+            user_id: user_id.to_owned(),
+            role: m.role,
+            overrides: m.overrides,
+            banned: m.banned,
+        }))
+    }
+
+    fn next_chat_id(&mut self) -> String {
+        self.chat_counter += 1;
+        format!("{}{}", self.chat_id_prefix, self.chat_counter)
+    }
+
+    fn push_chat(&mut self, msg: ChatMessage) -> Effect {
+        if self.chat.len() == CHAT_HISTORY {
+            self.chat.pop_front();
+        }
+        self.chat.push_back(msg.clone());
+        Effect::Send(Target::All, ServerMsg::Chat { message: msg })
+    }
+
+    fn system_line(&mut self, now: i64, text: String) -> Effect {
+        let msg = ChatMessage {
+            id: self.next_chat_id(),
+            kind: ChatKind::System,
+            user: None,
+            text,
+            at: now,
+        };
+        self.push_chat(msg)
+    }
+
+    fn name_of(&self, user_id: &str) -> String {
+        self.roster
+            .get(user_id)
+            .map(|m| m.user.name.clone())
+            .unwrap_or_else(|| "Someone".into())
+    }
+
+    fn error(conn: ConnId, id: Option<Number>, e: CmdError) -> Effect {
+        Effect::Send(
+            Target::Conns(vec![conn]),
+            ServerMsg::Error {
+                code: e.code,
+                message: e.message,
+                re: id,
+            },
+        )
+    }
+
+    // ------------------------------------------------------------------ presence
+
+    /// A connection joins. Banned users are refused (the REST upgrade check covers this
+    /// too; this guards the race with a ban issued while the upgrade was in flight).
+    pub fn join(&mut self, now: i64, conn: ConnId, user: UserBrief) -> JoinOutcome {
+        let uid = user.id.clone();
+        let rec = self
+            .roster
+            .entry(uid.clone())
+            .or_insert_with(|| MemberRecord {
+                user: user.clone(),
+                role: StoredRole::Member,
+                overrides: PermOverrides::default(),
+                banned: false,
+            });
+        rec.user = user;
+        if rec.banned {
+            return JoinOutcome::Refused(vec![Effect::Kick {
+                conns: vec![conn],
+                reason: KickReason::Ban,
+            }]);
+        }
+
+        self.conns.insert(conn, uid.clone());
+        let mut fx = Vec::new();
+        let first = match self.online.get_mut(&uid) {
+            Some(p) => {
+                p.connections += 1;
+                false
+            }
+            None => {
+                self.arrivals += 1;
+                self.online.insert(
+                    uid.clone(),
+                    Presence {
+                        connections: 1,
+                        status: MemberStatus::Idle,
+                        since: self.arrivals,
+                    },
+                );
+                true
+            }
+        };
+
+        fx.push(Effect::Send(
+            Target::Conns(vec![conn]),
+            self.hello(&uid, now),
+        ));
+        fx.push(Effect::Send(
+            Target::AllExcept(conn),
+            ServerMsg::Members {
+                members: self.members(),
+            },
+        ));
+        if first && self.pending_leaves.remove(&uid).is_none() {
+            let line = format!("{} joined", self.name_of(&uid));
+            fx.push(self.system_line(now, line));
+        }
+        fx.extend(self.persist_member(&uid));
+        JoinOutcome::Accepted(fx)
+    }
+
+    /// A connection went away (socket closed, dropped as slow, or disconnected by an
+    /// account change). Unknown connections are ignored.
+    pub fn leave(&mut self, now: i64, conn: ConnId) -> Vec<Effect> {
+        let Some(uid) = self.conns.remove(&conn) else {
+            return Vec::new();
+        };
+        let mut fx = Vec::new();
+        let last = match self.online.get_mut(&uid) {
+            Some(p) if p.connections > 1 => {
+                p.connections -= 1;
+                false
+            }
+            _ => {
+                self.online.remove(&uid);
+                true
+            }
+        };
+        if last {
+            let who = self
+                .roster
+                .get(&uid)
+                .map(|m| m.user.to_ref())
+                .unwrap_or_else(|| UserRef {
+                    id: uid.clone(),
+                    name: "Someone".into(),
+                    avatar_color: String::new(),
+                });
+            self.pending_leaves
+                .insert(uid.clone(), (now + PRESENCE_DEBOUNCE_MS, who));
+            fx.extend(self.persist_member(&uid));
+        }
+        fx.push(self.members_msg());
+        fx
+    }
+
+    /// Removes every connection of `user_id` and returns their ids (no chat line).
+    fn drop_user(&mut self, user_id: &str) -> Vec<ConnId> {
+        let conns = self.conns_of(user_id);
+        for c in &conns {
+            self.conns.remove(c);
+        }
+        self.online.remove(user_id);
+        self.pending_leaves.remove(user_id);
+        conns
+    }
+
+    /// Timer work: debounced leave lines and the server-side end timer.
+    pub fn tick(&mut self, now: i64) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        let mut due: Vec<(String, i64, String)> = self
+            .pending_leaves
+            .iter()
+            .filter(|(_, (t, _))| *t <= now)
+            .map(|(u, (t, r))| (u.clone(), *t, r.name.clone()))
+            .collect();
+        due.sort_by_key(|(_, t, _)| *t);
+        for (uid, _, name) in due {
+            self.pending_leaves.remove(&uid);
+            fx.push(self.system_line(now, format!("{name} left")));
+        }
+        if self.end_deadline().is_some_and(|d| d <= now) {
+            fx.extend(self.finish_media(now));
+        }
+        fx
+    }
+
+    /// A profile/role change of a user (from REST). Refreshes how they are shown.
+    pub fn user_updated(&mut self, user: UserBrief) -> Vec<Effect> {
+        let Some(rec) = self.roster.get_mut(&user.id) else {
+            return Vec::new();
+        };
+        if rec.user == user {
+            return Vec::new();
+        }
+        let uid = user.id.clone();
+        rec.user = user;
+        if !self.online.contains_key(&uid) {
+            return Vec::new();
+        }
+        let mut fx = vec![self.members_msg()];
+        fx.extend(self.self_msg(&uid));
+        fx
+    }
+
+    /// Close every connection of a user (account disabled, signed out…). `conns` limits
+    /// the set when only some sessions ended. The actor sends the `kicked` message.
+    pub fn disconnect(&mut self, now: i64, conns: &[ConnId]) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        for c in conns {
+            fx.extend(self.leave(now, *c));
+        }
+        // Coalesce: only the last members broadcast matters.
+        let last_members = fx
+            .iter()
+            .rposition(|e| matches!(e, Effect::Send(_, ServerMsg::Members { .. })));
+        let mut i = 0;
+        fx.retain(|e| {
+            let keep =
+                !matches!(e, Effect::Send(_, ServerMsg::Members { .. })) || Some(i) == last_members;
+            i += 1;
+            keep
+        });
+        fx
+    }
+
+    /// Name/settings changed through REST (already persisted by the handler).
+    pub fn external_update(
+        &mut self,
+        name: Option<String>,
+        settings: Option<RoomSettingsPatch>,
+    ) -> Vec<Effect> {
+        self.update_room(name, settings)
+    }
+
+    fn update_room(
+        &mut self,
+        name: Option<String>,
+        settings: Option<RoomSettingsPatch>,
+    ) -> Vec<Effect> {
+        let before: Vec<(String, Perms)> = self
+            .online
+            .keys()
+            .map(|u| (u.clone(), self.perms_of(u)))
+            .collect();
+        if let Some(n) = name {
+            self.name = n;
+        }
+        if let Some(s) = settings {
+            self.settings.apply(&s);
+        }
+        let mut fx = vec![
+            Effect::Send(
+                Target::All,
+                ServerMsg::Room {
+                    room: self.room_brief(),
+                },
+            ),
+            self.members_msg(),
+        ];
+        let mut changed: Vec<&String> = before
+            .iter()
+            .filter(|(u, p)| self.perms_of(u) != *p)
+            .map(|(u, _)| u)
+            .collect();
+        changed.sort();
+        for u in changed {
+            fx.extend(self.self_msg(u));
+        }
+        fx
+    }
+
+    // ------------------------------------------------------------------ commands
+
+    /// Applies one client command from connection `conn`.
+    pub fn command(
+        &mut self,
+        now: i64,
+        conn: ConnId,
+        id: Option<Number>,
+        cmd: ClientCmd,
+    ) -> Vec<Effect> {
+        let Some(uid) = self.conns.get(&conn).cloned() else {
+            return Vec::new();
+        };
+        let res = match cmd {
+            ClientCmd::Ping { .. } => Ok(Vec::new()),
+            ClientCmd::Play { position, seq } => {
+                self.playback_cmd(now, &uid, PlaybackCmd::Play(position), seq)
+            }
+            ClientCmd::Pause { position, seq } => {
+                self.playback_cmd(now, &uid, PlaybackCmd::Pause(position), seq)
+            }
+            ClientCmd::Seek { position, seq } => {
+                self.playback_cmd(now, &uid, PlaybackCmd::Seek(position), seq)
+            }
+            ClientCmd::Rate { rate, seq } => {
+                self.playback_cmd(now, &uid, PlaybackCmd::Rate(rate), seq)
+            }
+            ClientCmd::Status { status } => Ok(self.set_status(&uid, status.into())),
+            ClientCmd::Ended { media_id } => Ok(self.report_ended(now, &media_id)),
+            ClientCmd::Meta { media_id, duration } => self.report_meta(&media_id, duration),
+            ClientCmd::QueueAdd { url, file_id, mode } => {
+                self.queue_add(conn, &uid, id.clone(), url, file_id, mode)
+            }
+            ClientCmd::QueueRemove { item_id } => self.queue_remove(&uid, &item_id),
+            ClientCmd::QueueMove { item_id, to_index } => self.queue_move(&uid, &item_id, to_index),
+            ClientCmd::QueuePlay { item_id } => self.queue_play(now, &uid, &item_id),
+            ClientCmd::QueueNext => self.queue_next(now, &uid),
+            ClientCmd::QueueClear => self.queue_clear(now, &uid),
+            ClientCmd::Stop => self.stop(now, &uid),
+            ClientCmd::Chat { text } => self.chat(now, &uid, &text),
+            ClientCmd::MemberKick { user_id } => self.kick(now, &uid, &user_id, false),
+            ClientCmd::MemberBan { user_id } => self.kick(now, &uid, &user_id, true),
+            ClientCmd::MemberUnban { user_id } => self.unban(&uid, &user_id),
+            ClientCmd::MemberPerms { user_id, overrides } => {
+                self.require_privileged(&uid).and_then(|()| {
+                    self.check_target(&uid, &user_id)?;
+                    let rec = self.roster.get_mut(&user_id).expect("checked");
+                    rec.overrides.merge(&overrides);
+                    Ok(self.member_changed(&user_id))
+                })
+            }
+            ClientCmd::MemberRole { user_id, role } => self.set_role(&uid, &user_id, role),
+            ClientCmd::RoomTransfer { user_id } => self.transfer(&uid, &user_id),
+            ClientCmd::RoomUpdate { name, settings } => self.room_update(&uid, name, settings),
+        };
+        match res {
+            Ok(fx) => fx,
+            Err(e) => vec![Self::error(conn, id, e)],
+        }
+    }
+
+    // ------------------------------------------------------------------ playback
+
+    fn playback_cmd(&mut self, now: i64, uid: &str, cmd: PlaybackCmd, seq: u64) -> CmdResult {
+        let value = match cmd {
+            PlaybackCmd::Play(v) | PlaybackCmd::Pause(v) | PlaybackCmd::Seek(v) => v,
+            PlaybackCmd::Rate(v) => v,
+        };
+        if !value.is_finite() {
+            return Err(CmdError::bad_request("Invalid number."));
+        }
+        if let PlaybackCmd::Rate(r) = cmd
+            && !(MIN_RATE..=MAX_RATE).contains(&r)
+        {
+            return Err(CmdError::bad_request("Playback speed must be 0.25–3."));
+        }
+        if !self.perms_of(uid).control {
+            return Err(CmdError::forbidden(
+                "You are not allowed to control the player.",
+            ));
+        }
+        if self.playback.media.is_none() || seq < self.playback.seq {
+            return Ok(Vec::new());
+        }
+        let expected = self.clamp_position(self.expected(now));
+        let p = &self.playback;
+        let cause = match cmd {
+            PlaybackCmd::Play(pos) => {
+                let pos = self.clamp_position(pos);
+                if p.playing && (pos - expected).abs() <= PLAY_DEDUPE_S {
+                    return Ok(Vec::new());
+                }
+                self.playback.playing = true;
+                self.playback.position = pos;
+                self.playback.at = now;
+                PlaybackCause::Play
+            }
+            PlaybackCmd::Pause(pos) => {
+                let pos = self.clamp_position(pos);
+                if !p.playing && (pos - p.position).abs() <= PAUSE_DEDUPE_S {
+                    return Ok(Vec::new());
+                }
+                self.playback.playing = false;
+                self.playback.position = pos;
+                self.playback.at = now;
+                PlaybackCause::Pause
+            }
+            PlaybackCmd::Seek(pos) => {
+                let pos = self.clamp_position(pos);
+                if (pos - expected).abs() <= SEEK_DEDUPE_S {
+                    return Ok(Vec::new());
+                }
+                self.playback.position = pos;
+                self.playback.at = now;
+                PlaybackCause::Seek
+            }
+            PlaybackCmd::Rate(rate) => {
+                if rate == p.rate {
+                    return Ok(Vec::new());
+                }
+                self.playback.position = expected;
+                self.playback.at = now;
+                self.playback.rate = rate;
+                PlaybackCause::Rate
+            }
+        };
+        // Any user action on finished media revives it (e.g. seeking back and playing).
+        self.finished = false;
+        self.playback.seq += 1;
+        Ok(vec![self.playback_msg(Some(uid), cause)])
+    }
+
+    fn set_status(&mut self, uid: &str, status: MemberStatus) -> Vec<Effect> {
+        match self.online.get_mut(uid) {
+            Some(p) if p.status != status => {
+                p.status = status;
+                vec![Effect::Send(
+                    Target::All,
+                    ServerMsg::Status {
+                        user_id: uid.to_owned(),
+                        status,
+                    },
+                )]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn report_ended(&mut self, now: i64, media_id: &str) -> Vec<Effect> {
+        let Some(media) = &self.playback.media else {
+            return Vec::new();
+        };
+        if media.id != media_id || self.finished {
+            return Vec::new();
+        }
+        if let Some(d) = media.duration
+            && self.expected(now) < d - ENDED_TOLERANCE_S
+        {
+            return Vec::new();
+        }
+        self.finish_media(now)
+    }
+
+    /// The current media is over: advance if allowed, otherwise park at the end.
+    fn finish_media(&mut self, now: i64) -> Vec<Effect> {
+        if self.settings.autoplay_next && !self.queue.is_empty() {
+            let next = self.queue.remove(0);
+            self.start_media(now, next);
+            return vec![
+                self.playback_msg(None, PlaybackCause::Ended),
+                self.queue_msg(),
+                self.persist_queue(),
+            ];
+        }
+        let end = match self.duration() {
+            Some(d) => d,
+            None => self.clamp_position(self.expected(now)),
+        };
+        self.playback.playing = false;
+        self.playback.position = end;
+        self.playback.at = now;
+        self.playback.seq += 1;
+        self.finished = true;
+        vec![self.playback_msg(None, PlaybackCause::Ended)]
+    }
+
+    fn report_meta(&mut self, media_id: &str, duration: f64) -> CmdResult {
+        if !duration.is_finite() || duration <= 0.0 || duration > 1.0e7 {
+            return Err(CmdError::bad_request("Invalid duration."));
+        }
+        let Some(media) = self.playback.media.as_mut() else {
+            return Ok(Vec::new());
+        };
+        if media.id != media_id || media.duration.is_some() {
+            return Ok(Vec::new());
+        }
+        media.duration = Some(duration);
+        self.playback.seq += 1;
+        Ok(vec![self.playback_msg(None, PlaybackCause::Media)])
+    }
+
+    /// Makes `media` current: playing from 0 after the start lead-in.
+    fn start_media(&mut self, now: i64, media: Media) {
+        self.playback = Playback {
+            media: Some(media),
+            playing: true,
+            position: 0.0,
+            rate: 1.0,
+            at: now + START_LEAD_MS,
+            seq: self.playback.seq + 1,
+        };
+        self.finished = false;
+    }
+
+    /// Nothing is playing (or the last item finished and nothing is queued).
+    fn is_idle(&self) -> bool {
+        self.playback.media.is_none() || (self.finished && self.queue.is_empty())
+    }
+
+    // ------------------------------------------------------------------ queue
+
+    fn require_queue(&self, uid: &str) -> Result<(), CmdError> {
+        if self.perms_of(uid).queue {
+            Ok(())
+        } else {
+            Err(CmdError::forbidden(
+                "You are not allowed to change the queue.",
+            ))
+        }
+    }
+
+    fn queue_add(
+        &mut self,
+        conn: ConnId,
+        uid: &str,
+        id: Option<Number>,
+        url: Option<String>,
+        file_id: Option<String>,
+        mode: QueueMode,
+    ) -> CmdResult {
+        let request = match (url, file_id) {
+            (Some(u), None) if !u.trim().is_empty() => MediaRequest::Url(u.trim().to_owned()),
+            (None, Some(f)) if !f.is_empty() => MediaRequest::File(f),
+            _ => {
+                return Err(CmdError::bad_request(
+                    "Provide exactly one of url or fileId.",
+                ));
+            }
+        };
+        self.require_queue(uid)?;
+        self.check_capacity(mode)?;
+        let user = self.roster.get(uid).expect("joined user").user.to_ref();
+        Ok(vec![Effect::Resolve {
+            conn,
+            user,
+            id,
+            request,
+            mode,
+        }])
+    }
+
+    fn check_capacity(&self, mode: QueueMode) -> Result<(), CmdError> {
+        if mode != QueueMode::Now && !self.is_idle() && self.queue.len() >= QUEUE_CAP {
+            Err(CmdError::bad_request("The queue is full."))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Second half of `queue.add`, once the media has been resolved.
+    pub fn queue_resolved(
+        &mut self,
+        now: i64,
+        conn: ConnId,
+        id: Option<Number>,
+        mode: QueueMode,
+        result: Result<Media, CmdError>,
+    ) -> Vec<Effect> {
+        let Some(uid) = self.conns.get(&conn).cloned() else {
+            return Vec::new();
+        };
+        let res = result.and_then(|media| {
+            // Permissions may have changed while resolving.
+            self.require_queue(&uid)?;
+            self.check_capacity(mode)?;
+            let name = self.name_of(&uid);
+            let title = media.title.clone();
+            let mut fx = Vec::new();
+            if mode == QueueMode::Now || self.is_idle() {
+                self.start_media(now, media);
+                fx.push(self.playback_msg(Some(&uid), PlaybackCause::Media));
+                fx.push(self.system_line(now, format!("{name} started {title}")));
+            } else {
+                match mode {
+                    QueueMode::Next => self.queue.insert(0, media),
+                    _ => self.queue.push(media),
+                }
+                fx.push(self.queue_msg());
+                fx.push(self.persist_queue());
+                fx.push(self.system_line(now, format!("{name} queued {title}")));
+            }
+            Ok(fx)
+        });
+        match res {
+            Ok(fx) => fx,
+            Err(e) => vec![Self::error(conn, id, e)],
+        }
+    }
+
+    fn queue_index(&self, item_id: &str) -> Result<usize, CmdError> {
+        self.queue
+            .iter()
+            .position(|m| m.id == item_id)
+            .ok_or_else(|| CmdError::not_found("That item is no longer in the queue."))
+    }
+
+    fn queue_remove(&mut self, uid: &str, item_id: &str) -> CmdResult {
+        self.require_queue(uid)?;
+        let i = self.queue_index(item_id)?;
+        self.queue.remove(i);
+        Ok(vec![self.queue_msg(), self.persist_queue()])
+    }
+
+    fn queue_move(&mut self, uid: &str, item_id: &str, to_index: usize) -> CmdResult {
+        self.require_queue(uid)?;
+        let i = self.queue_index(item_id)?;
+        let item = self.queue.remove(i);
+        let to = to_index.min(self.queue.len());
+        self.queue.insert(to, item);
+        if i == to {
+            return Ok(Vec::new());
+        }
+        Ok(vec![self.queue_msg(), self.persist_queue()])
+    }
+
+    fn queue_play(&mut self, now: i64, uid: &str, item_id: &str) -> CmdResult {
+        self.require_queue(uid)?;
+        let i = self.queue_index(item_id)?;
+        let media = self.queue.remove(i);
+        let line = format!("{} started {}", self.name_of(uid), media.title);
+        self.start_media(now, media);
+        Ok(vec![
+            self.playback_msg(Some(uid), PlaybackCause::Media),
+            self.queue_msg(),
+            self.persist_queue(),
+            self.system_line(now, line),
+        ])
+    }
+
+    fn queue_next(&mut self, now: i64, uid: &str) -> CmdResult {
+        self.require_queue(uid)?;
+        let skipped = self.playback.media.as_ref().map(|m| m.title.clone());
+        let mut fx = Vec::new();
+        if !self.queue.is_empty() {
+            let next = self.queue.remove(0);
+            self.start_media(now, next);
+            fx.push(self.playback_msg(Some(uid), PlaybackCause::Media));
+            fx.push(self.queue_msg());
+            fx.push(self.persist_queue());
+        } else if self.playback.media.is_some() {
+            self.unload(now);
+            fx.push(self.playback_msg(Some(uid), PlaybackCause::Stop));
+        } else {
+            return Ok(fx);
+        }
+        if let Some(title) = skipped {
+            let line = format!("{} skipped {title}", self.name_of(uid));
+            fx.push(self.system_line(now, line));
+        }
+        Ok(fx)
+    }
+
+    fn queue_clear(&mut self, now: i64, uid: &str) -> CmdResult {
+        self.require_queue(uid)?;
+        if self.queue.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.queue.clear();
+        let line = format!("{} cleared the queue", self.name_of(uid));
+        Ok(vec![
+            self.queue_msg(),
+            self.persist_queue(),
+            self.system_line(now, line),
+        ])
+    }
+
+    fn stop(&mut self, now: i64, uid: &str) -> CmdResult {
+        self.require_queue(uid)?;
+        let Some(title) = self.playback.media.as_ref().map(|m| m.title.clone()) else {
+            return Ok(Vec::new());
+        };
+        self.unload(now);
+        let line = format!("{} stopped {title}", self.name_of(uid));
+        Ok(vec![
+            self.playback_msg(Some(uid), PlaybackCause::Stop),
+            self.system_line(now, line),
+        ])
+    }
+
+    fn unload(&mut self, now: i64) {
+        self.playback = Playback {
+            seq: self.playback.seq + 1,
+            ..Playback::idle(now)
+        };
+        self.finished = false;
+    }
+
+    // ------------------------------------------------------------------ chat
+
+    fn chat(&mut self, now: i64, uid: &str, text: &str) -> CmdResult {
+        if !self.perms_of(uid).chat {
+            return Err(CmdError::forbidden("You are not allowed to chat here."));
+        }
+        let text = text.trim();
+        let len = text.chars().count();
+        if len == 0 || len > CHAT_MAX_CHARS {
+            return Err(CmdError::bad_request("Messages must be 1–2000 characters."));
+        }
+        let user = self.roster.get(uid).map(|m| m.user.to_ref());
+        let msg = ChatMessage {
+            id: self.next_chat_id(),
+            kind: ChatKind::User,
+            user,
+            text: text.to_owned(),
+            at: now,
+        };
+        Ok(vec![self.push_chat(msg)])
+    }
+
+    // ------------------------------------------------------------------ moderation
+
+    fn require_privileged(&self, uid: &str) -> Result<(), CmdError> {
+        if self.is_privileged(uid) {
+            Ok(())
+        } else {
+            Err(CmdError::forbidden(
+                "Only the owner and moderators can do that.",
+            ))
+        }
+    }
+
+    fn require_owner_like(&self, uid: &str) -> Result<(), CmdError> {
+        if self.is_owner_like(uid) {
+            Ok(())
+        } else {
+            Err(CmdError::forbidden("Only the room owner can do that."))
+        }
+    }
+
+    /// Target rules: nobody acts on themselves or the owner; admins only by admins;
+    /// moderators only by the owner or an admin.
+    fn check_target(&self, actor: &str, target: &str) -> Result<(), CmdError> {
+        if actor == target {
+            return Err(CmdError::bad_request("You cannot do that to yourself."));
+        }
+        if !self.roster.contains_key(target) {
+            return Err(CmdError::not_found(
+                "That user is not a member of this room.",
+            ));
+        }
+        if self.role_of(target) == RoomRole::Owner {
+            return Err(CmdError::forbidden("Nobody can do that to the room owner."));
+        }
+        if self.is_admin(target) && !self.is_admin(actor) {
+            return Err(CmdError::forbidden(
+                "Only an admin can do that to an admin.",
+            ));
+        }
+        if self.role_of(target) == RoomRole::Moderator && !self.is_owner_like(actor) {
+            return Err(CmdError::forbidden(
+                "Only the owner can do that to a moderator.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn kick(&mut self, now: i64, actor: &str, target: &str, ban: bool) -> CmdResult {
+        self.require_privileged(actor)?;
+        self.check_target(actor, target)?;
+        let name = self.name_of(target);
+        let conns = self.drop_user(target);
+        let mut fx = Vec::new();
+        if !conns.is_empty() {
+            fx.push(Effect::Kick {
+                conns,
+                reason: if ban {
+                    KickReason::Ban
+                } else {
+                    KickReason::Kick
+                },
+            });
+        }
+        if ban {
+            self.roster.get_mut(target).expect("checked").banned = true;
+            fx.extend(self.persist_member(target));
+            fx.push(self.bans_msg());
+            fx.push(self.system_line(now, format!("{name} was banned")));
+        } else if !fx.is_empty() {
+            fx.push(self.system_line(now, format!("{name} was kicked")));
+        } else {
+            return Ok(fx);
+        }
+        fx.push(self.members_msg());
+        Ok(fx)
+    }
+
+    fn unban(&mut self, actor: &str, target: &str) -> CmdResult {
+        self.require_privileged(actor)?;
+        self.check_target(actor, target)?;
+        let rec = self.roster.get_mut(target).expect("checked");
+        if !rec.banned {
+            return Ok(Vec::new());
+        }
+        rec.banned = false;
+        let mut fx: Vec<Effect> = self.persist_member(target).into_iter().collect();
+        fx.push(self.bans_msg());
+        Ok(fx)
+    }
+
+    /// After a member's role or overrides changed: persist, `members` to all, `self` to them.
+    fn member_changed(&self, target: &str) -> Vec<Effect> {
+        let mut fx: Vec<Effect> = self.persist_member(target).into_iter().collect();
+        if self.online.contains_key(target) {
+            fx.push(self.members_msg());
+        }
+        fx.extend(self.self_msg(target));
+        fx
+    }
+
+    fn set_role(&mut self, actor: &str, target: &str, role: AssignableRole) -> CmdResult {
+        self.require_owner_like(actor)?;
+        self.check_target(actor, target)?;
+        let was_privileged = self.is_privileged(target);
+        let rec = self.roster.get_mut(target).expect("checked");
+        rec.role = match role {
+            AssignableRole::Moderator => StoredRole::Moderator,
+            AssignableRole::Member => StoredRole::Member,
+        };
+        let mut fx = self.member_changed(target);
+        // Bans are only visible to privileged users; keep the target's view consistent.
+        if was_privileged != self.is_privileged(target) {
+            let conns = self.conns_of(target);
+            if !conns.is_empty() {
+                let bans = if self.is_privileged(target) {
+                    self.bans()
+                } else {
+                    Vec::new()
+                };
+                fx.push(Effect::Send(Target::Conns(conns), ServerMsg::Bans { bans }));
+            }
+        }
+        Ok(fx)
+    }
+
+    fn transfer(&mut self, actor: &str, target: &str) -> CmdResult {
+        self.require_owner_like(actor)?;
+        if target == self.owner_id {
+            return Err(CmdError::bad_request("They already own this room."));
+        }
+        let rec = self
+            .roster
+            .get(target)
+            .ok_or_else(|| CmdError::not_found("That user is not a member of this room."))?;
+        if rec.banned {
+            return Err(CmdError::bad_request("Unban them first."));
+        }
+        let previous = std::mem::replace(&mut self.owner_id, target.to_owned());
+        if let Some(prev) = self.roster.get_mut(&previous) {
+            prev.role = StoredRole::Moderator;
+        }
+        // The owner's own row keeps the plain role; ownership lives in `rooms.owner_id`.
+        self.roster.get_mut(target).expect("checked").role = StoredRole::Member;
+
+        let mut fx = vec![self.persist_room()];
+        fx.extend(self.persist_member(&previous));
+        fx.extend(self.persist_member(target));
+        fx.push(Effect::Send(
+            Target::All,
+            ServerMsg::Room {
+                room: self.room_brief(),
+            },
+        ));
+        fx.push(self.members_msg());
+        fx.extend(self.self_msg(&previous));
+        fx.extend(self.self_msg(target));
+        Ok(fx)
+    }
+
+    fn room_update(
+        &mut self,
+        actor: &str,
+        name: Option<String>,
+        settings: Option<RoomSettingsPatch>,
+    ) -> CmdResult {
+        self.require_owner_like(actor)?;
+        let name = match name {
+            Some(n) => Some(validate_room_name(&n).map_err(CmdError::bad_request)?),
+            None => None,
+        };
+        let mut fx = self.update_room(name, settings);
+        fx.insert(0, self.persist_room());
+        Ok(fx)
+    }
+}
+
+/// Trims and validates a room name (1–60 characters).
+pub fn validate_room_name(name: &str) -> Result<String, &'static str> {
+    let n = name.trim();
+    let len = n.chars().count();
+    if len == 0 || len > ROOM_NAME_MAX_CHARS || n.chars().any(char::is_control) {
+        Err("Room names must be 1–60 characters.")
+    } else {
+        Ok(n.to_owned())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PlaybackCmd {
+    Play(f64),
+    Pause(f64),
+    Seek(f64),
+    Rate(f64),
+}
+
+#[cfg(test)]
+mod tests;

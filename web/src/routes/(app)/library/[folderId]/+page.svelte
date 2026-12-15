@@ -1,11 +1,8 @@
 <script lang="ts">
-	// PLACEHOLDER — the library agent implements DESIGN §5.4 here.
-	import FolderOpen from '@lucide/svelte/icons/folder-open';
-	import { EmptyState } from '#lib/ui';
-	import PageHeader from '#lib/components/PageHeader.svelte';
+	import { page } from '$app/state';
+	import LibraryView from '#lib/components/library/LibraryView.svelte';
+
+	const folderId = $derived(page.params.folderId ?? null);
 </script>
 
-<svelte:head><title>Library · Matinee</title></svelte:head>
-
-<PageHeader title="Library" class="mb-6" />
-<EmptyState icon={FolderOpen} title="The library is coming soon." />
+<LibraryView {folderId} />

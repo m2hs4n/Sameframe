@@ -181,6 +181,14 @@ Guards: after a hard seek, no further hard seek until the player reports it has 
 or 2 s have passed. If more than 3 hard seeks happen within 10 s (very slow connection)
 the hard threshold doubles for 30 s so the viewer is not stuck in a seek loop.
 
+Seeks rarely land exactly: decoders stall briefly after one. HTML5 hard seeks therefore
+aim 0.1 s ahead of `target`, and one second after a hard seek the engine applies a single
+"landing correction" if the player is still off, before handing back to rate nudging.
+
+Measured with two browsers on one machine: median drift 4–7 ms, 90th percentile around
+0.1 s, back in sync about 0.3 s after a page reload. YouTube can only be corrected by
+seeking (no fine playback rates), so it stays within roughly ±0.5 s.
+
 ### 5.4 Commands and user intent
 
 Clients with the `control` permission send `play`, `pause`, `seek`, `rate`. The server

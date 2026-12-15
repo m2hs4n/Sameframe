@@ -45,6 +45,8 @@
 	let pwTouched = $state(false);
 	let pwBusy = $state(false);
 	let pwError = $state<string | null>(null);
+	/** Server verdict on the current password (cleared when it is edited). */
+	let currentError = $state<string | null>(null);
 	const pwErrors = $derived({
 		current: current ? null : 'Enter your current password.',
 		next: checkPassword(next),
@@ -55,6 +57,7 @@
 		e.preventDefault();
 		pwTouched = true;
 		pwError = null;
+		currentError = null;
 		if (pwErrors.current || pwErrors.next || pwErrors.confirm || pwBusy) return;
 		pwBusy = true;
 		try {
@@ -63,10 +66,14 @@
 			pwTouched = false;
 			toast.success('Password changed. Other devices were signed out.');
 		} catch (err) {
-			pwError =
-				isApiError(err) && (err.status === 401 || err.status === 403)
-					? 'Your current password is wrong.'
-					: errorMessage(err);
+			// A wrong current password is a 400 (PROTOCOL §4): show it on that field, in the
+			// server's words.
+			if (isApiError(err) && err.status === 400 && (!err.message || /current/i.test(err.message))) {
+				currentError = err.message || 'Your current password is wrong.';
+				pwError = null;
+			} else {
+				pwError = errorMessage(err);
+			}
 		} finally {
 			pwBusy = false;
 		}
@@ -163,9 +170,14 @@
 				hidden
 				readonly
 			/>
-			<Field label="Current password" error={pwTouched ? pwErrors.current : null}>
+			<Field label="Current password" error={currentError ?? (pwTouched ? pwErrors.current : null)}>
 				{#snippet children(a)}
-					<PasswordInput {...a} bind:value={current} autocomplete="current-password" />
+					<PasswordInput
+						{...a}
+						bind:value={current}
+						autocomplete="current-password"
+						oninput={() => (currentError = null)}
+					/>
 				{/snippet}
 			</Field>
 			<Field

@@ -28,12 +28,17 @@ Screenshots show scenes from Big Buck Bunny / Sintel / Tears of Steel / Elephant
   a tenth of a second: small drifts are corrected by nudging the playback speed, large
   ones by seeking. Reconnects resynchronise on their own; a phone locking or a tab in the
   background never pauses the room.
-- **Many sources.** YouTube (native player, each viewer picks their quality), direct
-  video/audio links, HLS (`.m3u8`) streams, and files from the shared library.
+- **Many sources.** YouTube (under Matinee's own control bar, each viewer gets YouTube's
+  automatic quality), direct video/audio links, HLS (`.m3u8`) streams, and files from the
+  shared library.
 - **Room owner in charge.** Kick, ban, lock the room, promote moderators, transfer
   ownership, and decide per room and per person who may control the player, edit the
   queue or chat.
 - **Shared queue and chat** with auto-advance, drag-to-reorder and system messages.
+- **Voice and video calls** while you watch: peer-to-peer (the media never touches the
+  server), up to 8 people per room by default, microphone and camera allowed per person
+  like the other room permissions. Needs HTTPS; an optional TURN relay helps people on difficult networks.
+- **Emoji reactions** that float over the player for everyone in the room.
 - **Media library (file manager).** Folders, resumable chunked uploads of any size,
   live updates, preview, rename/move/delete. Files are checked with ffprobe, made
   fast-start, MKVs with browser-friendly codecs are repackaged to MP4 automatically, and
@@ -102,6 +107,8 @@ Environment variables, all optional. The most important ones:
 | `MATINEE_DOWNLOAD_CONCURRENCY` | `2` | Parallel downloads. |
 | `MATINEE_PROCESS_CONCURRENCY` | `1` | Parallel ffmpeg jobs. |
 | `MATINEE_ALLOW_PRIVATE_DOWNLOADS` | `false` | Allow downloads from LAN / loopback addresses. |
+| `MATINEE_TURN_URLS` / `MATINEE_TURN_SECRET` | *(unset)* | TURN relay for calls between people who cannot connect directly (see [examples/turn](examples/turn/README.md)). |
+| `MATINEE_CALL_MAX` | `8` | Most people in one room's voice/video call (2–16). |
 | `MATINEE_YTDLP_AUTO_UPDATE` | `false` | Fetch the newest yt-dlp at every container start. |
 | `MATINEE_PORT` | `8080` | Host port in `compose.yaml`. |
 
@@ -120,6 +127,7 @@ forward WebSockets (`/api/rooms/<id>/ws`), not buffer Server-Sent Events
 - [Traefik](examples/traefik/README.md) — Docker labels
 - [nginx](examples/nginx/README.md) — complete server block
 - [Host directory for data](examples/bind-mount/README.md) — bind mount with the right ownership
+- [TURN relay](examples/turn/README.md) — coturn next to Matinee for calls across difficult networks
 
 Details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#reverse-proxy-and-https).
 
@@ -183,6 +191,19 @@ source (not to Matinee). For library files the server's upload bandwidth is shar
 all viewers; lower the quality or convert large files. Viewers on very slow connections
 are given a larger tolerance automatically so they are not stuck seeking.
 
+**The camera/microphone button says calls need HTTPS.**
+Browsers only allow the camera and microphone on `https://` pages or `http://localhost`.
+A plain-http LAN address cannot use calls; put Matinee behind HTTPS (the
+[Caddy example](examples/caddy/README.md) is the quickest). See
+[DEPLOYMENT.md → Voice and video calls](docs/DEPLOYMENT.md#voice-and-video-calls).
+
+**A call connects for some people but not others.**
+Some pairs cannot connect directly — typically someone on mobile data, behind a strict
+NAT or on a corporate network ("works on Wi-Fi, not on 4G"). They need a TURN relay: run
+the [TURN example](examples/turn/README.md) and set `MATINEE_TURN_URLS` /
+`MATINEE_TURN_SECRET`. If relayed calls connect but stay silent or one-way, the relay's
+UDP port range is blocked or not published.
+
 **I lost the admin password.**
 Another admin can reset it on the Admin page. If you were the only admin, follow
 [DEPLOYMENT.md → Lost admin password](docs/DEPLOYMENT.md#lost-admin-password): it creates a
@@ -198,12 +219,12 @@ or downloaded by the server. Files placed in the data directory by hand are igno
 |---|---|
 | [User guide](docs/USER_GUIDE.md) | admins and room owners: accounts, invites, permissions, rooms, library, downloads, shortcuts |
 | [Configuration](docs/CONFIGURATION.md) | every environment variable and build argument, yt-dlp cookies/proxy |
-| [Deployment](docs/DEPLOYMENT.md) | Docker, reverse proxies, HTTPS, systemd, storage, backup, upgrades, security checklist |
+| [Deployment](docs/DEPLOYMENT.md) | Docker, reverse proxies, HTTPS, calls and TURN, systemd, storage, backup, upgrades, security checklist |
 | [Development](docs/DEVELOPMENT.md) | running from source, tests, conventions, adding a player adapter |
 | [Architecture](docs/ARCHITECTURE.md) | how it works: sync design, permissions, media pipeline, data model |
 | [Protocol](docs/PROTOCOL.md) | the REST, SSE and WebSocket contract between server and web app |
 | [Design](docs/DESIGN.md) | the UI specification |
-| [Examples](examples/) | Caddy, Traefik, nginx, bind mount |
+| [Examples](examples/) | Caddy, Traefik, nginx, bind mount, TURN relay |
 
 ## Tech stack
 
@@ -220,7 +241,7 @@ server/      Rust server (API, realtime rooms, media pipeline, downloads, SPA se
 web/         SvelteKit single-page app
 docker/      container entrypoint, health check, yt-dlp fetcher
 docs/        architecture, protocol, design and the guides above
-examples/    reverse-proxy and bind-mount setups
+examples/    reverse-proxy, bind-mount and TURN setups
 Dockerfile   compose.yaml   .env.example   Makefile
 ```
 
@@ -246,9 +267,11 @@ Ideas, roughly in order of interest — contributions welcome:
 - A "wait for everyone" mode that pauses the room while any viewer is buffering.
 - Per-user storage quotas.
 - Importing an existing media directory into the library.
+- Larger calls via an SFU (a media server that forwards each camera once), beyond the
+  peer-to-peer mesh.
 
 Not planned for v1 (see [ARCHITECTURE.md](docs/ARCHITECTURE.md#1-goals-and-non-goals)):
-screen sharing and voice/video chat, re-streaming third-party video through the server,
+screen sharing, re-streaming third-party video through the server,
 running several server instances against one data directory, and guests without an
 account.
 

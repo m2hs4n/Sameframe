@@ -3,6 +3,7 @@
 - [Docker Compose (recommended)](#docker-compose-recommended)
 - [docker run](#docker-run)
 - [Reverse proxy and HTTPS](#reverse-proxy-and-https)
+- [Voice and video calls](#voice-and-video-calls)
 - [Bare metal (systemd)](#bare-metal-systemd)
 - [Resource expectations](#resource-expectations)
 - [Storage layout](#storage-layout)
@@ -59,8 +60,8 @@ For a host directory instead of a named volume see
 
 ## Reverse proxy and HTTPS
 
-Browsers only allow some features (clipboard, reliable autoplay on phones, Media Session
-in some browsers) on secure origins, and session cookies should never travel in clear
+Browsers only allow some features (camera and microphone for calls, clipboard, reliable
+autoplay on phones, Media Session in some browsers) on secure origins, and session cookies should never travel in clear
 text over the internet: put Matinee behind an HTTPS reverse proxy for anything beyond a
 LAN.
 
@@ -100,6 +101,88 @@ their IP for the login rate limiter.
 
 Serving Matinee under a sub-path (`https://example.com/matinee/`) is not supported; use
 a dedicated (sub)domain.
+
+## Voice and video calls
+
+Every room has an optional call (who may join is the room's **call** permission). Calls
+are **peer-to-peer** WebRTC: each participant's browser connects directly to every other
+participant's, and audio and video never pass through Matinee. The server only relays the
+small signalling messages over the room's WebSocket, so no extra port, proxy rule or CPU
+is needed on the Matinee side. The participants of a call do learn each other's IP
+addresses, as with any peer-to-peer call.
+
+### HTTPS is required
+
+Browsers only give a page the camera and microphone on a secure origin: `https://…`, or
+`http://localhost`. A LAN install opened as `http://192.168.1.20:8080` therefore cannot
+use calls; the rest of Matinee works, and the room explains this instead of failing.
+Put Matinee behind HTTPS — the [Caddy example](../examples/caddy/README.md) is the
+quickest way. A self-signed certificate works only if every browser trusts it.
+
+### STUN and TURN
+
+To find a path between two browsers, WebRTC asks a **STUN** server for each one's public
+address. By default Matinee hands out Google's public STUN server
+(`stun:stun.l.google.com:19302`); it learns the participants' IP addresses and nothing
+else. Point `MATINEE_ICE_SERVERS` at your own STUN server (coturn is one) or set it to
+`[]` to remove it — see [CONFIGURATION.md](CONFIGURATION.md#voice-and-video-calls).
+
+STUN is enough for most connections. Some pairs cannot connect directly: one side behind
+a symmetric NAT, many mobile carriers (CGNAT), corporate or university networks that
+block UDP. Typically that is a noticeable minority of pairs. They need a **TURN relay**,
+a server that forwards their media. Configure one with `MATINEE_TURN_URLS` +
+`MATINEE_TURN_SECRET`; Matinee then gives every participant credentials valid for 12
+hours. [examples/turn](../examples/turn/README.md) runs coturn next to Matinee.
+
+What a relay costs: it forwards the call's full bitrate for every relayed pair, in both
+directions — roughly up to 0.7 Mbit/s per direction per pair with the camera on (video is
+capped per peer, lower in calls of more than four peers), a few dozen kbit/s with audio
+only. Pairs that connect directly use nothing. A small VPS handles a few relayed calls
+easily; watch its monthly traffic allowance.
+
+Ports for coturn (host firewall, and forwarded by the router if the host is behind one):
+
+| Port | Protocol | For |
+|---|---|---|
+| 3478 | udp and tcp | STUN and TURN |
+| 5349 | tcp | TURN over TLS (`turns:`), optional; helps on networks that only let TLS out |
+| relay range, e.g. 49160–49359 | udp | the relayed media itself (coturn `min-port` / `max-port`) |
+
+coturn picks a port from the relay range for every relayed connection and advertises it
+to the other browser, which then sends media straight to it. Docker's port publishing
+must therefore cover the **whole range** explicitly (`"49160-49359:49160-49359/udp"`),
+together with `external-ip` set to the host's public address because the container
+itself only sees its bridge address — or run coturn with `network_mode: host`. Publishing
+only 3478 gives the classic symptom: credentials work, but no media flows.
+
+### Call size
+
+A call is a full mesh: with *n* people, each one uploads their camera and microphone
+*n − 1* times and downloads *n − 1* streams. `MATINEE_CALL_MAX` (default 8, at most 16)
+caps it. Raising it far is a bad idea: at 8 people each participant already sends seven
+copies of their video (the per-peer bitrate drops above four peers to keep this within
+a typical home upload), and phones run hot encoding that many streams. Rooms can hold
+more viewers than the call; the others simply watch.
+
+### Troubleshooting calls
+
+- **"Calls need HTTPS"** (or the camera/microphone button is disabled): the page is open
+  over plain `http://` on an address other than `localhost`. Serve Matinee over HTTPS.
+- **Camera or microphone blocked**: the browser asked once and the person said no, or the
+  operating system denies the browser access. Allow it in the site settings (the icon
+  left of the address bar) and in the OS privacy settings, then rejoin.
+- **Works on Wi-Fi but not on mobile data** (or not from an office network), or connects
+  for some people but not others: those pairs cannot connect directly — set up a TURN
+  relay. Without TURN there is nothing else to tune.
+- **Connects but one-way or no audio/video, only for relayed pairs**: the relay port range
+  is blocked by a firewall or not published by Docker, or `external-ip` is wrong. Check
+  that the whole UDP range is open and published, then test with the Trickle ICE page as
+  described in [examples/turn](../examples/turn/README.md#verify-the-relay).
+- **TURN never used**: the credentials do not match (coturn logs `401`): the secret in
+  coturn's `static-auth-secret` and `MATINEE_TURN_SECRET` must be identical, and the
+  host's clock must be correct (credentials carry an expiry time).
+- **Echo**: someone is listening on speakers; headphones fix it. The film's sound and the
+  call have separate volumes.
 
 ## Bare metal (systemd)
 
@@ -170,7 +253,8 @@ and reads `~/.config/yt-dlp/config` — see
   for small groups; 1 GiB if you convert large files.
 - **Bandwidth**: only for library files — every viewer streams the file from your server,
   so 4 viewers of an 8 Mbit/s file need 32 Mbit/s of upload. YouTube and direct links cost
-  the server nothing.
+  the server nothing, and so do calls (peer-to-peer) unless a TURN relay runs on the same
+  host — see [Voice and video calls](#voice-and-video-calls).
 - **Disk**: the library plus temporary space for uploads and downloads in progress (a
   download or conversion briefly needs up to twice the file size).
 - **Scaling**: one process holds room state in memory; run one instance per data
@@ -286,6 +370,11 @@ failing.
       library**. Invite links expire and are limited in uses. The private-address check
       runs before yt-dlp starts and cannot see redirects it follows later, so on a host
       with sensitive internal services put the container on an isolated network.
+- [ ] With a TURN relay: `MATINEE_TURN_SECRET` is long and random (`openssl rand -hex 32`)
+      and never the admin password (or any other password), and the relay may only reach
+      public addresses (coturn `denied-peer-ip` for loopback, private and link-local
+      ranges, `no-multicast-peers`, as in [examples/turn](../examples/turn/README.md)), so
+      it cannot be used to reach your internal network.
 - [ ] `MATINEE_ALLOW_PRIVATE_DOWNLOADS` stays `false` unless you need it — otherwise
       users with Download can make the server fetch from your internal network.
 - [ ] Upload / download size caps (`MATINEE_MAX_UPLOAD_MB`, `MATINEE_MAX_DOWNLOAD_MB`)

@@ -288,7 +288,7 @@ plumbing. Passwords are hashed with Argon2id.
 
 | Source | Playback | Notes |
 |---|---|---|
-| `youtube` | YouTube IFrame Player API | Title/thumbnail via YouTube oEmbed (fixed host). Viewer picks quality in the native player. |
+| `youtube` | YouTube IFrame Player API | Title/thumbnail via YouTube oEmbed (fixed host). Played under Matinee's own control bar; quality is YouTube's automatic choice per viewer. |
 | `file` | `<video>`/`<audio>` → `/api/files/:id/stream` | Library file, HTTP Range, cookie-authenticated. |
 | `direct` | `<video>`/`<audio>` → remote URL | Any http(s) link to a media file. Loaded straight from the remote host. |
 | `hls` | `hls.js` (lazy-loaded) or native HLS on Safari | `.m3u8` links. |
@@ -473,7 +473,7 @@ the Docker image's values; the bare binary defaults to `./data` and `./public`.
 | `MATINEE_MAX_DOWNLOAD_MB` | `20480` | per-download cap |
 | `MATINEE_DOWNLOAD_CONCURRENCY` | `2` | parallel yt-dlp jobs |
 | `MATINEE_PROCESS_CONCURRENCY` | `1` | parallel ffmpeg jobs |
-| `MATINEE_CALL_MAX` | `8` | people in one room's voice/video call |
+| `MATINEE_CALL_MAX` | `8` | people in one room's voice/video call (clamped to 2–16) |
 | `MATINEE_ICE_SERVERS` | Google public STUN | JSON array of WebRTC ICE servers (`[]` for none) |
 | `MATINEE_TURN_URLS` / `MATINEE_TURN_SECRET` | *(unset)* | TURN relay with short-lived credentials |
 | `MATINEE_MIN_FREE_MB` | 1 GiB or 1 % of the disk | free space always kept in reserve |

@@ -98,7 +98,7 @@ impl IceConfig {
                     "MATINEE_ICE_SERVERS must be a JSON array of \
                      {\"urls\": string | string[], \"username\"?: string, \"credential\"?: string}",
                 )?;
-                for s in &list {
+                for (i, s) in list.iter().enumerate() {
                     let mut urls = s.urls.iter().peekable();
                     if urls.peek().is_none() {
                         bail!("MATINEE_ICE_SERVERS: an entry has no urls");
@@ -112,6 +112,20 @@ impl IceConfig {
                                 "MATINEE_ICE_SERVERS: {u:?} is not a stun:, stuns:, turn: or turns: URL"
                             );
                         }
+                    }
+                    // Browsers refuse the whole list (and so every call) over such an entry.
+                    let is_turn = s
+                        .urls
+                        .iter()
+                        .any(|u| u.starts_with("turn:") || u.starts_with("turns:"));
+                    let missing = |v: &Option<String>| v.as_deref().is_none_or(str::is_empty);
+                    if is_turn && (missing(&s.username) || missing(&s.credential)) {
+                        let urls: Vec<&String> = s.urls.iter().collect();
+                        bail!(
+                            "MATINEE_ICE_SERVERS: entry {} (urls {urls:?}) has a turn: or turns: \
+                             URL and needs a non-empty \"username\" and \"credential\"",
+                            i + 1
+                        );
                     }
                 }
                 list
@@ -213,6 +227,35 @@ mod tests {
             assert!(format!("{e:#}").contains("MATINEE_ICE_SERVERS"), "{e:#}");
         }
         assert!(IceConfig::from_env(None, Some("turn:a"), None).is_err());
+
+        // TURN entries need credentials; STUN entries do not.
+        for bad in [
+            r#"[{"urls":"turn:t:3478"}]"#,
+            r#"[{"urls":"turns:t:5349","username":"x"}]"#,
+            r#"[{"urls":["stun:a:3478","turn:t:3478"],"credential":"y"}]"#,
+            r#"[{"urls":"stun:a"},{"urls":"turn:t:3478","username":"","credential":"y"}]"#,
+            r#"[{"urls":"turn:t:3478","username":"x","credential":""}]"#,
+        ] {
+            let e = format!(
+                "{:#}",
+                IceConfig::from_env(Some(bad), None, None).unwrap_err()
+            );
+            assert!(e.contains("MATINEE_ICE_SERVERS: entry "), "{e}");
+            assert!(
+                e.contains("\"turn:t:3478\"") || e.contains("\"turns:t:5349\""),
+                "{e}"
+            );
+            assert!(e.contains("username") && e.contains("credential"), "{e}");
+        }
+        let e = IceConfig::from_env(
+            Some(r#"[{"urls":"stun:a"},{"urls":"turn:t:3478"}]"#),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(format!("{e:#}").contains("entry 2 "), "{e:#}");
+        let c = IceConfig::from_env(Some(r#"[{"urls":["stun:a","stuns:b"]}]"#), None, None);
+        assert!(c.unwrap().servers[0].username.is_none());
         assert!(IceConfig::from_env(None, None, Some("s")).is_err());
         assert!(IceConfig::from_env(None, Some("stun:a"), Some("s")).is_err());
     }

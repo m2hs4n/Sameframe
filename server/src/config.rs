@@ -227,6 +227,22 @@ mod tests {
         .unwrap();
         assert_eq!(c.ice.turn.unwrap().urls, ["turn:t.example:3478"]);
         assert!(cfg(&[("MATINEE_TURN_URLS", "turn:t.example:3478")]).is_err());
+        // A static TURN entry without credentials would break every call: refuse to start.
+        let e = cfg(&[(
+            "MATINEE_ICE_SERVERS",
+            r#"[{"urls":"stun:s.example"},{"urls":["turn:t.example:3478"]}]"#,
+        )])
+        .unwrap_err();
+        let e = format!("{e:#}");
+        assert!(e.contains("entry 2"), "{e}");
+        assert!(e.contains("turn:t.example:3478"), "{e}");
+        assert!(e.contains("username") && e.contains("credential"), "{e}");
+        let c = cfg(&[(
+            "MATINEE_ICE_SERVERS",
+            r#"[{"urls":"turn:t.example:3478","username":"u","credential":"p"}]"#,
+        )])
+        .unwrap();
+        assert_eq!(c.ice.servers[0].credential.as_deref(), Some("p"));
     }
 
     #[test]

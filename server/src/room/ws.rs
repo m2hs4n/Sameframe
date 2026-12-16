@@ -31,6 +31,20 @@ const SILENCE_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long the writer may take to flush final frames (e.g. `kicked`) after the reader ends.
 const WRITER_GRACE: Duration = Duration::from_secs(2);
 const CLOSE_INTERNAL: u16 = 1011;
+/// Window of the `rtc.signal` message and byte budgets.
+pub const SIGNAL_WINDOW_MS: i64 = 10_000;
+
+/// `rtc.signal` messages one connection may send per [`SIGNAL_WINDOW_MS`]: enough for a
+/// full call's worth of offers, answers and ICE candidates at once.
+pub fn signal_message_limit(call_max: usize) -> u32 {
+    (40 * call_max as u32).max(200)
+}
+
+/// `rtc.signal` payload bytes (serialised `data`) one connection may send per
+/// [`SIGNAL_WINDOW_MS`].
+pub fn signal_byte_limit(call_max: usize) -> u64 {
+    (64 * 1024 * call_max as u64).max(512 * 1024)
+}
 
 pub async fn upgrade(
     State(state): State<AppState>,
@@ -75,7 +89,7 @@ async fn connection(state: AppState, room_id: String, auth: AuthUser, socket: We
                 auth.user.id.clone(),
                 auth.session,
             ));
-            read_loop(stream, &handle, conn, &outbox).await;
+            read_loop(stream, &handle, conn, &outbox, state.config.call_max).await;
             let _ = handle.tx.send(ActorMsg::Leave { conn }).await;
         }
         JoinResult::Refused => {}
@@ -175,16 +189,16 @@ async fn revalidate(db: SqlitePool, handle: RoomHandle, user_id: String, session
 
 /// Fixed-window counter.
 struct Window {
-    limit: u32,
+    limit: u64,
     len_ms: i64,
     start: i64,
-    count: u32,
+    count: u64,
 }
 
 impl Window {
-    fn new(limit: u32, len_ms: i64) -> Self {
+    fn new(limit: impl Into<u64>, len_ms: i64) -> Self {
         Self {
-            limit,
+            limit: limit.into(),
             len_ms,
             start: 0,
             count: 0,
@@ -193,11 +207,17 @@ impl Window {
 
     /// Counts a hit; `false` if over the limit.
     fn hit(&mut self, now: i64) -> bool {
+        self.take(now, 1)
+    }
+
+    /// Counts `amount` (e.g. bytes); `false` if that goes over the limit. Refused amounts
+    /// count too, so a sender over the limit stays cut off until the window ends.
+    fn take(&mut self, now: i64, amount: u64) -> bool {
         if now - self.start >= self.len_ms {
             self.start = now;
             self.count = 0;
         }
-        self.count += 1;
+        self.count = self.count.saturating_add(amount);
         self.count <= self.limit
     }
 }
@@ -208,21 +228,27 @@ struct Limits {
     chat: Window,
     status: Window,
     react: Window,
-    /// `rtc.signal` only, instead of `overall`: ICE trickle comes in bursts.
+    /// `rtc.join`, `rtc.leave` and `rtc.state` together: each is fanned out to the room.
+    call: Window,
+    /// `rtc.signal` only, instead of `overall`: ICE trickle comes in bursts. Messages and
+    /// payload bytes, both scaled with the call size.
     signal: Window,
+    signal_bytes: Window,
     /// Rate-limit violations; too many and the connection is closed.
     violations: Window,
 }
 
 impl Limits {
-    fn new() -> Self {
+    fn new(call_max: usize) -> Self {
         Self {
-            overall: Window::new(30, 1_000),
-            chat: Window::new(5, 3_000),
-            status: Window::new(4, 1_000),
-            react: Window::new(5, 3_000),
-            signal: Window::new(200, 10_000),
-            violations: Window::new(50, 10_000),
+            overall: Window::new(30u32, 1_000),
+            chat: Window::new(5u32, 3_000),
+            status: Window::new(4u32, 1_000),
+            react: Window::new(5u32, 3_000),
+            call: Window::new(10u32, 5_000),
+            signal: Window::new(signal_message_limit(call_max), SIGNAL_WINDOW_MS),
+            signal_bytes: Window::new(signal_byte_limit(call_max), SIGNAL_WINDOW_MS),
+            violations: Window::new(50u32, 10_000),
         }
     }
 }
@@ -232,8 +258,9 @@ async fn read_loop(
     handle: &RoomHandle,
     conn: ConnId,
     outbox: &Outbox,
+    call_max: usize,
 ) {
-    let mut limits = Limits::new();
+    let mut limits = Limits::new(call_max);
     let reply = |msg: ServerMsg| {
         // A full queue here means the actor will drop the connection anyway.
         let _ = outbox.push(encode(&msg));
@@ -271,13 +298,20 @@ async fn read_loop(
         let now = util::now_ms();
         let parsed = ClientFrame::parse(&text);
         let within_limits = match parsed.as_ref().map(|f| &f.cmd) {
-            Ok(ClientCmd::RtcSignal { .. }) => limits.signal.hit(now),
+            Ok(ClientCmd::RtcSignal { data, .. }) => {
+                limits.signal.hit(now) && limits.signal_bytes.take(now, data.len() as u64)
+            }
             cmd => {
                 limits.overall.hit(now)
                     && match cmd {
                         Ok(ClientCmd::Chat { .. }) => limits.chat.hit(now),
                         Ok(ClientCmd::Status { .. }) => limits.status.hit(now),
                         Ok(ClientCmd::React { .. }) => limits.react.hit(now),
+                        Ok(
+                            ClientCmd::RtcJoin { .. }
+                            | ClientCmd::RtcLeave
+                            | ClientCmd::RtcState { .. },
+                        ) => limits.call.hit(now),
                         _ => true,
                     }
             }

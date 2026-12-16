@@ -44,6 +44,10 @@ pub const SEQ_HISTORY: usize = 64;
 pub const MAX_CONNS_PER_USER: usize = 8;
 /// Largest `rtc.signal.data` relayed, serialised (an SDP blob is a few KB).
 pub const MAX_SIGNAL_BYTES: usize = 32 * 1024;
+/// `rtc.join`s accepted per user (all connections together) within
+/// [`CALL_REJOIN_WINDOW_MS`]; more are refused with `rate_limited`.
+pub const CALL_REJOIN_MAX: usize = 6;
+pub const CALL_REJOIN_WINDOW_MS: i64 = 10_000;
 /// The reactions `react` accepts, in their canonical (broadcast) form.
 pub const REACTIONS: [&str; 8] = [
     "\u{1F44D}",        // 👍
@@ -283,6 +287,8 @@ pub struct RoomState {
     call: HashMap<String, CallSession>,
     call_max: usize,
     call_joins: u64,
+    /// Times of each user's recently accepted `rtc.join`s, oldest first (re-join cool-down).
+    call_join_times: HashMap<String, VecDeque<i64>>,
     new_peer_id: fn() -> String,
 }
 
@@ -314,6 +320,7 @@ impl RoomState {
             call: HashMap::new(),
             call_max: init.call_max,
             call_joins: 0,
+            call_join_times: HashMap::new(),
             new_peer_id: init.new_peer_id,
         }
     }
@@ -944,7 +951,7 @@ impl RoomState {
                 media_id,
                 duration,
                 title,
-            } => self.report_meta(&media_id, duration, title.as_deref()),
+            } => self.report_meta(&uid, &media_id, duration, title.as_deref()),
             ClientCmd::QueueAdd { url, file_id, mode } => {
                 self.queue_add(conn, &uid, id.clone(), url, file_id, mode)
             }
@@ -971,7 +978,7 @@ impl RoomState {
             ClientCmd::MemberRole { user_id, role } => self.set_role(&uid, &user_id, role),
             ClientCmd::RoomTransfer { user_id } => self.transfer(&uid, &user_id),
             ClientCmd::RoomUpdate { name, settings } => self.room_update(&uid, name, settings),
-            ClientCmd::RtcJoin { audio, video } => self.rtc_join(conn, &uid, audio, video),
+            ClientCmd::RtcJoin { audio, video } => self.rtc_join(now, conn, &uid, audio, video),
             ClientCmd::RtcLeave => Ok(self.rtc_leave(conn, &uid)),
             ClientCmd::RtcState { audio, video } => Ok(self.rtc_state(conn, &uid, audio, video)),
             ClientCmd::RtcSignal { to, data } => self.rtc_signal(conn, &uid, &to, data),
@@ -1143,10 +1150,12 @@ impl RoomState {
     }
 
     /// `meta`: fills in what the player learned. A duration is taken only while unknown; a
-    /// title only for YouTube media still carrying the placeholder (oEmbed failed). Both
-    /// are first-report-wins and silently ignored otherwise, so stale clients are harmless.
+    /// title only for YouTube media still carrying the placeholder (oEmbed failed) and only
+    /// from someone who may control playback or edit the queue. Both are first-report-wins
+    /// and silently ignored otherwise, so stale clients are harmless.
     fn report_meta(
         &mut self,
+        uid: &str,
         media_id: &str,
         duration: Option<f64>,
         title: Option<&str>,
@@ -1159,6 +1168,8 @@ impl RoomState {
         {
             return Err(CmdError::bad_request("Invalid duration."));
         }
+        let perms = self.perms_of(uid);
+        let title = title.filter(|_| perms.control || perms.queue);
         let Some(media) = self.playback.media.as_mut() else {
             return Ok(Vec::new());
         };
@@ -1642,10 +1653,36 @@ impl RoomState {
             .collect()
     }
 
-    fn rtc_join(&mut self, conn: ConnId, uid: &str, audio: bool, video: bool) -> CmdResult {
+    fn rtc_join(
+        &mut self,
+        now: i64,
+        conn: ConnId,
+        uid: &str,
+        audio: bool,
+        video: bool,
+    ) -> CmdResult {
         if !self.perms_of(uid).call {
             return Err(CmdError::forbidden(
                 "You are not allowed to join the call here.",
+            ));
+        }
+        // Every join is fanned out to the whole room: a user cycling sessions (from any
+        // number of connections) is cut off. The existing session is left as it is.
+        let since = now - CALL_REJOIN_WINDOW_MS;
+        self.call_join_times.retain(|_, times| {
+            while times.front().is_some_and(|&t| t <= since) {
+                times.pop_front();
+            }
+            !times.is_empty()
+        });
+        if self
+            .call_join_times
+            .get(uid)
+            .is_some_and(|times| times.len() >= CALL_REJOIN_MAX)
+        {
+            return Err(CmdError::new(
+                ErrorCode::RateLimited,
+                "You are joining the call too often. Wait a few seconds.",
             ));
         }
         let mut fx = Vec::new();
@@ -1667,6 +1704,10 @@ impl RoomState {
             None => {}
         }
         let peers = self.call_peers();
+        self.call_join_times
+            .entry(uid.to_owned())
+            .or_default()
+            .push_back(now);
         self.call_joins += 1;
         let session = CallSession {
             peer_id: (self.new_peer_id)(),
@@ -1767,14 +1808,32 @@ pub fn validate_room_name(name: &str) -> Result<String, &'static str> {
     }
 }
 
-/// Cleans a player-reported media title: every run of whitespace or control characters
+/// Invisible format characters a title must not carry: soft hyphen, bidi marks, embeddings,
+/// overrides and isolates, zero-width characters, word joiner and invisible operators,
+/// byte-order mark and interlinear annotation controls.
+fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+    )
+}
+
+/// Cleans a player-reported media title: invisible format characters (see
+/// [`is_invisible_format`]) are dropped, every run of whitespace or control characters
 /// (newlines included) becomes one space, the ends are trimmed, and at most
 /// [`MEDIA_TITLE_MAX_CHARS`] characters are kept. `None` if nothing is left.
 fn clean_title(raw: &str) -> Option<String> {
     let mut out = String::new();
     let mut len = 0;
     let mut gap = false;
-    for c in raw.chars() {
+    for c in raw.chars().filter(|&c| !is_invisible_format(c)) {
         if c.is_whitespace() || c.is_control() {
             gap = len > 0;
             continue;

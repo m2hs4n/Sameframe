@@ -128,6 +128,8 @@ The server refuses to start, with a message naming the variable, when:
 - `MATINEE_ICE_SERVERS` is not a JSON array of such objects (an unknown key such as
   `"url"` counts), an entry has no URL, or a URL does not start with `stun:`, `stuns:`,
   `turn:` or `turns:` (`MATINEE_ICE_SERVERS=stun:…` without the JSON is an error);
+- an entry of `MATINEE_ICE_SERVERS` has a `turn:` or `turns:` URL but no `username` and
+  `credential` (browsers reject such an entry, which would break every call);
 - only one of `MATINEE_TURN_URLS` / `MATINEE_TURN_SECRET` is set;
 - `MATINEE_TURN_URLS` lists no URL, or one that does not start with `turn:` or `turns:`.
 

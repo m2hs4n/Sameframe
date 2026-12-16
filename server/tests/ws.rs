@@ -874,3 +874,272 @@ async fn player_reported_title_replaces_youtube_placeholder() {
     }
     assert_eq!(stored, "Never Gonna Give You Up");
 }
+
+// ------------------------------------------------------------------ abuse limits
+
+/// Sends `rtc.join` and returns the new peer id.
+async fn call_join(ws: &mut common::Ws) -> String {
+    ws.send(json!({ "t": "rtc.join", "audio": true, "video": false }))
+        .await;
+    ws.recv_t("rtc.joined").await["self"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn rate_limited(seen: &[Value]) -> usize {
+    seen.iter()
+        .filter(|m| m["t"] == "error" && m["code"] == "rate_limited")
+        .count()
+}
+
+#[tokio::test]
+async fn call_control_floods_are_rate_limited() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (bob, _) = app.user(&admin, "bob", json!({})).await;
+    let (carol, _) = app.user(&admin, "carol", json!({})).await;
+    let room = admin.create_room("Room").await;
+    let (mut a, _) = admin.ws(&room).await;
+    let (mut b, _) = bob.ws(&room).await;
+    let (mut c, _) = carol.ws(&room).await;
+    let (mut watcher, _) = admin.ws(&room).await;
+
+    // --- an ordinary join → toggle → leave → join is never limited
+    c.send(json!({ "t": "rtc.join", "audio": true, "video": false }))
+        .await;
+    c.send(json!({ "t": "rtc.state", "audio": true, "video": true }))
+        .await;
+    c.send(json!({ "t": "rtc.leave" })).await;
+    c.send(json!({ "t": "rtc.join", "audio": true, "video": false }))
+        .await;
+    let seen = c.barrier(1).await;
+    assert!(find(&seen, "error").is_none(), "{seen:?}");
+    assert_eq!(
+        seen.iter().filter(|m| m["t"] == "rtc.joined").count(),
+        2,
+        "{seen:?}"
+    );
+    watcher.barrier(10).await;
+
+    // --- a re-join loop: six joins pass, then rate_limited (the user cool-down, then the
+    // per-connection window), and the session in place stays
+    for i in 0..12 {
+        a.send(json!({ "t": "rtc.join", "audio": true, "video": false, "id": 100 + i }))
+            .await;
+    }
+    let seen = a.barrier(2).await;
+    let joined: Vec<&Value> = seen.iter().filter(|m| m["t"] == "rtc.joined").collect();
+    assert_eq!(joined.len(), 6, "{seen:?}");
+    assert_eq!(rate_limited(&seen), 6, "{seen:?}");
+    let last = joined[5]["self"].clone();
+    let seen = watcher.barrier(3).await;
+    assert_eq!(
+        seen.iter().filter(|m| m["t"] == "rtc.peer.gone").count(),
+        5,
+        "{seen:?}"
+    );
+    let (_, hello) = admin.ws(&room).await;
+    assert!(
+        hello["call"]["peers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["peerId"] == last),
+        "{hello:?}"
+    );
+
+    // --- an rtc.state toggle loop: ten call commands per 5 s per connection
+    call_join(&mut b).await;
+    for i in 0..12 {
+        let on = i % 2 == 0;
+        b.send(json!({ "t": "rtc.state", "audio": true, "video": on, "id": 200 + i }))
+            .await;
+    }
+    let seen = b.barrier(4).await;
+    assert_eq!(rate_limited(&seen), 3, "{seen:?}");
+    let refused: Vec<&Value> = seen.iter().filter(|m| m["t"] == "error").collect();
+    assert_eq!(refused[0]["re"], 209, "{seen:?}");
+    // The room heard only the accepted ones (join + 9 toggles).
+    let seen = watcher.barrier(5).await;
+    assert_eq!(
+        seen.iter().filter(|m| m["t"] == "rtc.peer").count(),
+        10,
+        "{seen:?}"
+    );
+    // rtc.leave shares the window; the connection itself stays usable.
+    b.send(json!({ "t": "rtc.leave", "id": 300 })).await;
+    let err = b.recv_t("error").await;
+    assert_eq!(
+        (err["code"].as_str(), err["re"].as_u64()),
+        (Some("rate_limited"), Some(300))
+    );
+    b.send(json!({ "t": "ping", "c": 1 })).await;
+    b.recv_t("pong").await;
+}
+
+#[tokio::test]
+async fn full_call_join_burst_is_not_limited() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let room = admin.create_room("Room").await;
+    // Seven people already in an 8-seat call.
+    let mut peers = Vec::new();
+    for n in 0..7 {
+        let (u, _) = app.user(&admin, &format!("user{n}"), json!({})).await;
+        let (mut ws, hello) = u.ws(&room).await;
+        if n == 0 {
+            assert_eq!(hello["call"]["max"], 8);
+        }
+        let id = call_join(&mut ws).await;
+        peers.push((ws, id));
+    }
+    // The eighth offers to each of them at once: a ~6 KB offer and 20 candidates apiece.
+    let (mut a, _) = admin.ws(&room).await;
+    let pa = call_join(&mut a).await;
+    let sdp = format!(
+        "v=0\r\n{}",
+        "a=candidate:1 1 udp 2122260223 10.0.0.1 5000 typ host\r\n".repeat(110)
+    );
+    assert!(sdp.len() > 6_000);
+    let mut n = 0;
+    for (_, to) in &peers {
+        let offer = json!({ "description": { "sdp": sdp, "type": "offer" } });
+        a.send(json!({ "t": "rtc.signal", "to": to, "data": offer, "id": n }))
+            .await;
+        n += 1;
+        for i in 0..20 {
+            let cand = json!({ "candidate": { "candidate": format!("candidate:{i} 1 udp 2122260223 192.168.1.{i} 5{i:03} typ host"), "sdpMid": "0", "sdpMLineIndex": 0 } });
+            a.send(json!({ "t": "rtc.signal", "to": to, "data": cand, "id": n }))
+                .await;
+            n += 1;
+        }
+    }
+    let seen = a.barrier(10_000).await;
+    assert!(find(&seen, "error").is_none(), "{seen:?}");
+    for (ws, _) in &mut peers {
+        let m = ws.recv_t("rtc.signal").await;
+        assert_eq!(
+            (
+                m["from"].as_str(),
+                m["data"]["description"]["type"].as_str()
+            ),
+            (Some(pa.as_str()), Some("offer"))
+        );
+        for i in 0..20 {
+            let m = ws.recv_t("rtc.signal").await;
+            let text = m["data"]["candidate"]["candidate"].as_str().unwrap();
+            assert!(text.starts_with(&format!("candidate:{i} ")), "{text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn signalling_byte_budget_cuts_off_a_flood() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (bob, _) = app.user(&admin, "bob", json!({})).await;
+    let room = admin.create_room("Room").await;
+    let (mut a, _) = admin.ws(&room).await;
+    let (mut b, _) = bob.ws(&room).await;
+    call_join(&mut a).await;
+    let pb = call_join(&mut b).await;
+
+    // ~30 KB each, well under the 32 KB per-message cap: 17 fit into 512 KiB per 10 s.
+    let big = |i: u64| json!({ "description": { "sdp": format!("{i:02}{}", "x".repeat(30_000)), "type": "offer" } });
+    let budget = matinee_server::room::ws::signal_byte_limit(8) as usize;
+    assert_eq!(budget, 512 * 1024);
+    let size = serde_json::to_string(&big(0)).unwrap().len();
+    let fit = budget / size;
+    assert_eq!(fit, 17);
+    for i in 0..20 {
+        a.send(json!({ "t": "rtc.signal", "to": pb, "data": big(i), "id": i }))
+            .await;
+    }
+    // Once cut off, even a tiny candidate is refused until the window ends.
+    let small = json!({ "candidate": { "candidate": "candidate:1 1 udp 1 1.2.3.4 9 typ host" } });
+    a.send(json!({ "t": "rtc.signal", "to": pb, "data": small, "id": 99 }))
+        .await;
+    let seen = a.barrier(1000).await;
+    let refused: Vec<u64> = seen
+        .iter()
+        .filter(|m| m["t"] == "error")
+        .map(|m| {
+            assert_eq!(m["code"], "rate_limited");
+            m["re"].as_u64().unwrap()
+        })
+        .collect();
+    assert_eq!(refused, [17, 18, 19, 99]);
+
+    // The target got exactly what fitted, in order, and nothing after the cut.
+    let seen = b.barrier(1).await;
+    let got: Vec<String> = seen
+        .iter()
+        .filter(|m| m["t"] == "rtc.signal")
+        .map(|m| m["data"]["description"]["sdp"].as_str().unwrap()[..2].to_owned())
+        .collect();
+    let want: Vec<String> = (0..fit).map(|i| format!("{i:02}")).collect();
+    assert_eq!(got, want);
+}
+
+#[tokio::test]
+async fn player_title_needs_control_or_queue_and_is_cleaned() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (alice, alice_id) = app.user(&admin, "alice", json!({})).await;
+    let (bob, bob_id) = app.user(&admin, "bob", json!({})).await;
+    let room = alice.create_room("Movie night").await;
+    let db = matinee_server::db::connect(&app.data.join("matinee.db"))
+        .await
+        .unwrap();
+    let playback = json!({
+        "media": {
+            "id": "yt1", "source": "youtube", "kind": "video",
+            "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "ref": "dQw4w9WgXcQ",
+            "title": "YouTube video",
+            "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            "duration": null,
+            "addedBy": { "id": alice_id, "name": "alice", "avatarColor": "#ffffff" },
+            "addedAt": 1
+        },
+        "playing": false, "position": 0.0, "rate": 1.0, "at": 1, "seq": 1
+    });
+    matinee_server::db::rooms::save_playback(&db, &room, &playback.to_string(), now_ms())
+        .await
+        .unwrap();
+
+    let (mut a, _) = alice.ws(&room).await;
+    let (mut b, _) = bob.ws(&room).await;
+    a.send(json!({ "t": "member.perms", "userId": bob_id, "overrides": { "control": false, "queue": false } }))
+        .await;
+    let me = b.recv_t("self").await;
+    assert_eq!(
+        (
+            me["self"]["perms"]["control"].as_bool(),
+            me["self"]["perms"]["queue"].as_bool()
+        ),
+        (Some(false), Some(false))
+    );
+
+    // Bob may not name the media: silently ignored.
+    b.send(json!({ "t": "meta", "mediaId": "yt1", "title": "Totally the real title" }))
+        .await;
+    let seen = b.barrier(1).await;
+    assert!(find(&seen, "playback").is_none(), "{seen:?}");
+    assert!(find(&seen, "error").is_none(), "{seen:?}");
+
+    // Only invisible characters from the owner: empty after cleaning, ignored.
+    a.send(json!({ "t": "meta", "mediaId": "yt1", "title": "\u{202E}\u{200B} \u{FEFF}\u{2066}\u{00AD}" }))
+        .await;
+    let seen = a.barrier(2).await;
+    assert!(find(&seen, "playback").is_none(), "{seen:?}");
+    assert!(find(&seen, "error").is_none(), "{seen:?}");
+
+    // The owner's real title is accepted, with bidi and zero-width characters dropped.
+    a.send(json!({ "t": "meta", "mediaId": "yt1", "title": "Ne\u{200B}ver \u{202E}Gonna\u{202C}\u{200F}" }))
+        .await;
+    for ws in [&mut a, &mut b] {
+        let m = ws.recv_t("playback").await;
+        assert_eq!(m["playback"]["media"]["title"], "Never Gonna");
+    }
+}

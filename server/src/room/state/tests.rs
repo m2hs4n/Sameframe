@@ -2428,3 +2428,156 @@ fn reactions() {
         vec![ErrorCode::Forbidden]
     );
 }
+
+#[test]
+fn rejoin_cool_down_is_per_user_across_connections() {
+    let mut r = room();
+    join(&mut r, 20, user("alice", false));
+    let at = |r: &mut RoomState, now: i64, conn: ConnId| {
+        cmd(
+            r,
+            now,
+            conn,
+            ClientCmd::RtcJoin {
+                audio: true,
+                video: false,
+            },
+        )
+    };
+    // Six joins in quick succession, alternating tabs: all accepted.
+    let mut last = String::new();
+    for i in 0..CALL_REJOIN_MAX as i64 {
+        let conn = if i % 2 == 0 { ALICE } else { 20 };
+        last = joined(&at(&mut r, T0 + i * 100, conn), conn);
+    }
+    // The seventh within the window is refused from either connection, and the
+    // session in place is left alone (no rtc.left, no peer.gone, same peer id).
+    for conn in [ALICE, 20] {
+        let fx = at(&mut r, T0 + 1_000, conn);
+        assert_eq!(errors(&fx), vec![ErrorCode::RateLimited]);
+        assert!(call_fx(&fx).is_empty(), "{fx:?}");
+    }
+    assert_eq!(peer_ids(&r), [("alice".to_string(), last.clone())]);
+    // Other users are not affected.
+    joined(&rtc_join(&mut r, BOB, true, false), BOB);
+    // Refusals were not counted: once the first join is 10 s old, one more fits...
+    joined(&at(&mut r, T0 + CALL_REJOIN_WINDOW_MS, ALICE), ALICE);
+    // ...but not two (the second-oldest is still inside the window).
+    let fx = at(&mut r, T0 + CALL_REJOIN_WINDOW_MS, ALICE);
+    assert_eq!(errors(&fx), vec![ErrorCode::RateLimited]);
+    // Later, the full allowance is back.
+    for i in 0..CALL_REJOIN_MAX as i64 {
+        joined(&at(&mut r, T0 + 30_000 + i, ALICE), ALICE);
+    }
+    // A refusal for a full call is not counted as a join either.
+    let mut r = room();
+    join(&mut r, 30, user("carol", false));
+    for c in [OWNER, ALICE, BOB] {
+        joined(&rtc_join(&mut r, c, true, false), c);
+    }
+    for _ in 0..10 {
+        assert_eq!(at(&mut r, T0, 30), vec![left(30, RtcLeftReason::Full)]);
+    }
+    cmd(&mut r, T0, BOB, ClientCmd::RtcLeave);
+    joined(&at(&mut r, T0, 30), 30);
+}
+
+#[test]
+fn meta_title_needs_control_or_queue() {
+    let set = |r: &mut RoomState, control: bool, queue: bool| {
+        let fx = cmd(
+            r,
+            T0,
+            OWNER,
+            ClientCmd::MemberPerms {
+                user_id: "bob".into(),
+                overrides: PermOverridesPatch {
+                    control: Some(Some(control)),
+                    queue: Some(Some(queue)),
+                    ..Default::default()
+                },
+            },
+        );
+        assert!(errors(&fx).is_empty(), "{fx:?}");
+    };
+    // Bob (the `meta` helper's sender) with neither: title ignored, no error.
+    let mut r = room();
+    start(&mut r, T0, yt("m1", YOUTUBE_PLACEHOLDER_TITLE));
+    set(&mut r, false, false);
+    let seq = r.playback().seq;
+    assert!(meta(&mut r, "m1", None, Some("Spoofed")).is_empty());
+    assert_eq!(r.playback().seq, seq);
+    // His duration is still taken; the title in the same message is not.
+    let fx = meta(&mut r, "m1", Some(120.0), Some("Spoofed"));
+    let m = playbacks(&fx)[0].0.media.clone().unwrap();
+    assert_eq!(
+        (m.duration, m.title.as_str()),
+        (Some(120.0), YOUTUBE_PLACEHOLDER_TITLE)
+    );
+    // The owner's title is accepted.
+    let fx = cmd(
+        &mut r,
+        T0 + 200,
+        OWNER,
+        ClientCmd::Meta {
+            media_id: "m1".into(),
+            duration: None,
+            title: Some("Real".into()),
+        },
+    );
+    assert_eq!(playbacks(&fx)[0].0.media.clone().unwrap().title, "Real");
+
+    // Either permission alone is enough.
+    for (control, queue) in [(true, false), (false, true)] {
+        let mut r = room();
+        start(&mut r, T0, yt("m1", YOUTUBE_PLACEHOLDER_TITLE));
+        set(&mut r, control, queue);
+        let fx = meta(&mut r, "m1", None, Some("Real"));
+        assert_eq!(playbacks(&fx)[0].0.media.clone().unwrap().title, "Real");
+    }
+}
+
+#[test]
+fn meta_title_drops_invisible_format_characters() {
+    // Dropped, not turned into spaces; whitespace around them still collapses.
+    assert_eq!(
+        clean_title("Ne\u{200B}ver\u{00AD} \u{200D} Gonna\u{FEFF}").as_deref(),
+        Some("Never Gonna")
+    );
+    // Bidi overrides, embeddings, isolates and marks.
+    assert_eq!(
+        clean_title("\u{202E}evil\u{202C}\u{2066}x\u{2069}\u{200E}\u{200F}\u{061C}").as_deref(),
+        Some("evilx")
+    );
+    let every = [
+        '\u{00AD}', '\u{061C}', '\u{200B}', '\u{200C}', '\u{200D}', '\u{200E}', '\u{200F}',
+        '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2060}', '\u{2061}',
+        '\u{2062}', '\u{2063}', '\u{2064}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+        '\u{FEFF}', '\u{FFF9}', '\u{FFFA}', '\u{FFFB}',
+    ];
+    for c in every {
+        assert_eq!(
+            clean_title(&format!("a{c}b")).as_deref(),
+            Some("ab"),
+            "{c:?}"
+        );
+    }
+    // Neighbours of the ranges survive.
+    assert_eq!(
+        clean_title("a\u{2065}b\u{2010}c").as_deref(),
+        Some("a\u{2065}b\u{2010}c")
+    );
+    // Invisible characters do not count towards the length.
+    let t = clean_title(&"\u{200B}a".repeat(300)).unwrap();
+    assert_eq!(t, "a".repeat(MEDIA_TITLE_MAX_CHARS));
+    // Nothing visible left → no title, and the placeholder stays.
+    let only: String = every.iter().chain([' ', '\n'].iter()).collect();
+    assert_eq!(clean_title(&only), None);
+    let mut r = room();
+    start(&mut r, T0, yt("m1", YOUTUBE_PLACEHOLDER_TITLE));
+    assert!(meta(&mut r, "m1", None, Some("\u{202E}\u{200B} \u{FEFF}")).is_empty());
+    assert_eq!(
+        r.playback().media.as_ref().unwrap().title,
+        YOUTUBE_PLACEHOLDER_TITLE
+    );
+}

@@ -633,8 +633,16 @@ now). The WebSocket frame cap is 64 KB (SDP blobs); `rtc.signal.data` is capped 
 - `rtc.state` / `rtc.leave` from a connection that is not the user's call session are
   ignored. Closing that connection, being kicked or banned, or losing `perms.call`
   (`rtc.left {reason:"forbidden"}`) ends the session → `rtc.peer.gone` to the room.
-- Signalling has its own rate limit (200 messages / 10 s per connection) so ICE trickle is
-  never throttled by the general limit; `react` is limited to 5 / 3 s and unknown emoji →
+- Signalling has its own budget per connection and 10 s — at most max(200, 40 × call max)
+  messages and max(512 KiB, 64 KiB × call max) bytes of serialised `data` (320 messages and
+  512 KiB at the default call size of 8) — so ICE trickle is never throttled by the general
+  limit, and one participant cannot flood another. Over either → `error rate_limited`,
+  nothing relayed; refused bytes still count until the window ends.
+- `rtc.join`, `rtc.leave` and `rtc.state` together: at most 10 per 5 s per connection, on
+  top of the general limit. A user's `rtc.join`s, across all their connections, are
+  accepted at most 6 times per 10 s; a further one → `error rate_limited` and the current
+  session is kept (refused joins do not count).
+- Reactions: `react` is limited to 5 / 3 s and unknown emoji →
   `error bad_request`.
 - Decisions: `rtc.peer` also reaches the joiner. Moving a session sends `rtc.left
   {reason:"moved"}` to the old connection, `rtc.peer.gone`, then `rtc.joined` / `rtc.peer`
@@ -645,7 +653,8 @@ now). The WebSocket frame cap is 64 KB (SDP blobs); `rtc.signal.data` is capped 
   URL-safe characters; "greater" means plain string comparison.
 - `meta.title` (≤ 200 chars) is accepted only for the current media, only when its source
   is `youtube` and its stored title is still the placeholder `"YouTube video"` (the oEmbed
-  lookup failed); first report wins. It is broadcast like a duration update (`playback`,
+  lookup failed), and only from a member who has `control` or `queue`; first report wins.
+  Invisible format characters (soft hyphen, zero-width, bidi controls, BOM) are removed. It is broadcast like a duration update (`playback`,
   cause `"media"`, unchanged `media.id`). YouTube thumbnails never depend on oEmbed: they
   are `https://i.ytimg.com/vi/<id>/hqdefault.jpg`. A `meta` with neither field → `error
   bad_request`; an invalid `duration` rejects the whole message; a title that does not

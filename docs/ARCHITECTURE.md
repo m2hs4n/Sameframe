@@ -24,7 +24,8 @@ This document is the source of truth for structure and behaviour. The wire contr
 
 **Non-goals (v1)**
 
-- Screen sharing, voice or video chat (WebRTC).
+- Screen sharing.
+- Large calls: voice/video is a peer-to-peer mesh meant for up to 8 people per room (§15).
 - Re-streaming / proxying third-party video through the server.
 - Horizontal scaling across several server instances. One process holds room state in memory.
 - Guests without an account.
@@ -202,17 +203,16 @@ element* is what makes or breaks this kind of app. Rules:
   comes from those controls, keyboard shortcuts, and Media Session handlers — never from
   raw `<video>` events. A tab going to the background or a phone locking therefore never
   pauses the room.
-- **YouTube** keeps its native controls (quality, captions). The adapter detects intent by
-  reconciliation: a state change or a time jump (> 1 s discontinuity between two 250 ms
-  polls) that was not caused by the adapter itself within the last 800 ms, while the page
-  is visible, is user intent. If the user has `control` it becomes a command; otherwise the
-  adapter snaps the player back to the room state. The adapter remembers the state it
-  asked for: settling *into* that state is never intent (a resume that buffers for seconds
-  on a slow link must not turn into a `play` command), only moving *away* from it is, and
-  the self-caused window stays open while the player is still buffering its own command.
-- **Server-side dedupe**: `play` while already playing within 1 s of the expected position,
-  `pause` while already paused, and `seek` within 0.5 s of the expected position are
-  dropped. Even a misbehaving client cannot create a feedback loop.
+- **YouTube** is driven the same way. The embed runs without its own controls and under a
+  transparent shield, so the iframe never receives pointer input; Matinee's control bar,
+  shortcuts and Media Session are the only sources of intent for every kind of media. (An
+  earlier design kept YouTube's native controls and guessed intent from player state
+  changes; in practice the sync engine and that guesswork raced each other — a click on
+  pause was immediately undone — so it was removed.) The price: YouTube's own quality and
+  caption menus are not reachable; quality is YouTube's automatic choice per viewer.
+- **A click on the picture is not a command.** It only reveals the controls. Play/pause is
+  the button, `Space`/`k`, or the large centre button shown while paused — an accidental
+  click must not pause a whole room.
 - **Unconfirmed optimism**: an optimistic local change that no broadcast or error confirms
   within 1.5 s (the server deduplicated it) is reverted to the last server state; seeks
   within 0.5 s of the current target are not sent at all.
@@ -273,9 +273,9 @@ plumbing. Passwords are hashed with Argon2id.
 - Room roles: `owner` (creator), `moderator`, `member`. A global admin is treated as owner
   in every room.
 - Room permissions: `control` (play/pause/seek/rate), `queue` (add/remove/reorder/skip),
-  `chat`. The room has defaults for members; the owner can override each permission per
+  `chat` (messages and reactions), `call` (microphone and camera). The room has defaults for members; the owner can override each permission per
   member (`true`, `false`, or `null` = follow room default). Owner and moderators always
-  have all three.
+  have all four.
 - Owner / moderator actions: kick, ban, unban, set per-member permissions. Owner only:
   promote/demote moderators, rename, change settings, lock, delete, transfer ownership.
   Moderators cannot act on the owner or on other moderators.
@@ -473,12 +473,46 @@ the Docker image's values; the bare binary defaults to `./data` and `./public`.
 | `MATINEE_MAX_DOWNLOAD_MB` | `20480` | per-download cap |
 | `MATINEE_DOWNLOAD_CONCURRENCY` | `2` | parallel yt-dlp jobs |
 | `MATINEE_PROCESS_CONCURRENCY` | `1` | parallel ffmpeg jobs |
+| `MATINEE_CALL_MAX` | `8` | people in one room's voice/video call |
+| `MATINEE_ICE_SERVERS` | Google public STUN | JSON array of WebRTC ICE servers (`[]` for none) |
+| `MATINEE_TURN_URLS` / `MATINEE_TURN_SECRET` | *(unset)* | TURN relay with short-lived credentials |
 | `MATINEE_MIN_FREE_MB` | 1 GiB or 1 % of the disk | free space always kept in reserve |
 | `MATINEE_ALLOW_PRIVATE_DOWNLOADS` | `false` | allow downloads from private addresses |
 | `MATINEE_TRUST_PROXY` | `false` | read client IP from `X-Forwarded-For` |
 | `MATINEE_LOG` | `info` | log level |
 
 ---
+
+## 15. Voice and video calls
+
+Each room has one optional call: people in the room can talk and see each other while
+they watch.
+
+- **Topology**: WebRTC peer-to-peer mesh. Media never touches the Matinee server; latency
+  is the direct path between two people. A mesh grows quadratically, so a call is capped
+  (`MATINEE_CALL_MAX`, default 8). Rooms may hold more viewers than the call does.
+- **Signalling** rides the room WebSocket (PROTOCOL §3.4): the server only keeps the list
+  of call participants and relays opaque SDP / ICE blobs between two participants of the
+  same room's call.
+- **Connection setup**: the newcomer sends offers to everyone already in the call. Every
+  peer connection is created with one audio and one video transceiver up front; turning
+  the microphone or camera on and off is `replaceTrack` (and a `rtc.state` broadcast), so
+  there is no renegotiation and no offer glare after setup. ICE restarts follow the
+  "perfect negotiation" pattern; the peer with the greater `peerId` is the polite one.
+- **NAT traversal**: STUN by default (`MATINEE_ICE_SERVERS`). Pairs behind symmetric NATs
+  need a TURN relay: set `MATINEE_TURN_URLS` + `MATINEE_TURN_SECRET` and the server hands
+  out short-lived credentials (coturn `use-auth-secret` scheme, HMAC-SHA1, 12 h). An
+  example compose file runs coturn next to Matinee.
+- **Quality**: microphone with echo cancellation, noise suppression and auto gain; camera
+  640×360 at 24 fps, with the send bitrate capped per peer and lowered as the mesh grows
+  (≤ 4 peers: 600 kbit/s video, more: 250 kbit/s). The film's own audio is not touched;
+  headphones are recommended, and each viewer has a separate "call volume".
+- **Permission**: a fourth room permission, `call`, with a room default and per-member
+  override like the others. Revoking it removes the person from the call at once; other
+  clients also drop media from anyone the server does not list as a participant.
+- **One call session per user**: joining from a second tab or device moves the session.
+- **Browsers** only expose camera and microphone to secure origins: calls need HTTPS (or
+  `localhost`). On plain-http LAN addresses the UI explains this instead of failing.
 
 ## 14. Testing strategy
 

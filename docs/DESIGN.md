@@ -349,3 +349,64 @@ rooms". The socket does not auto-reconnect in these cases.
 - Sentence case everywhere. Buttons are verbs ("Create room", "Add to queue").
 - Sizes as `1.4 GB`, durations as `1:42:10`, relative times ("3 min ago") with the
   absolute time in a tooltip.
+
+---
+
+## 8. Room revision 2
+
+This section overrides §6 wherever they differ.
+
+### 8.1 One player for every source
+
+- The Matinee control bar (§6.4) is used for **all** media, YouTube included. The YouTube
+  embed has no controls of its own and sits under a transparent shield.
+- **A click or tap on the picture never plays or pauses.** It shows the controls (and hides
+  them again if they were showing). Double-click / double-tap centre: fullscreen;
+  double-tap left / right on touch: ∓10 s (needs `control`).
+- While paused, a large round play button sits in the centre of the picture (the only
+  clickable target on the picture); without `control` it is replaced by a quiet "Paused"
+  label. Play/pause is otherwise the bar button and `Space` / `k`.
+- The bar auto-hides after 2.5 s while playing and the pointer is idle; it stays while
+  paused. Rate menu: for YouTube only the rates YouTube offers.
+
+### 8.2 People strip and call
+
+The people watching are part of the picture, not a list hidden in a tab.
+
+- **Desktop**: a *people strip* at the top of the sidebar, above the tabs: a wrapping row
+  of tiles, one per person in the room — the camera picture when their camera is on,
+  otherwise their avatar on `--surface-2`. 16:9 tiles, two per row (three per row when
+  more than six), name label bottom-left, a muted-mic glyph when in the call with the
+  microphone off, a 2 px `--ok` ring while speaking. People not in the call are shown
+  smaller and dimmed after the callers. The strip can be collapsed to a single row of
+  small avatars; its height never exceeds 40 % of the sidebar (it scrolls).
+- **Call bar** directly under the strip: before joining, one primary button **Join call**
+  with two small toggles (mic on / camera off by default) so people choose how they enter;
+  in the call: microphone, camera, a `⋯` menu (microphone / camera / speaker device, call
+  volume slider) and a red leave button. Icons only, with tooltips and `aria-pressed`.
+- **Phone**: the strip is one horizontally scrolling row of 56 px round tiles between the
+  player and the tabs; tapping a tile enlarges it in a sheet. The call bar is a compact
+  pill at the right end of that row. Landscape / fullscreen: tiles float as small bubbles
+  along the right edge of the picture and can be hidden.
+- Tile menu (click): per-person volume, "Mute for me"; for owner / moderators the
+  moderation items from §6.5, plus **Allow / Don't allow mic and camera**.
+- Permission glyphs in the People tab gain a fourth one (call).
+- States: asking for permission ("Allow microphone access in your browser"), denied (how to
+  re-enable), no device, call full, connecting to a person (spinner on the tile), failed to
+  connect to a person (retry on the tile; hint about TURN for the admin), and **insecure
+  origin** ("Calls need HTTPS. Ask the admin to put Matinee behind HTTPS.") shown instead
+  of the Join button.
+- Your own tile is mirrored, labelled "You", and never plays your own audio.
+- The film's volume and the call volume are separate sliders.
+
+### 8.3 Reactions
+
+A row of eight emoji (👍 ❤️ 😂 😮 😢 👏 🔥 🎉) opens from a smiley button in the control bar
+and next to the chat field. A reaction floats up over the right side of the picture for
+2 s with the sender's avatar, for everyone. No chat line. Disabled with a reason when
+`chat` is off; reduced-motion: fades in place.
+
+### 8.4 General
+
+Take the freedom to improve any room interaction that feels clumsy once it is real, as
+long as the principles in §1 hold; explain such changes in the hand-over.

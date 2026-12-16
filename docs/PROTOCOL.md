@@ -50,6 +50,7 @@ type RoomSettings = {
   defaultControl: boolean;      // member defaults
   defaultQueue: boolean;
   defaultChat: boolean;
+  defaultCall: boolean;         // microphone / camera
   autoplayNext: boolean;
 };
 
@@ -88,8 +89,17 @@ type Playback = {
 };
 
 type RoomRole = "owner" | "moderator" | "member";
-type Perms = { control: boolean; queue: boolean; chat: boolean };       // effective
-type PermOverrides = { control: boolean | null; queue: boolean | null; chat: boolean | null };
+type Perms = { control: boolean; queue: boolean; chat: boolean; call: boolean };   // effective
+type PermOverrides = { control: boolean | null; queue: boolean | null; chat: boolean | null;
+                       call: boolean | null };
+
+type RtcPeer = {
+  peerId: string;               // opaque id of one call session (one per user)
+  user: UserRef;
+  audio: boolean;               // microphone on
+  video: boolean;               // camera on
+};
+type IceServer = { urls: string | string[]; username?: string; credential?: string };
 
 type Member = {
   user: UserRef;
@@ -214,7 +224,7 @@ The invite link the UI shows is `{origin}/invite/{code}`.
 | GET | `/rooms/:id/ws` | – | WebSocket upgrade (§3). `403` if banned, or locked and never joined; `404` if unknown. |
 
 Defaults: `listed: false, locked: false, defaultControl: true, defaultQueue: true,
-defaultChat: true, autoplayNext: true`. `name` 1–60 chars.
+defaultChat: true, defaultCall: true, autoplayNext: true`. `name` 1–60 chars.
 
 ### 2.5 Media resolve
 
@@ -575,3 +585,60 @@ Decisions taken during implementation. They are part of the contract.
 - WebSocket: at most 8 connections per user per room. A ninth closes the oldest with
   `kicked {reason:"too_many_connections"}` (`4001`, no reconnect). A connection whose
   session ended while it was joining is closed with `4002`.
+
+---
+
+## 5. Calls and reactions (WebSocket additions)
+
+`hello` gains `call: { peers: RtcPeer[], max: number }` (who is in the room's call right
+now). The WebSocket frame cap is 64 KB (SDP blobs); `rtc.signal.data` is capped at 32 KB.
+
+### 5.1 Client → server
+
+```ts
+// Join the room's call (needs perms.call). Joining again from another connection of the
+// same user moves the session: the previous one receives `rtc.left {reason:"moved"}`.
+{ t: "rtc.join",  audio: boolean, video: boolean }
+{ t: "rtc.leave" }
+{ t: "rtc.state", audio: boolean, video: boolean }          // mic / camera toggled
+// Opaque WebRTC signalling for one other participant: { description } or { candidate }.
+{ t: "rtc.signal", to: string /* peerId */, data: object }
+
+// A transient emoji over the player (needs perms.chat). Max 5 per 3 s.
+{ t: "react", emoji: string }     // one of: 👍 ❤️ 😂 😮 😢 👏 🔥 🎉
+```
+
+### 5.2 Server → client
+
+```ts
+// Answer to rtc.join, to the joining connection only. Fresh ICE servers (TURN credentials
+// are short-lived). `peers` = the others already in the call: send each of them an offer.
+{ t: "rtc.joined", self: string /* your peerId */, peers: RtcPeer[], iceServers: IceServer[] }
+
+{ t: "rtc.peer", peer: RtcPeer }                 // to everyone in the room: joined or changed
+{ t: "rtc.peer.gone", peerId: string }           // to everyone in the room
+{ t: "rtc.signal", from: string, data: object }  // to the addressed participant only
+// Your own session ended without you asking.
+{ t: "rtc.left", reason: "moved" | "forbidden" | "full" }
+
+{ t: "reaction", userId: string, emoji: string } // to everyone in the room
+```
+
+### 5.3 Rules
+
+- `rtc.join` without `perms.call` → `error forbidden`. Call already at `max` → `rtc.left
+  {reason:"full"}`. Otherwise: `rtc.joined` to the sender, `rtc.peer` to the room.
+- `rtc.signal` is relayed only when sender and target are both in this room's call;
+  otherwise it is dropped silently. The server never inspects `data` beyond its size.
+- `rtc.state` / `rtc.leave` from a connection that is not the user's call session are
+  ignored. Closing that connection, being kicked or banned, or losing `perms.call`
+  (`rtc.left {reason:"forbidden"}`) ends the session → `rtc.peer.gone` to the room.
+- Signalling has its own rate limit (200 messages / 10 s per connection) so ICE trickle is
+  never throttled by the general limit; `react` is limited to 5 / 3 s and unknown emoji →
+  `error bad_request`.
+- Call state lives in memory only; it is never persisted. `member.perms` accepts `call` in
+  `overrides`, `room.update` accepts `defaultCall`.
+- ICE servers: `MATINEE_ICE_SERVERS` (JSON, default one public STUN server) plus, when
+  `MATINEE_TURN_URLS` and `MATINEE_TURN_SECRET` are set, a TURN entry with
+  `username = "<unix-expiry>:<userId>"` and `credential = base64(HMAC-SHA1(secret,
+  username))`, valid 12 h.

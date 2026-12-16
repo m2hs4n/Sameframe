@@ -27,6 +27,13 @@ use crate::util;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
 const IDLE_RECHECK: Duration = Duration::from_secs(60);
+/// How often a running download checks that the disk keeps its free-space floor.
+const DISK_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Whether the data disk is down to its free-space floor.
+fn disk_full(state: &AppState) -> bool {
+    storage::headroom(&state.config, &state.config.data_dir) == Some(0)
+}
 
 /// Runtime bookkeeping shared by the API and the scheduler.
 #[derive(Default)]
@@ -196,6 +203,9 @@ async fn job(
     if !ytdlp_available(state) {
         return Err(Outcome::Failed(ytdlp::MISSING.into()));
     }
+    if disk_full(state) {
+        return Err(Outcome::Failed(storage::DISK_FULL.into()));
+    }
     // Checked again here: DNS may have changed since the job was created.
     super::check_url(&row.url, cfg.allow_private_downloads)
         .await
@@ -246,9 +256,19 @@ async fn job(
     let download = ytdlp::download(&cfg.ytdlp_bin, args, info.requested.clone(), token, &tx);
     tokio::pin!(download);
     let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
+    let mut disk_check = tokio::time::interval(DISK_CHECK_INTERVAL);
     let result = loop {
         tokio::select! {
             r = &mut download => break r,
+            _ = disk_check.tick() => {
+                // Dropping `download` kills yt-dlp; the work directory is removed after.
+                if disk_full(state) {
+                    return Err(Outcome::Failed(format!(
+                        "{} The download was stopped.",
+                        storage::DISK_FULL
+                    )));
+                }
+            }
             _ = tick.tick() => {
                 if rx.has_changed().unwrap_or(false) {
                     let p = *rx.borrow_and_update();

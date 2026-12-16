@@ -262,13 +262,19 @@ pub enum KickReason {
     RoomDeleted,
     AccountDisabled,
     SignedOut,
+    /// The user opened more connections to the room than allowed; the oldest one goes.
+    /// Closed with 4001 so the displaced tab does not reconnect and push out another one.
+    TooManyConnections,
 }
 
 impl KickReason {
     /// WebSocket close code that accompanies a `kicked` message (PROTOCOL §3.3).
     pub fn close_code(self) -> u16 {
         match self {
-            KickReason::Kick | KickReason::Ban | KickReason::RoomDeleted => CLOSE_KICKED,
+            KickReason::Kick
+            | KickReason::Ban
+            | KickReason::RoomDeleted
+            | KickReason::TooManyConnections => CLOSE_KICKED,
             KickReason::AccountDisabled | KickReason::SignedOut => CLOSE_SESSION_ENDED,
         }
     }

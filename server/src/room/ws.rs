@@ -6,10 +6,11 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::response::Response;
 use futures_util::{SinkExt, StreamExt};
+use sqlx::SqlitePool;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::actor::{ActorMsg, Outbound, Outbox, encode, next_conn_id};
+use super::actor::{ActorMsg, Outbound, Outbox, SessionFilter, encode, next_conn_id};
 use super::protocol::{
     CLOSE_GOING_AWAY, CLOSE_POLICY, ClientCmd, ClientFrame, ErrorCode, KickReason, ServerMsg,
 };
@@ -66,6 +67,14 @@ async fn connection(state: AppState, room_id: String, auth: AuthUser, socket: We
 
     match join(&state, &room_id, conn, &auth, &outbox).await {
         JoinResult::Joined(handle) => {
+            // A logout or account change made while this socket was joining was announced
+            // before the room knew the socket: check the session once more, off the hot path.
+            tokio::spawn(revalidate(
+                state.db.clone(),
+                handle.clone(),
+                auth.user.id.clone(),
+                auth.session,
+            ));
             read_loop(stream, &handle, conn, &outbox).await;
             let _ = handle.tx.send(ActorMsg::Leave { conn }).await;
         }
@@ -129,6 +138,39 @@ async fn join(
         }
     }
     JoinResult::Failed
+}
+
+/// Why a session can no longer hold sockets, if it cannot.
+pub async fn ended_reason(
+    db: &SqlitePool,
+    session: &[u8; 32],
+    user_id: &str,
+    now: i64,
+) -> sqlx::Result<Option<KickReason>> {
+    Ok(match db::sessions::lookup(db, session, now).await? {
+        Some(s) if !s.user.disabled => None,
+        Some(_) => Some(KickReason::AccountDisabled),
+        None => Some(match db::users::get(db, user_id).await? {
+            Some(u) if !u.disabled => KickReason::SignedOut,
+            _ => KickReason::AccountDisabled,
+        }),
+    })
+}
+
+/// Closes this session's sockets in the room if the session ended meanwhile.
+async fn revalidate(db: SqlitePool, handle: RoomHandle, user_id: String, session: [u8; 32]) {
+    match ended_reason(&db, &session, &user_id, util::now_ms()).await {
+        Ok(None) => {}
+        Ok(Some(reason)) => {
+            let msg = ActorMsg::EndSessions {
+                user_id,
+                filter: SessionFilter::Only(session),
+                reason,
+            };
+            let _ = handle.tx.send(msg).await;
+        }
+        Err(e) => tracing::warn!(error = %e, "websocket session re-check failed"),
+    }
 }
 
 /// Fixed-window counter.
@@ -300,4 +342,68 @@ async fn write_loop(
     }
     cancel.cancel();
     let _ = sink.close().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::users::{AdminPatch, Caps, NewUser};
+
+    #[tokio::test]
+    async fn sessions_ended_during_join_are_detected() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db::connect(&dir.path().join("t.db")).await.unwrap();
+        let new = NewUser {
+            username: "sam",
+            display_name: "Sam",
+            password_hash: "x",
+            role: "user",
+            caps: Caps {
+                create_rooms: true,
+                upload: false,
+                download: false,
+                manage_library: false,
+            },
+            avatar_color: "#ffffff",
+        };
+        db::users::insert(&db, "u1", &new, 1).await.unwrap();
+        let (a, b) = ([1u8; 32], [2u8; 32]);
+        let now = util::now_ms();
+        for s in [&a, &b] {
+            db::sessions::insert(&db, s, "u1", 1, now + 60_000, None)
+                .await
+                .unwrap();
+        }
+        assert_eq!(ended_reason(&db, &a, "u1", now).await.unwrap(), None);
+        // Logged out (that session only).
+        db::sessions::delete(&db, &a).await.unwrap();
+        assert_eq!(
+            ended_reason(&db, &a, "u1", now).await.unwrap(),
+            Some(KickReason::SignedOut)
+        );
+        assert_eq!(ended_reason(&db, &b, "u1", now).await.unwrap(), None);
+        // Disabled (even before the sessions are revoked).
+        let off = AdminPatch {
+            disabled: Some(true),
+            ..Default::default()
+        };
+        db::users::update_admin(&db, "u1", &off).await.unwrap();
+        assert_eq!(
+            ended_reason(&db, &b, "u1", now).await.unwrap(),
+            Some(KickReason::AccountDisabled)
+        );
+        db::sessions::delete_for_user(&db, "u1", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            ended_reason(&db, &b, "u1", now).await.unwrap(),
+            Some(KickReason::AccountDisabled)
+        );
+        // Deleted.
+        db::users::delete(&db, "u1").await.unwrap();
+        assert_eq!(
+            ended_reason(&db, &b, "u1", now).await.unwrap(),
+            Some(KickReason::AccountDisabled)
+        );
+    }
 }

@@ -44,9 +44,18 @@
 			title: 'You were signed out.',
 			description: 'Sign in again to rejoin.',
 			icon: LogIn
+		},
+		too_many_connections: {
+			title: 'This room is open in too many tabs',
+			description:
+				'You opened this room in more than 8 tabs or devices, so the oldest one was disconnected.',
+			icon: DoorOpen
 		}
 	};
-	const c = $derived(COPY[reason]);
+	// A reason this build doesn't know yet (newer server) falls back to the plain kick copy.
+	const known = $derived(Object.hasOwn(COPY, reason));
+	const c = $derived(known ? COPY[reason] : COPY.kick);
+	const canRejoin = $derived(!known || reason === 'kick' || reason === 'too_many_connections');
 	const here = $derived(typeof location !== 'undefined' ? location.pathname : '/');
 </script>
 
@@ -56,7 +65,7 @@
 	data-reason={reason}
 >
 	<EmptyState icon={c.icon} title={c.title} description={c.description} class="w-full max-w-md">
-		{#if reason === 'kick'}
+		{#if canRejoin}
 			<Button variant="primary" icon={RotateCcw} onclick={onRejoin}>Rejoin</Button>
 		{/if}
 		{#if reason === 'signed_out'}

@@ -123,7 +123,7 @@ fn has_queue_msg(fx: &[Effect]) -> bool {
 
 fn has_persist_queue(fx: &[Effect]) -> bool {
     fx.iter()
-        .any(|e| matches!(e, Effect::Persist(PersistOp::Queue(_))))
+        .any(|e| matches!(e, Effect::Persist(PersistOp::Queue)))
 }
 
 fn set_override(r: &mut RoomState, target: &str, control: Option<bool>) {
@@ -184,6 +184,38 @@ fn join_sends_hello_members_and_line() {
     assert_eq!(r.members()[0].connections, 2);
     assert_eq!(r.online_users(), 1);
     assert_eq!(r.connection_count(), 2);
+}
+
+#[test]
+fn connections_per_user_are_capped() {
+    let mut r = room();
+    for c in 0..MAX_CONNS_PER_USER as ConnId - 1 {
+        let fx = join(&mut r, 100 + c, user("alice", false));
+        assert!(!fx.iter().any(|e| matches!(e, Effect::Kick { .. })));
+    }
+    assert_eq!(r.conns_of("alice").len(), MAX_CONNS_PER_USER);
+    // One more: the oldest (ALICE) is closed, quietly, and the count stays at the cap.
+    let fx = join(&mut r, 200, user("alice", false));
+    assert_eq!(
+        fx[0],
+        Effect::Kick {
+            conns: vec![ALICE],
+            reason: KickReason::TooManyConnections,
+        }
+    );
+    assert!(chat_lines(&fx).is_empty());
+    assert_eq!(r.conns_of("alice").len(), MAX_CONNS_PER_USER);
+    assert!(!r.conns_of("alice").contains(&ALICE));
+    let alice = r
+        .members()
+        .into_iter()
+        .find(|m| m.user.id == "alice")
+        .unwrap();
+    assert_eq!(alice.connections, MAX_CONNS_PER_USER as u32);
+    // The displaced socket's eventual leave is a no-op.
+    assert!(r.leave(T0, ALICE).is_empty());
+    // Other users are unaffected.
+    assert_eq!(r.conns_of("bob"), vec![BOB]);
 }
 
 #[test]

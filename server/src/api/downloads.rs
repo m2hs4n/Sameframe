@@ -18,6 +18,7 @@ use crate::downloads::check_url;
 use crate::downloads::worker::{self, ytdlp_available};
 use crate::downloads::ytdlp::{self, MISSING, QUALITIES};
 use crate::error::{ApiError, ApiResult};
+use crate::media::storage;
 use crate::state::AppState;
 use crate::util;
 
@@ -141,6 +142,9 @@ async fn create(
     let url = check_url(&req.url, state.config.allow_private_downloads)
         .await
         .map_err(ApiError::bad_request)?;
+    if storage::headroom(&state.config, &state.config.data_dir) == Some(0) {
+        return Err(ApiError::too_large(storage::DISK_FULL));
+    }
     let quality = req.quality.as_deref().unwrap_or(DEFAULT_QUALITY);
     if !QUALITIES.contains(&quality) {
         return Err(ApiError::bad_request(

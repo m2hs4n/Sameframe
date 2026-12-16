@@ -35,6 +35,8 @@ use crate::util;
 pub const CHUNK_SIZE: u64 = 8 * 1024 * 1024;
 /// Largest accepted chunk.
 pub const MAX_CHUNK: u64 = 64 * 1024 * 1024;
+/// Unfinished uploads one user may have at a time.
+pub const MAX_OPEN_PER_USER: i64 = 20;
 /// Uploads untouched for this long are deleted by the janitor.
 pub const STALE_AFTER: Duration = Duration::from_secs(24 * 3600);
 const WRITE_BUFFER: usize = 1024 * 1024;
@@ -115,18 +117,23 @@ async fn create(
     tokio::fs::create_dir_all(state.config.tmp_dir())
         .await
         .map_err(|e| anyhow::anyhow!(e))?;
-    if util::disk_space(&state.config.tmp_dir()).is_some_and(|(free, _)| free < size) {
+    // Bytes promised to every open upload count as used already.
+    let reserved = db::uploads::outstanding_bytes(&state.db).await?;
+    if storage::headroom(&state.config, &state.config.tmp_dir())
+        .is_some_and(|room| room < reserved.saturating_add(size))
+    {
         return Err(ApiError::too_large(
             "There is not enough free disk space on the server.",
         ));
     }
 
     let id = util::new_id();
-    tokio::fs::File::create(tmp_file(&state, &id))
+    let tmp = tmp_file(&state, &id);
+    tokio::fs::File::create(&tmp)
         .await
         .map_err(|e| anyhow::anyhow!(e))?;
     let now = util::now_ms();
-    db::uploads::insert(
+    let inserted = db::uploads::insert(
         &state.db,
         &id,
         &auth.user.id,
@@ -134,8 +141,16 @@ async fn create(
         &name,
         req.size,
         now,
+        MAX_OPEN_PER_USER,
     )
-    .await?;
+    .await;
+    if !matches!(inserted, Ok(true)) {
+        storage::remove_quietly(&tmp).await;
+        inserted?;
+        return Err(ApiError::rate_limited(format!(
+            "You have {MAX_OPEN_PER_USER} unfinished uploads. Finish or cancel some first."
+        )));
+    }
     let row = load(&state, &auth, &id).await?;
     Ok((
         StatusCode::CREATED,
@@ -185,17 +200,23 @@ async fn append(
         return Ok(offset_mismatch(row.received));
     }
     let remaining = (row.size - row.received) as u64;
-    if let Some(len) = headers
+    let declared = headers
         .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
-    {
+        .and_then(|v| v.parse::<u64>().ok());
+    if let Some(len) = declared {
         if len > MAX_CHUNK {
             return Err(chunk_too_large());
         }
         if len > remaining {
             return Err(past_end());
         }
+    }
+    // Never write into the free-space floor (a chunk of unknown length needs some room).
+    if storage::headroom(&state.config, &state.config.tmp_dir())
+        .is_some_and(|room| room < declared.unwrap_or(1).max(1))
+    {
+        return Err(ApiError::too_large(storage::DISK_FULL));
     }
 
     let path = tmp_file(&state, &id);
@@ -291,8 +312,9 @@ async fn complete(
     }
 
     let file_id = util::new_id();
-    let ext = names::extension(&row.name).unwrap_or_else(|| "bin".into());
-    let rel = storage::blob_rel(&file_id, &ext);
+    // A neutral name until ffprobe has decided what this is: the user's extension must not
+    // steer which demuxer reads it. Processing renames it after the detected container.
+    let rel = storage::blob_rel(&file_id, "bin");
     let dst = storage::blob_path(&state.config, &rel);
     storage::ensure_parent(&dst)
         .await

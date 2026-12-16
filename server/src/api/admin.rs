@@ -14,7 +14,7 @@ use crate::auth::{
     AdminUser, password, validate_display_name, validate_password, validate_username,
 };
 use crate::db;
-use crate::db::users::{Caps, NewUser};
+use crate::db::users::{AdminPatch, Caps, NewUser};
 use crate::error::{ApiError, ApiResult};
 use crate::exec;
 use crate::room::actor::SessionFilter;
@@ -129,36 +129,21 @@ async fn update_user(
     Path(id): Path<String>,
     Body(req): Body<UpdateUser>,
 ) -> ApiResult<Json<Value>> {
-    let mut user = db::users::get(&state.db, &id)
+    let not_found = || ApiError::not_found("No such user.");
+    let before = db::users::get(&state.db, &id)
         .await?
-        .ok_or_else(|| ApiError::not_found("No such user."))?;
-    let is_self = user.id == me.user.id;
-    let before = user.clone();
+        .ok_or_else(not_found)?;
+    let is_self = before.id == me.user.id;
 
-    if let Some(n) = &req.display_name {
-        user.display_name = validate_display_name(n)?;
-    }
-    if let Some(r) = &req.role {
-        user.role = parse_role(r)?.to_owned();
-    }
-    if let Some(v) = req.can_create_rooms {
-        user.can_create_rooms = v;
-    }
-    if let Some(v) = req.can_upload {
-        user.can_upload = v;
-    }
-    if let Some(v) = req.can_download {
-        user.can_download = v;
-    }
-    if let Some(v) = req.can_manage_library {
-        user.can_manage_library = v;
-    }
-    if let Some(v) = req.disabled {
-        user.disabled = v;
-    }
+    let display_name = req
+        .display_name
+        .as_deref()
+        .map(validate_display_name)
+        .transpose()?;
+    let role = req.role.as_deref().map(parse_role).transpose()?;
 
-    let demoted = before.is_admin() && !user.is_admin();
-    let disabled = !before.disabled && user.disabled;
+    let demoted = before.is_admin() && role.is_some_and(|r| r != "admin");
+    let disabled = !before.disabled && req.disabled == Some(true);
     if is_self && demoted {
         return Err(ApiError::bad_request(
             "You cannot remove your own admin role.",
@@ -172,16 +157,29 @@ async fn update_user(
     if demoted || disabled {
         ensure_not_last_admin(&state, &before).await?;
     }
-    let password_changed = match req.password {
+    let password_hash = match req.password {
         Some(p) => {
             validate_password(&p)?;
-            user.password_hash = password::hash(p).await?;
-            true
+            Some(password::hash(p).await?)
         }
-        None => false,
+        None => None,
     };
+    let password_changed = password_hash.is_some();
 
-    db::users::update(&state.db, &user).await?;
+    // Only the fields present in the request are written (no stale full-row write-back).
+    let patch = AdminPatch {
+        display_name: display_name.as_deref(),
+        role,
+        can_create_rooms: req.can_create_rooms,
+        can_upload: req.can_upload,
+        can_download: req.can_download,
+        can_manage_library: req.can_manage_library,
+        disabled: req.disabled,
+        password_hash: password_hash.as_deref(),
+    };
+    let user = db::users::update_admin(&state.db, &before.id, &patch)
+        .await?
+        .ok_or_else(not_found)?;
 
     if disabled {
         db::sessions::delete_for_user(&state.db, &user.id, None).await?;

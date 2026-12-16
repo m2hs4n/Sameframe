@@ -68,6 +68,13 @@ pub fn mp4_moov_at_end(dir: &Path) -> PathBuf {
     out
 }
 
+/// H.264 + AAC in MPEG-TS (an HLS segment).
+pub fn ts(dir: &Path) -> PathBuf {
+    let out = dir.join("segment.ts");
+    ffmpeg(AV_INPUT, &out);
+    out
+}
+
 /// Audio only (AAC in M4A).
 pub fn m4a(dir: &Path) -> PathBuf {
     let out = dir.join("sample.m4a");

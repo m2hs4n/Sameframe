@@ -33,6 +33,8 @@ pub const MIN_RATE: f64 = 0.25;
 pub const MAX_RATE: f64 = 3.0;
 /// How many recent `seq` bumps the stale-command rule remembers.
 pub const SEQ_HISTORY: usize = 64;
+/// WebSocket connections one user may hold in one room.
+pub const MAX_CONNS_PER_USER: usize = 8;
 
 pub type ConnId = u64;
 
@@ -105,8 +107,8 @@ pub enum Target {
 /// Writes the actor performs on its persistence task.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PersistOp {
-    /// Replace the stored queue with this snapshot.
-    Queue(Vec<Media>),
+    /// The queue changed: store the current one (the actor snapshots it once per batch).
+    Queue,
     /// Name, owner and settings of the room.
     Room {
         name: String,
@@ -518,7 +520,7 @@ impl RoomState {
     }
 
     fn persist_queue(&self) -> Effect {
-        Effect::Persist(PersistOp::Queue(self.queue.clone()))
+        Effect::Persist(PersistOp::Queue)
     }
 
     fn persist_room(&self) -> Effect {
@@ -604,8 +606,25 @@ impl RoomState {
             }]);
         }
 
-        self.conns.insert(conn, uid.clone());
         let mut fx = Vec::new();
+        // At most MAX_CONNS_PER_USER sockets per user: the oldest one (ids only grow)
+        // makes way, silently as far as the room is concerned.
+        let mine = self.conns_of(&uid);
+        if mine.len() >= MAX_CONNS_PER_USER {
+            let excess = &mine[..=mine.len() - MAX_CONNS_PER_USER];
+            for c in excess {
+                self.conns.remove(c);
+            }
+            if let Some(p) = self.online.get_mut(&uid) {
+                p.connections -= excess.len() as u32;
+            }
+            fx.push(Effect::Kick {
+                conns: excess.to_vec(),
+                reason: KickReason::TooManyConnections,
+            });
+        }
+
+        self.conns.insert(conn, uid.clone());
         let first = match self.online.get_mut(&uid) {
             Some(p) => {
                 p.connections += 1;

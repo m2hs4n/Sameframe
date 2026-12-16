@@ -283,7 +283,9 @@ failing.
 - [ ] The generated admin password was changed after the first sign-in (Profile → Change
       password), or `MATINEE_ADMIN_PASSWORD` was removed from `.env` after first start.
 - [ ] Only trusted users have **Download** (they make the server fetch URLs) and **Manage
-      library**. Invite links expire and are limited in uses.
+      library**. Invite links expire and are limited in uses. The private-address check
+      runs before yt-dlp starts and cannot see redirects it follows later, so on a host
+      with sensitive internal services put the container on an isolated network.
 - [ ] `MATINEE_ALLOW_PRIVATE_DOWNLOADS` stays `false` unless you need it — otherwise
       users with Download can make the server fetch from your internal network.
 - [ ] Upload / download size caps (`MATINEE_MAX_UPLOAD_MB`, `MATINEE_MAX_DOWNLOAD_MB`)

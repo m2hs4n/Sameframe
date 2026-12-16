@@ -87,6 +87,9 @@ impl From<anyhow::Error> for ApiError {
 /// Maps axum's JSON extractor rejections to our error shape.
 impl From<axum::extract::rejection::JsonRejection> for ApiError {
     fn from(e: axum::extract::rejection::JsonRejection) -> Self {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            return Self::too_large("The request body is too large.");
+        }
         Self::bad_request(e.body_text())
     }
 }

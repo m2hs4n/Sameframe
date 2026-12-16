@@ -328,7 +328,8 @@ connection silent for 45 s.
 { t: "self", self: { userId, role, isAdmin, perms } }   // your own role/perms changed
 
 // The connection is about to be closed by the server; do not auto-reconnect.
-{ t: "kicked", reason: "kick" | "ban" | "room_deleted" | "account_disabled" | "signed_out" }
+{ t: "kicked", reason: "kick" | "ban" | "room_deleted" | "account_disabled" | "signed_out"
+                      | "too_many_connections" }
 
 // A command was refused. `re` echoes the command's `id` when it had one.
 { t: "error", code: "forbidden" | "bad_request" | "rate_limited" | "not_found" | "unsupported",
@@ -547,5 +548,30 @@ Decisions taken during implementation. They are part of the contract.
 
 **Events**
 
-- An open SSE stream is not closed when its user is disabled; it ends with the session's
-  next reconnect.
+- The stream re-checks its session every 20 s: it ends within that time once the session
+  is revoked or expired or the account is disabled, and a role change takes effect then.
+
+**Limits and hardening**
+
+- Login: a malformed username gets the same `401` as a wrong password and is not counted.
+  Besides the per IP + username limit there is a per-IP limit of 30 failed attempts per
+  5 min across all usernames (IPv6 counted per /64) → `429`. Concurrent attempts count.
+- Request bodies: login, register and password change are capped at 8 KiB. An oversized
+  JSON body on any route → `413` `too_large`.
+- `POST /auth/password` also answers `400` `wrong_password` when the password was changed
+  concurrently (e.g. by an admin) between verification and write.
+- Uploads: at most 20 unfinished uploads per user → `429` `rate_limited`. The free-space
+  check at creation counts the bytes still owed by every open upload plus a reserve
+  (`MATINEE_MIN_FREE_MB`). A chunk arriving while free space is below the reserve → `413`
+  "The server is running out of disk space." and nothing is written.
+- Downloads: creating or starting one below the reserve → `413` / the job fails with that
+  message; a running job is checked every 5 s and stopped the same way.
+- Accepted containers: MP4/MOV/M4A/3GP, Matroska/WebM, Ogg, MP3, FLAC, WAV, AAC, AVI,
+  MPEG-TS, FLV, ASF. Anything else — including playlists such as HLS/DASH — ends `failed`
+  "This is not a playable audio or video file." ffmpeg and ffprobe only ever read local
+  files in these formats.
+- Media links (`/media/resolve`, `queue.add`) are capped at 2048 bytes → `400`
+  "That link is too long." Download URLs at 4096.
+- WebSocket: at most 8 connections per user per room. A ninth closes the oldest with
+  `kicked {reason:"too_many_connections"}` (`4001`, no reconnect). A connection whose
+  session ended while it was joining is closed with `4002`.

@@ -397,3 +397,41 @@ async fn per_connection_rate_limits() {
     a.send(json!({ "t": "ping", "c": 1 })).await;
     a.recv_t("pong").await;
 }
+
+#[tokio::test]
+async fn connections_per_user_are_capped() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (alice, _) = app.user(&admin, "alice", json!({})).await;
+    let room = admin.create_room("Room").await;
+    let (mut watcher, _) = admin.ws(&room).await;
+
+    let mut tabs = Vec::new();
+    for _ in 0..8 {
+        tabs.push(alice.ws(&room).await.0);
+    }
+    watcher.barrier(1).await;
+    // A ninth tab pushes out the oldest one, which must not reconnect (4001).
+    let (mut newest, hello) = alice.ws(&room).await;
+    let me = hello["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["user"]["name"] == "alice")
+        .unwrap()
+        .clone();
+    assert_eq!(me["connections"], 8);
+    let (seen, code) = tabs[0].closed().await;
+    assert_eq!(
+        find(&seen, "kicked").unwrap()["reason"],
+        "too_many_connections"
+    );
+    assert_eq!(code, Some(4001));
+    // The others stay usable, and nobody saw a chat line about it.
+    for ws in [&mut tabs[7], &mut newest] {
+        ws.send(json!({ "t": "ping", "c": 7 })).await;
+        assert_eq!(ws.recv_t("pong").await["c"], 7);
+    }
+    let seen = watcher.barrier(2).await;
+    assert!(!seen.iter().any(|m| m["t"] == "chat"), "{seen:?}");
+}

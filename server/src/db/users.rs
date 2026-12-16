@@ -179,27 +179,83 @@ pub async fn insert(
     .await
 }
 
-/// Writes every mutable column of `u` back.
-pub async fn update(db: &SqlitePool, u: &UserRow) -> sqlx::Result<()> {
-    sqlx::query(
-        "UPDATE users SET display_name = ?, password_hash = ?, role = ?, can_create_rooms = ?,
-             can_upload = ?, can_download = ?, can_manage_library = ?, disabled = ?,
-             avatar_color = ?
-         WHERE id = ?",
+// Updates touch only the columns they change, never a whole row from an earlier read: a
+// request carrying a stale snapshot must not undo a concurrent change (e.g. re-enable an
+// account an admin just disabled).
+
+/// The user's own profile fields; `None` leaves a column unchanged. Returns the new row.
+pub async fn update_profile(
+    db: &SqlitePool,
+    id: &str,
+    display_name: Option<&str>,
+    avatar_color: Option<&str>,
+) -> sqlx::Result<Option<UserRow>> {
+    sqlx::query_as(
+        "UPDATE users SET display_name = COALESCE(?, display_name),
+             avatar_color = COALESCE(?, avatar_color)
+         WHERE id = ? RETURNING *",
     )
-    .bind(&u.display_name)
-    .bind(&u.password_hash)
-    .bind(&u.role)
-    .bind(u.can_create_rooms)
-    .bind(u.can_upload)
-    .bind(u.can_download)
-    .bind(u.can_manage_library)
-    .bind(u.disabled)
-    .bind(&u.avatar_color)
-    .bind(&u.id)
-    .execute(db)
+    .bind(display_name)
+    .bind(avatar_color)
+    .bind(id)
+    .fetch_optional(db)
     .await
-    .map(|_| ())
+}
+
+/// Sets a new password hash only if the current one is still `old`.
+pub async fn replace_password(
+    db: &SqlitePool,
+    id: &str,
+    old: &str,
+    new: &str,
+) -> sqlx::Result<bool> {
+    let r = sqlx::query("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?")
+        .bind(new)
+        .bind(id)
+        .bind(old)
+        .execute(db)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// The fields an admin may change; each is written only when present.
+#[derive(Debug, Default)]
+pub struct AdminPatch<'a> {
+    pub display_name: Option<&'a str>,
+    pub role: Option<&'a str>,
+    pub can_create_rooms: Option<bool>,
+    pub can_upload: Option<bool>,
+    pub can_download: Option<bool>,
+    pub can_manage_library: Option<bool>,
+    pub disabled: Option<bool>,
+    pub password_hash: Option<&'a str>,
+}
+
+/// Applies an admin's changes. Returns the new row, `None` if the user is gone.
+pub async fn update_admin(
+    db: &SqlitePool,
+    id: &str,
+    p: &AdminPatch<'_>,
+) -> sqlx::Result<Option<UserRow>> {
+    sqlx::query_as(
+        "UPDATE users SET display_name = COALESCE(?, display_name), role = COALESCE(?, role),
+             can_create_rooms = COALESCE(?, can_create_rooms),
+             can_upload = COALESCE(?, can_upload), can_download = COALESCE(?, can_download),
+             can_manage_library = COALESCE(?, can_manage_library),
+             disabled = COALESCE(?, disabled), password_hash = COALESCE(?, password_hash)
+         WHERE id = ? RETURNING *",
+    )
+    .bind(p.display_name)
+    .bind(p.role)
+    .bind(p.can_create_rooms)
+    .bind(p.can_upload)
+    .bind(p.can_download)
+    .bind(p.can_manage_library)
+    .bind(p.disabled)
+    .bind(p.password_hash)
+    .bind(id)
+    .fetch_optional(db)
+    .await
 }
 
 pub async fn touch_seen(db: &SqlitePool, id: &str, now: i64) -> sqlx::Result<()> {
@@ -232,4 +288,93 @@ pub fn pick_avatar_color() -> String {
     let mut b = [0u8; 1];
     crate::util::random_bytes(&mut b);
     PALETTE[b[0] as usize % PALETTE.len()].to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn setup() -> (tempfile::TempDir, SqlitePool, UserRow) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::connect(&dir.path().join("t.db")).await.unwrap();
+        let new = NewUser {
+            username: "sam",
+            display_name: "Sam",
+            password_hash: "old-hash",
+            role: "user",
+            caps: Caps {
+                create_rooms: true,
+                upload: true,
+                download: false,
+                manage_library: false,
+            },
+            avatar_color: "#123456",
+        };
+        let user = insert(&db, "u1", &new, 1).await.unwrap();
+        (dir, db, user)
+    }
+
+    #[tokio::test]
+    async fn stale_profile_update_keeps_admin_changes() {
+        let (_dir, db, stale) = setup().await;
+        // The user's request read the row (`stale`), then an admin disables the account,
+        // demotes a flag and resets the password; then the user's update lands.
+        let admin = AdminPatch {
+            disabled: Some(true),
+            can_upload: Some(false),
+            password_hash: Some("reset-hash"),
+            ..Default::default()
+        };
+        let after_admin = update_admin(&db, &stale.id, &admin).await.unwrap().unwrap();
+        assert!(after_admin.disabled);
+        assert_eq!(after_admin.display_name, "Sam");
+        let u = update_profile(&db, &stale.id, Some("Sammy"), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(u.display_name, "Sammy");
+        assert_eq!(u.avatar_color, "#123456");
+        assert!(u.disabled, "a stale profile write re-enabled the account");
+        assert!(!u.can_upload);
+        assert!(u.can_create_rooms);
+        assert_eq!(u.password_hash, "reset-hash");
+
+        // A password change verified against the stale hash does not overwrite the reset.
+        assert!(
+            !replace_password(&db, &stale.id, &stale.password_hash, "mine")
+                .await
+                .unwrap()
+        );
+        assert!(
+            replace_password(&db, &stale.id, "reset-hash", "mine")
+                .await
+                .unwrap()
+        );
+        let u = get(&db, &stale.id).await.unwrap().unwrap();
+        assert_eq!((u.password_hash.as_str(), u.disabled), ("mine", true));
+
+        // An admin patch only writes the fields it carries.
+        let u = update_admin(
+            &db,
+            &stale.id,
+            &AdminPatch {
+                role: Some("admin"),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (u.role.as_str(), u.display_name.as_str()),
+            ("admin", "Sammy")
+        );
+        assert!(u.disabled);
+        assert!(
+            update_profile(&db, "nobody", Some("x"), None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
 }

@@ -17,6 +17,9 @@ pub struct Config {
     pub session_days: i64,
     pub max_upload_mb: u64,
     pub max_download_mb: u64,
+    /// `MATINEE_MIN_FREE_MB`: free space uploads and downloads must leave on the data
+    /// disk. Unset: 1 GiB or 1 % of the disk, whichever is smaller.
+    pub min_free_mb: Option<u64>,
     pub download_concurrency: usize,
     pub process_concurrency: usize,
     pub allow_private_downloads: bool,
@@ -79,6 +82,10 @@ impl Config {
             session_days,
             max_upload_mb: parse_num("MATINEE_MAX_UPLOAD_MB", 20480)?,
             max_download_mb: parse_num("MATINEE_MAX_DOWNLOAD_MB", 20480)?,
+            min_free_mb: match var("MATINEE_MIN_FREE_MB") {
+                Some(_) => Some(parse_num("MATINEE_MIN_FREE_MB", 0)?),
+                None => None,
+            },
             download_concurrency: parse_num("MATINEE_DOWNLOAD_CONCURRENCY", 2)?.max(1) as usize,
             process_concurrency: parse_num("MATINEE_PROCESS_CONCURRENCY", 1)?.max(1) as usize,
             allow_private_downloads: parse_bool("MATINEE_ALLOW_PRIVATE_DOWNLOADS")?,
@@ -119,6 +126,14 @@ impl Config {
     pub fn max_upload_bytes(&self) -> u64 {
         self.max_upload_mb.saturating_mul(1024 * 1024)
     }
+
+    /// Bytes that must stay free on a disk of `total` bytes (see `min_free_mb`).
+    pub fn min_free_bytes(&self, total: u64) -> u64 {
+        match self.min_free_mb {
+            Some(mb) => mb.saturating_mul(1024 * 1024),
+            None => (total / 100).min(1024 * 1024 * 1024),
+        }
+    }
 }
 
 /// Normalises a URL to its origin, e.g. `https://Watch.example.com/x` → `https://watch.example.com`.
@@ -154,6 +169,16 @@ mod tests {
         assert_eq!(c.ytdlp_bin, "yt-dlp");
         assert_eq!(c.ffprobe_bin, "ffprobe");
         assert_eq!(c.max_upload_bytes(), 20480 * 1024 * 1024);
+        assert_eq!(c.min_free_mb, None);
+        // 1 % of the disk, at most 1 GiB.
+        assert_eq!(c.min_free_bytes(50 * 1024 * 1024 * 1024), 512 * 1024 * 1024);
+        assert_eq!(
+            c.min_free_bytes(500 * 1024 * 1024 * 1024),
+            1024 * 1024 * 1024
+        );
+        let c = cfg(&[("MATINEE_MIN_FREE_MB", "5")]).unwrap();
+        assert_eq!(c.min_free_bytes(u64::MAX), 5 * 1024 * 1024);
+        assert!(cfg(&[("MATINEE_MIN_FREE_MB", "lots")]).is_err());
     }
 
     #[test]

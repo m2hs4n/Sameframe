@@ -363,7 +363,8 @@ export type RoomMeta = { id: string; name: string; ownerId: string; settings: Ro
 
 export type PlaybackCause = 'play' | 'pause' | 'seek' | 'rate' | 'media' | 'ended' | 'stop';
 
-export type KickReason = 'kick' | 'ban' | 'room_deleted' | 'account_disabled' | 'signed_out';
+export type KickReason =
+	'kick' | 'ban' | 'room_deleted' | 'account_disabled' | 'signed_out' | 'too_many_connections';
 
 export type WsErrorCode =
 	'forbidden' | 'bad_request' | 'rate_limited' | 'not_found' | 'unsupported';

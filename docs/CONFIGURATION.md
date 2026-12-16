@@ -30,6 +30,7 @@ Read by the `matinee-server` binary (`server/src/config.rs`).
 | `MATINEE_SESSION_DAYS` | `30` | `30` | Session lifetime in days (sliding; clamped to 1–3650). |
 | `MATINEE_MAX_UPLOAD_MB` | `20480` | `20480` | Maximum size of one uploaded file, MiB. Uploads are also refused when the disk lacks the space. |
 | `MATINEE_MAX_DOWNLOAD_MB` | `20480` | `20480` | Maximum size of one server-side download, MiB (passed to yt-dlp as `--max-filesize`). |
+| `MATINEE_MIN_FREE_MB` | *(auto)* | *(auto)* | Free disk space always kept in reserve, MiB. Uploads and downloads are refused or stopped below it. Default: 1024 or 1 % of the disk, whichever is smaller. |
 | `MATINEE_DOWNLOAD_CONCURRENCY` | `2` | `2` | Download jobs running at the same time (minimum 1). |
 | `MATINEE_PROCESS_CONCURRENCY` | `1` | `1` | ffmpeg jobs (probe, remux, fast-start, thumbnails, conversions) at the same time (minimum 1). Raise it on machines with many cores if conversions queue up. |
 | `MATINEE_ALLOW_PRIVATE_DOWNLOADS` | `false` | `false` | Allow server-side downloads from hosts that resolve to loopback, private or link-local addresses. Off by default so users cannot make the server fetch from your internal network. |

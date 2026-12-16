@@ -619,6 +619,76 @@ async fn mp4_gets_faststart_and_audio_is_audio() {
     assert!(v["ffmpegVersion"].is_string());
 }
 
+/// An HLS playlist whose only segment is `segment`.
+fn playlist(segment: &str) -> Vec<u8> {
+    format!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n\
+         #EXTINF:2.0,\n{segment}\n#EXT-X-ENDLIST\n"
+    )
+    .into_bytes()
+}
+
+#[tokio::test]
+async fn crafted_playlists_reach_neither_network_nor_local_files() {
+    if !media_tests_enabled("crafted_playlists_reach_neither_network_nor_local_files") {
+        return;
+    }
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // A listener on the server's own network that counts every connection attempt.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let accept = tokio::spawn(async move {
+        while let Ok((sock, _)) = listener.accept().await {
+            counter.fetch_add(1, Ordering::SeqCst);
+            drop(sock);
+        }
+    });
+    // A perfectly playable segment on the server's disk: reading it would make the upload
+    // `ready` with someone else's bytes.
+    let dir = tempfile::tempdir().unwrap();
+    let segment = media::ts(dir.path());
+
+    let app = common::spawn().await;
+    let (_admin, up, _, _) = users(&app).await;
+    let remote = playlist(&format!("http://127.0.0.1:{port}/x.ts"));
+    let local = playlist(segment.to_str().unwrap());
+    for (name, body) in [("remote.m3u8", remote), ("local.m3u8", local)] {
+        let f = upload(&up, name, &body, None).await;
+        let f = wait_processed(&up, f["id"].as_str().unwrap()).await;
+        assert_eq!(f["status"], "failed", "{name}: {f}");
+        assert_eq!(f["error"], "This is not a playable audio or video file.");
+    }
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "ffmpeg connected to the listener"
+    );
+
+    // The demuxer/protocol whitelist on its own, independent of the neutral blob name:
+    // even a file ffmpeg would treat as a playlist by its extension is refused.
+    let never = tokio_util::sync::CancellationToken::new();
+    for (name, body) in [
+        (
+            "remote.m3u8",
+            playlist(&format!("http://127.0.0.1:{port}/x.ts")),
+        ),
+        ("local.m3u8", playlist(segment.to_str().unwrap())),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        let probed = matinee_server::media::probe::probe("ffprobe", &path, &never).await;
+        assert!(probed.is_err(), "{name} was read as media");
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "ffprobe connected");
+    accept.abort();
+    // Failed blobs are removed; nothing was ever stored under the user's extension.
+    assert!(walk(&app.data.join("media")).is_empty());
+}
+
 #[tokio::test]
 async fn convert_transcodes_to_h264() {
     if !media_tests_enabled("convert_transcodes_to_h264") {
@@ -665,4 +735,100 @@ async fn convert_transcodes_to_h264() {
     assert_eq!(f["error"], Value::Null);
     // Exactly one blob remains.
     assert_eq!(walk(&app.data.join("media")).len(), 1);
+}
+
+#[tokio::test]
+async fn uploads_respect_disk_space_and_per_user_limits() {
+    let app = common::spawn_with_env(&[
+        ("MATINEE_MIN_FREE_MB", "0"),
+        ("MATINEE_MAX_UPLOAD_MB", "1000000000"),
+    ])
+    .await;
+    let (_admin, up, _, _) = users(&app).await;
+    let create = |size: u64| {
+        let up = &up;
+        async move {
+            up.post(
+                "/api/uploads",
+                json!({ "name": "big.mkv", "size": size, "folderId": null }),
+            )
+            .await
+        }
+    };
+
+    // Declared-but-unreceived bytes of open uploads are reserved.
+    let (free, _) = matinee_server::util::disk_space(&app.data).unwrap();
+    let part = free / 10 * 6;
+    let (s, v) = create(part).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let first = v["upload"]["id"].as_str().unwrap().to_owned();
+    let (s, v) = create(part).await;
+    assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE, "{v}");
+    assert_eq!(v["error"]["code"], "too_large");
+    up.delete(&format!("/api/uploads/{first}")).await;
+    let (s, v) = create(part).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    up.delete(&format!(
+        "/api/uploads/{}",
+        v["upload"]["id"].as_str().unwrap()
+    ))
+    .await;
+
+    // At most 20 unfinished uploads per user.
+    let mut ids = Vec::new();
+    for _ in 0..20 {
+        let (s, v) = create(10).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        ids.push(v["upload"]["id"].as_str().unwrap().to_owned());
+    }
+    let (s, v) = create(10).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{v}");
+    assert_eq!(v["error"]["code"], "rate_limited");
+    let tmp_files = std::fs::read_dir(app.data.join("tmp")).unwrap().count();
+    assert_eq!(tmp_files, 20, "a refused upload leaves no temp file");
+    up.delete(&format!("/api/uploads/{}", ids[0])).await;
+    assert_eq!(create(10).await.0, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn uploads_stop_at_the_free_space_floor() {
+    // A floor no disk can satisfy: nothing new is accepted.
+    let app = common::spawn_with_env(&[("MATINEE_MIN_FREE_MB", "1000000000000")]).await;
+    let admin = app.admin().await;
+    let (up, up_id) = app
+        .user(&admin, "uploader", json!({ "canUpload": true }))
+        .await;
+    let (s, v) = up
+        .post(
+            "/api/uploads",
+            json!({ "name": "a.mp4", "size": 10, "folderId": null }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE, "{v}");
+
+    // An upload opened before the disk filled up cannot write any further.
+    let db = matinee_server::db::connect(&app.data.join("matinee.db"))
+        .await
+        .unwrap();
+    let ok = matinee_server::db::uploads::insert(&db, "up1", &up_id, None, "a.mp4", 10, 1, 20)
+        .await
+        .unwrap();
+    assert!(ok);
+    db.close().await;
+    let (s, _, body) = up
+        .raw(
+            Method::PATCH,
+            "/api/uploads/up1?offset=0",
+            &[("content-type", "application/octet-stream")],
+            Some(vec![0u8; 10]),
+        )
+        .await;
+    assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE);
+    let err: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        err["error"]["message"],
+        "The server is running out of disk space."
+    );
+    let (_, v) = up.get("/api/uploads/up1").await;
+    assert_eq!(v["upload"]["received"], 0);
 }

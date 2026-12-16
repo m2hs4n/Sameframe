@@ -3,24 +3,24 @@
 //! writes to a sequential persistence task so the hot path never waits on IO.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::ws::Utf8Bytes;
 use serde_json::Number;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::protocol::{
-    CLOSE_GOING_AWAY, ClientFrame, ErrorCode, KickReason, Media, MediaSource, QueueMode,
-    RoomSettingsPatch, ServerMsg, UserRef,
+    CLOSE_GOING_AWAY, ClientFrame, ErrorCode, KickReason, Media, MediaSource, PermOverrides,
+    QueueMode, RoomSettings, RoomSettingsPatch, ServerMsg, UserRef,
 };
 use super::registry::{LiveInfo, NowPlaying, Registry};
 use super::state::{
-    CmdError, ConnId, Effect, JoinOutcome, MediaRequest, PersistOp, RoomInit, RoomState, Target,
-    UserBrief,
+    CmdError, ConnId, Effect, JoinOutcome, MediaRequest, PersistOp, RoomInit, RoomState,
+    StoredRole, Target, UserBrief,
 };
 use crate::db;
 use crate::media::{library_lookup, resolve};
@@ -146,9 +146,69 @@ struct ConnEntry {
     out: Outbox,
 }
 
-enum PersistJob {
-    Op(PersistOp),
-    Playback(String, i64),
+/// Room name, owner and settings to store.
+type RoomRecord = (String, String, RoomSettings);
+
+/// Writes waiting for the persistence task. Every entry is a full snapshot, so only the
+/// latest of each kind matters: a burst of changes (say, a hundred `queue.move`s) leaves
+/// at most one pending write per kind, however slow the database is.
+#[derive(Default)]
+struct Pending {
+    room: Option<RoomRecord>,
+    /// Latest membership row per user, in first-change order.
+    members: Vec<(String, StoredRole, PermOverrides, bool)>,
+    queue: Option<Vec<Media>>,
+    playback: Option<(String, i64)>,
+    /// The actor is gone: write what is left, then stop.
+    closed: bool,
+}
+
+impl Pending {
+    fn is_empty(&self) -> bool {
+        self.room.is_none()
+            && self.members.is_empty()
+            && self.queue.is_none()
+            && self.playback.is_none()
+    }
+
+    fn add(&mut self, op: PersistOp) {
+        match op {
+            PersistOp::Room {
+                name,
+                owner_id,
+                settings,
+            } => self.room = Some((name, owner_id, settings)),
+            PersistOp::Member {
+                user_id,
+                role,
+                overrides,
+                banned,
+            } => match self.members.iter_mut().find(|m| m.0 == user_id) {
+                Some(m) => *m = (user_id, role, overrides, banned),
+                None => self.members.push((user_id, role, overrides, banned)),
+            },
+            // Snapshotted by the actor once per batch (`Persister::queue`).
+            PersistOp::Queue => {}
+        }
+    }
+}
+
+/// The actor's side of the persistence slot. Dropping it lets the writer finish and stop.
+struct Persister {
+    shared: Arc<(Mutex<Pending>, Notify)>,
+}
+
+impl Persister {
+    fn update(&self, f: impl FnOnce(&mut Pending)) {
+        f(&mut self.shared.0.lock().expect("persist lock"));
+        self.shared.1.notify_one();
+    }
+}
+
+impl Drop for Persister {
+    fn drop(&mut self) {
+        self.update(|p| p.closed = true);
+    }
 }
 
 struct Actor {
@@ -158,7 +218,9 @@ struct Actor {
     live: Arc<LiveInfo>,
     me: mpsc::WeakSender<ActorMsg>,
     conns: HashMap<ConnId, ConnEntry>,
-    persist: mpsc::UnboundedSender<PersistJob>,
+    persist: Persister,
+    /// The queue changed since it was last handed to the persistence task.
+    queue_dirty: bool,
     /// `seq` of the last playback seen, to detect changes.
     seen_seq: u64,
     playback_dirty: bool,
@@ -175,7 +237,7 @@ pub fn spawn(
     generation: u64,
 ) -> mpsc::Sender<ActorMsg> {
     let (tx, rx) = mpsc::channel(MAILBOX);
-    let (ptx, prx) = mpsc::unbounded_channel();
+    let shared = Arc::new((Mutex::new(Pending::default()), Notify::new()));
     let room_id = init.id.clone();
     let state = RoomState::new(init);
     let now = util::now_ms();
@@ -187,7 +249,10 @@ pub fn spawn(
         live,
         me: tx.downgrade(),
         conns: HashMap::new(),
-        persist: ptx,
+        persist: Persister {
+            shared: shared.clone(),
+        },
+        queue_dirty: false,
         playback_dirty: false,
         last_flush: now,
         empty_since: Some(now),
@@ -196,7 +261,7 @@ pub fn spawn(
     actor.publish_live();
     registry
         .tasks()
-        .spawn(persist_loop(registry.db().clone(), room_id, prx));
+        .spawn(persist_loop(registry.db().clone(), room_id, shared));
     registry.tasks().spawn(actor.run(rx));
     tx
 }
@@ -416,9 +481,8 @@ impl Actor {
                     }
                 }
             }
-            Effect::Persist(op) => {
-                let _ = self.persist.send(PersistJob::Op(op));
-            }
+            Effect::Persist(PersistOp::Queue) => self.queue_dirty = true,
+            Effect::Persist(op) => self.persist.update(|p| p.add(op)),
             Effect::Resolve {
                 conn,
                 user,
@@ -458,6 +522,11 @@ impl Actor {
 
     /// Bookkeeping after every state change: live info, dirty playback, emptiness.
     fn after_change(&mut self, now: i64) {
+        if std::mem::take(&mut self.queue_dirty) {
+            // One snapshot per batch of effects; it replaces any still-pending one.
+            let queue = self.state.queue().to_vec();
+            self.persist.update(|p| p.queue = Some(queue));
+        }
         let seq = self.state.playback().seq;
         if seq != self.seen_seq {
             self.seen_seq = seq;
@@ -494,7 +563,7 @@ impl Actor {
         }
         let snapshot = self.state.resume_snapshot(now);
         let json = serde_json::to_string(&snapshot).expect("playback serializes");
-        let _ = self.persist.send(PersistJob::Playback(json, now));
+        self.persist.update(|p| p.playback = Some((json, now)));
         self.playback_dirty = false;
         self.last_flush = now;
     }
@@ -554,46 +623,148 @@ async fn resolve_media(
     }
 }
 
-/// Applies database writes for one room, strictly in order.
+/// Writes one room's pending snapshots, one batch at a time, until the actor is gone.
 async fn persist_loop(
     db: sqlx::SqlitePool,
     room_id: String,
-    mut rx: mpsc::UnboundedReceiver<PersistJob>,
+    shared: Arc<(Mutex<Pending>, Notify)>,
 ) {
-    while let Some(job) = rx.recv().await {
-        let res = match &job {
-            PersistJob::Playback(json, now) => {
-                db::rooms::save_playback(&db, &room_id, json, *now).await
+    loop {
+        let batch = {
+            let mut p = shared.0.lock().expect("persist lock");
+            if p.is_empty() && p.closed {
+                break;
             }
-            PersistJob::Op(PersistOp::Queue(items)) => {
-                db::rooms::save_queue(&db, &room_id, items).await
-            }
-            PersistJob::Op(PersistOp::Room {
-                name,
-                owner_id,
-                settings,
-            }) => db::rooms::update(&db, &room_id, name, owner_id, settings).await,
-            PersistJob::Op(PersistOp::Member {
-                user_id,
-                role,
-                overrides,
-                banned,
-            }) => {
-                db::rooms::upsert_member(
-                    &db,
-                    &room_id,
-                    user_id,
-                    *role,
-                    overrides,
-                    *banned,
-                    util::now_ms(),
-                )
-                .await
-            }
+            let closed = p.closed;
+            let batch = std::mem::take(&mut *p);
+            p.closed = closed;
+            batch
         };
-        if let Err(e) = res {
-            // Expected when the room or user was deleted concurrently.
-            tracing::debug!(room = %room_id, error = %e, "room write skipped");
+        if batch.is_empty() {
+            shared.1.notified().await;
+            continue;
         }
+        write_batch(&db, &room_id, batch).await;
+    }
+}
+
+async fn write_batch(db: &sqlx::SqlitePool, room_id: &str, batch: Pending) {
+    let mut results = Vec::new();
+    if let Some((name, owner_id, settings)) = &batch.room {
+        results.push(db::rooms::update(db, room_id, name, owner_id, settings).await);
+    }
+    for (user_id, role, overrides, banned) in &batch.members {
+        let now = util::now_ms();
+        let r = db::rooms::upsert_member(db, room_id, user_id, *role, overrides, *banned, now);
+        results.push(r.await);
+    }
+    if let Some(items) = &batch.queue {
+        results.push(db::rooms::save_queue(db, room_id, items).await);
+    }
+    if let Some((json, now)) = &batch.playback {
+        results.push(db::rooms::save_playback(db, room_id, json, *now).await);
+    }
+    for e in results.into_iter().filter_map(Result::err) {
+        // Expected when the room or user was deleted concurrently.
+        tracing::debug!(room = %room_id, error = %e, "room write skipped");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::users::{Caps, NewUser};
+    use crate::room::protocol::MediaKind;
+
+    fn item(n: usize) -> Media {
+        Media {
+            id: format!("m{n}"),
+            source: MediaSource::Direct,
+            kind: MediaKind::Video,
+            url: format!("https://x.example/{n}.mp4"),
+            ref_: None,
+            title: format!("Item {n}"),
+            thumbnail: None,
+            duration: None,
+            added_by: UserRef {
+                id: "u1".into(),
+                name: "Sam".into(),
+                avatar_color: "#ffffff".into(),
+            },
+            added_at: 1,
+        }
+    }
+
+    fn member(user: &str, banned: bool) -> PersistOp {
+        PersistOp::Member {
+            user_id: user.into(),
+            role: StoredRole::Member,
+            overrides: PermOverrides::default(),
+            banned,
+        }
+    }
+
+    #[test]
+    fn pending_writes_coalesce() {
+        let mut p = Pending::default();
+        assert!(p.is_empty());
+        for i in 0..100 {
+            p.add(PersistOp::Room {
+                name: format!("n{i}"),
+                owner_id: "u1".into(),
+                settings: RoomSettings::default(),
+            });
+            p.add(member("alice", i % 2 == 1));
+            p.add(member("bob", false));
+        }
+        assert_eq!(p.room.as_ref().unwrap().0, "n99");
+        let users: Vec<(&str, bool)> = p.members.iter().map(|m| (m.0.as_str(), m.3)).collect();
+        assert_eq!(users, [("alice", true), ("bob", false)]);
+    }
+
+    #[tokio::test]
+    async fn a_burst_leaves_one_pending_queue_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db::connect(&dir.path().join("t.db")).await.unwrap();
+        let user = NewUser {
+            username: "sam",
+            display_name: "Sam",
+            password_hash: "x",
+            role: "user",
+            caps: Caps {
+                create_rooms: true,
+                upload: false,
+                download: false,
+                manage_library: false,
+            },
+            avatar_color: "#ffffff",
+        };
+        db::users::insert(&db, "u1", &user, 1).await.unwrap();
+        db::rooms::insert(&db, "r1", "Room", "u1", &RoomSettings::default(), 1)
+            .await
+            .unwrap();
+
+        let shared = Arc::new((Mutex::new(Pending::default()), Notify::new()));
+        let persist = Persister {
+            shared: shared.clone(),
+        };
+        // The writer is not running yet (a slow database): 200 changes pile up as one.
+        let mut queue = Vec::new();
+        for i in 0..200 {
+            queue.push(item(i));
+            queue.rotate_left(1);
+            let snapshot = queue.clone();
+            persist.update(|p| p.queue = Some(snapshot));
+        }
+        assert_eq!(shared.0.lock().unwrap().queue.as_ref().unwrap().len(), 200);
+
+        let writer = tokio::spawn(persist_loop(db.clone(), "r1".into(), shared.clone()));
+        drop(persist);
+        tokio::time::timeout(Duration::from_secs(5), writer)
+            .await
+            .expect("writer stops once the actor is gone")
+            .unwrap();
+        let stored = db::rooms::queue(&db, "r1").await.unwrap();
+        assert_eq!(stored, queue);
     }
 }

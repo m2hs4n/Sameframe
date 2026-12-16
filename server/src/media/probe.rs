@@ -7,11 +7,33 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
+use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use crate::exec::{self, ExecError};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Demuxers ffmpeg/ffprobe may use on library media: the containers the pipeline plays or
+/// remuxes (ARCHITECTURE §8.2) plus the legacy ones kept for "Convert" (AVI, MPEG-TS, FLV,
+/// ASF/WMV). Playlist, network and multi-file demuxers (hls, dash, concat, sdp, rtsp,
+/// image2, …) are deliberately absent: a crafted upload must not make ffmpeg fetch URLs or
+/// read other local files.
+pub const INPUT_FORMATS: &str =
+    "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,mp3,flac,wav,aac,avi,mpegts,flv,asf";
+
+/// Adds `path` as the input of an ffmpeg/ffprobe command, restricted to local file IO and
+/// [`INPUT_FORMATS`]. Every invocation that reads user-provided media goes through this.
+pub fn add_input(cmd: &mut Command, path: &Path) {
+    cmd.args([
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        INPUT_FORMATS,
+        "-i",
+    ])
+    .arg(path);
+}
 
 // ---- ffprobe JSON ---------------------------------------------------------------------
 
@@ -65,9 +87,8 @@ pub async fn probe(
         "json",
         "-show_format",
         "-show_streams",
-        "-i",
-    ])
-    .arg(path);
+    ]);
+    add_input(&mut cmd, path);
     let out = exec::run(cmd, PROBE_TIMEOUT, cancel)
         .await
         .map_err(ProbeError::Tool)?;

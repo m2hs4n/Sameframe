@@ -175,7 +175,7 @@ async fn rewrite_mp4(
 ) -> Result<bool, Stop> {
     let tmp = storage::tmp_path(&state.config, &format!("proc-{id}.mp4"));
     let mut cmd = ffmpeg_cmd(state);
-    cmd.arg("-i").arg(src);
+    probe::add_input(&mut cmd, src);
     map_main_streams(&mut cmd, a);
     cmd.args(["-c", "copy", "-movflags", "+faststart", "-f", "mp4"])
         .arg(&tmp);
@@ -221,9 +221,8 @@ async fn thumbnail(
         if seek > 0.0 {
             cmd.arg("-ss").arg(format!("{seek:.3}"));
         }
-        cmd.arg("-i")
-            .arg(src)
-            .arg("-map")
+        probe::add_input(&mut cmd, src);
+        cmd.arg("-map")
             .arg(format!("0:{stream}"))
             .args(["-frames:v", "1", "-vf"])
             .arg(format!("scale='min({THUMB_WIDTH},iw)':-2"))
@@ -311,13 +310,27 @@ fn processed(
 
 async fn ingest(state: &AppState, row: &FileRow) -> Result<(), Stop> {
     let cfg = &state.config;
-    let src = storage::blob_path(cfg, &row.storage_path);
+    let mut src = storage::blob_path(cfg, &row.storage_path);
     let mut a = match analyze(state, &src).await? {
         Ok(a) => a,
         Err(reason) => return fail(state, row, reason).await,
     };
     let mut rel = row.storage_path.clone();
     let mut name = row.name.clone();
+
+    // Uploads arrive under a neutral `.bin` name; the blob's extension is chosen from what
+    // ffprobe found, never from the user's file name.
+    let named = storage::blob_rel(&row.id, a.extension());
+    if named != rel {
+        let dst = storage::blob_path(cfg, &named);
+        match tokio::fs::rename(&src, &dst).await {
+            Ok(()) => {
+                rel = named;
+                src = dst;
+            }
+            Err(e) => tracing::warn!(file = %row.id, error = %e, "could not rename blob"),
+        }
+    }
 
     if a.plan == Plan::Remux {
         let ext = if a.video.is_some() { "mp4" } else { "m4a" };
@@ -376,7 +389,7 @@ async fn convert(state: &AppState, row: &FileRow) -> Result<(), Stop> {
     let ext = if video { "mp4" } else { "m4a" };
     let tmp = storage::tmp_path(cfg, &format!("proc-{}.{ext}", row.id));
     let mut cmd = ffmpeg_cmd(state);
-    cmd.arg("-i").arg(&src);
+    probe::add_input(&mut cmd, &src);
     map_main_streams(&mut cmd, &a);
     if video {
         cmd.args([

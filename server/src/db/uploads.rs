@@ -21,6 +21,9 @@ pub async fn get(db: &SqlitePool, id: &str) -> sqlx::Result<Option<UploadRow>> {
         .await
 }
 
+/// Inserts an upload unless `user_id` already has `max_open` of them (atomically: SQLite
+/// serialises writes). Returns whether it was inserted.
+#[allow(clippy::too_many_arguments)]
 pub async fn insert(
     db: &SqlitePool,
     id: &str,
@@ -29,10 +32,12 @@ pub async fn insert(
     name: &str,
     size: i64,
     now: i64,
-) -> sqlx::Result<()> {
-    sqlx::query(
+    max_open: i64,
+) -> sqlx::Result<bool> {
+    let r = sqlx::query(
         "INSERT INTO uploads (id, user_id, folder_id, name, size, received, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+         SELECT ?1, ?2, ?3, ?4, ?5, 0, ?6, ?6
+         WHERE (SELECT COUNT(*) FROM uploads WHERE user_id = ?2) < ?7",
     )
     .bind(id)
     .bind(user_id)
@@ -40,10 +45,10 @@ pub async fn insert(
     .bind(name)
     .bind(size)
     .bind(now)
-    .bind(now)
+    .bind(max_open)
     .execute(db)
-    .await
-    .map(|_| ())
+    .await?;
+    Ok(r.rows_affected() > 0)
 }
 
 pub async fn set_received(db: &SqlitePool, id: &str, received: i64, now: i64) -> sqlx::Result<()> {
@@ -70,6 +75,15 @@ pub async fn delete_stale(db: &SqlitePool, before: i64) -> sqlx::Result<Vec<Stri
         .bind(before)
         .fetch_all(db)
         .await
+}
+
+/// Bytes declared by all open uploads but not received yet.
+pub async fn outstanding_bytes(db: &SqlitePool) -> sqlx::Result<u64> {
+    let n: i64 =
+        sqlx::query_scalar("SELECT COALESCE(SUM(MAX(size - received, 0)), 0) FROM uploads")
+            .fetch_one(db)
+            .await?;
+    Ok(n.max(0) as u64)
 }
 
 pub async fn all_ids(db: &SqlitePool) -> sqlx::Result<Vec<String>> {

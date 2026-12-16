@@ -16,7 +16,8 @@ pub(crate) const AUDIO_EXT: &[&str] = &[
 ];
 const VIDEO_EXT: &[&str] = &["mp4", "m4v", "webm", "mov", "ogv", "mkv"];
 const OEMBED_TIMEOUT: Duration = Duration::from_secs(3);
-const MAX_URL_LEN: usize = 4096;
+/// Longest accepted media link (raw, and after normalisation), in bytes.
+pub const MAX_URL_LEN: usize = 2048;
 
 /// What `POST /media/resolve` returns inside `media`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -50,6 +51,10 @@ pub fn classify(raw: &str) -> Result<Classified, InvalidUrl> {
         return Err(InvalidUrl("That link is too long."));
     }
     let url = Url::parse(raw).map_err(|_| InvalidUrl("That is not a valid link."))?;
+    // Normalisation (percent-encoding, punycode) can make a link longer.
+    if url.as_str().len() > MAX_URL_LEN {
+        return Err(InvalidUrl("That link is too long."));
+    }
     if !matches!(url.scheme(), "http" | "https") {
         return Err(InvalidUrl("Only http and https links are supported."));
     }
@@ -289,5 +294,18 @@ mod tests {
         ] {
             assert!(classify(u).is_err(), "{u}");
         }
+    }
+
+    #[test]
+    fn caps_link_length() {
+        let base = "https://x.example/";
+        let ok = format!("{base}{}", "a".repeat(MAX_URL_LEN - base.len()));
+        assert!(classify(&ok).is_ok());
+        let long = format!("{base}{}", "a".repeat(MAX_URL_LEN - base.len() + 1));
+        assert_eq!(classify(&long).unwrap_err().0, "That link is too long.");
+        // Short raw input that grows past the cap when percent-encoded.
+        let encoded = format!("{base}{}", "é".repeat(MAX_URL_LEN / 4));
+        assert!(encoded.len() <= MAX_URL_LEN);
+        assert!(classify(&encoded).is_err());
     }
 }

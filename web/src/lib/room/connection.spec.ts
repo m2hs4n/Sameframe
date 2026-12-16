@@ -69,6 +69,7 @@ describe('close-code policy', () => {
 		expect(mayReconnect(4001, null)).toBe(false);
 		expect(mayReconnect(4002, null)).toBe(false);
 		expect(mayReconnect(1000, 'kick')).toBe(false);
+		expect(mayReconnect(4001, 'too_many_connections')).toBe(false);
 	});
 	it('always reconnects after 1001, 1006, 1008, 1011', () => {
 		for (const c of [1001, 1006, 1008, 1011]) expect(mayReconnect(c, null)).toBe(true);

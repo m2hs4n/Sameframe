@@ -1,6 +1,6 @@
 //! `/auth/*`, `/invites/{code}` (PROTOCOL §2.2).
 
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::header::{SET_COOKIE, USER_AGENT};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
@@ -23,14 +23,27 @@ use crate::security::ClientIp;
 use crate::state::AppState;
 use crate::util;
 
+/// Request bodies of the credential endpoints are tiny; anything bigger is refused before
+/// it is buffered.
+pub const CREDENTIALS_BODY_LIMIT: usize = 8 * 1024;
+
 pub fn router() -> Router<AppState> {
+    let small = || DefaultBodyLimit::max(CREDENTIALS_BODY_LIMIT);
     Router::new()
-        .route("/auth/login", post(login))
+        .route("/auth/login", post(login).layer(small()))
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me).patch(update_me))
-        .route("/auth/password", post(change_password))
-        .route("/auth/register", post(register))
+        .route("/auth/password", post(change_password).layer(small()))
+        .route("/auth/register", post(register).layer(small()))
         .route("/invites/{code}", get(invite_valid))
+}
+
+fn wrong_credentials() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "unauthorized",
+        "Wrong username or password.",
+    )
 }
 
 fn user_json(u: &UserRow) -> Json<Value> {
@@ -55,28 +68,30 @@ async fn login(
 ) -> ApiResult<impl IntoResponse> {
     let now = util::now_ms();
     let username = req.username.trim();
-    if !state.login_limiter.allowed(&ip, username, now) {
+    // No account can have an invalid name: refuse it before it costs a limiter entry or
+    // an Argon2 run.
+    if validate_username(username).is_err() {
+        return Err(wrong_credentials());
+    }
+    let Some(attempt) = state.login_limiter.reserve(&ip, username, now) else {
         return Err(ApiError::rate_limited(
             "Too many sign-in attempts. Try again in a few minutes.",
         ));
-    }
+    };
     let user = db::users::by_username(&state.db, username).await?;
     let ok = password::verify(req.password, user.as_ref().map(|u| u.password_hash.clone())).await;
     let user = match user {
         Some(u) if ok => u,
         _ => {
-            state.login_limiter.record_failure(&ip, username, now);
-            return Err(ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "unauthorized",
-                "Wrong username or password.",
-            ));
+            attempt.failed();
+            return Err(wrong_credentials());
         }
     };
     if user.disabled {
+        attempt.release();
         return Err(ApiError::forbidden("This account has been disabled."));
     }
-    state.login_limiter.clear(&ip, username);
+    attempt.succeeded();
     let mut user = user;
     let cookie = session::start(&state, &user.id, user_agent(&headers)).await?;
     db::users::touch_seen(&state.db, &user.id, now).await?;
@@ -129,14 +144,21 @@ async fn update_me(
     auth: AuthUser,
     Body(req): Body<UpdateMe>,
 ) -> ApiResult<Json<Value>> {
-    let mut user = auth.user;
-    if let Some(n) = req.display_name {
-        user.display_name = validate_display_name(&n)?;
-    }
-    if let Some(c) = req.avatar_color {
-        user.avatar_color = validate_color(&c)?;
-    }
-    db::users::update(&state.db, &user).await?;
+    let display_name = req
+        .display_name
+        .map(|n| validate_display_name(&n))
+        .transpose()?;
+    let avatar_color = req.avatar_color.map(|c| validate_color(&c)).transpose()?;
+    // Only the profile columns: a stale snapshot must never write back role, flags or
+    // `disabled` that an admin changed meanwhile.
+    let user = db::users::update_profile(
+        &state.db,
+        &auth.user.id,
+        display_name.as_deref(),
+        avatar_color.as_deref(),
+    )
+    .await?
+    .ok_or_else(ApiError::unauthorized)?;
     state.rooms.user_updated(user.brief()).await;
     Ok(user_json(&user))
 }
@@ -153,16 +175,22 @@ async fn change_password(
     Body(req): Body<ChangePassword>,
 ) -> ApiResult<StatusCode> {
     validate_password(&req.new)?;
-    let mut user = auth.user;
-    if !password::verify(req.current, Some(user.password_hash.clone())).await {
-        return Err(ApiError::new(
+    let user = auth.user;
+    let wrong = || {
+        ApiError::new(
             StatusCode::BAD_REQUEST,
             "wrong_password",
             "Your current password is not correct.",
-        ));
+        )
+    };
+    if !password::verify(req.current, Some(user.password_hash.clone())).await {
+        return Err(wrong());
     }
-    user.password_hash = password::hash(req.new).await?;
-    db::users::update(&state.db, &user).await?;
+    let hash = password::hash(req.new).await?;
+    // Only if the hash we verified against is still current (an admin may have reset it).
+    if !db::users::replace_password(&state.db, &user.id, &user.password_hash, &hash).await? {
+        return Err(wrong());
+    }
     db::sessions::delete_for_user(&state.db, &user.id, Some(&auth.session)).await?;
     state
         .rooms

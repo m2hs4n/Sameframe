@@ -472,3 +472,53 @@ async fn refuses_private_addresses_and_missing_ytdlp() {
     let (_, v) = admin.get("/api/admin/stats").await;
     assert_eq!(v["ytdlpVersion"], Value::Null);
 }
+
+#[tokio::test]
+async fn refuses_downloads_below_the_free_space_floor() {
+    // A floor no disk can satisfy.
+    let app = common::spawn_with_env(&[
+        ("MATINEE_YTDLP_BIN", "/bin/true"),
+        ("MATINEE_MIN_FREE_MB", "1000000000000"),
+    ])
+    .await;
+    let admin = app.admin().await;
+    let (s, v) = admin
+        .post(
+            "/api/downloads",
+            json!({ "url": "https://8.8.8.8/video", "folderId": null }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE, "{v}");
+    assert_eq!(v["error"]["code"], "too_large");
+    assert_eq!(
+        v["error"]["message"],
+        "The server is running out of disk space."
+    );
+
+    // A job that got in earlier (here: written straight to the database) fails when the
+    // worker picks it up, before yt-dlp runs.
+    let me = admin.get("/api/auth/me").await.1["user"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let db = matinee_server::db::connect(&app.data.join("matinee.db"))
+        .await
+        .unwrap();
+    let job = matinee_server::db::downloads::NewDownload {
+        id: "job1",
+        url: "https://8.8.8.8/video",
+        folder_id: None,
+        quality: "720",
+        status: "held",
+        start_at: None,
+        created_by: &me,
+    };
+    matinee_server::db::downloads::insert(&db, &job, 1)
+        .await
+        .unwrap();
+    db.close().await;
+    let (s, v) = admin.post("/api/downloads/job1/start", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let d = wait_status(&admin, "job1", "failed").await;
+    assert_eq!(d["error"], "The server is running out of disk space.");
+}

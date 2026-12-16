@@ -122,6 +122,46 @@ async fn login_rate_limit() {
 }
 
 #[tokio::test]
+async fn login_limit_holds_under_a_concurrent_burst() {
+    let app = common::spawn().await;
+    let burst = (0..25).map(|_| {
+        let mut c = app.client();
+        async move { c.try_login("admin", "nope-nope").await.0 }
+    });
+    let statuses = futures_util::future::join_all(burst).await;
+    let count = |want| statuses.iter().filter(|s| **s == want).count();
+    assert_eq!(count(StatusCode::UNAUTHORIZED), 10, "{statuses:?}");
+    assert_eq!(count(StatusCode::TOO_MANY_REQUESTS), 15, "{statuses:?}");
+}
+
+#[tokio::test]
+async fn login_spraying_is_limited_per_ip() {
+    let app = common::spawn().await;
+    let mut c = app.client();
+    // Invalid usernames are refused like wrong passwords, without counting.
+    for bad in ["x", "has space", &"y".repeat(5000)] {
+        let (s, v) = c.try_login(bad, "nope-nope").await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "{bad}");
+        assert_eq!(v["error"]["message"], "Wrong username or password.");
+    }
+    // 30 failures across 30 usernames, then this client is slowed down for any name…
+    for i in 0..30 {
+        let (s, _) = c.try_login(&format!("user{i}"), "nope-nope").await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+    }
+    let (s, _) = c.try_login("admin", common::ADMIN_PASSWORD).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    // …while the account itself is not locked: the per-username window is per client,
+    // so another address could still sign in (covered by the limiter's unit tests).
+
+    // Oversized bodies are refused before they are parsed.
+    let big = json!({ "username": "admin", "password": "p".repeat(10_000) });
+    let (s, v) = c.post("/api/auth/login", big).await;
+    assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(v["error"]["code"], "too_large");
+}
+
+#[tokio::test]
 async fn change_password_revokes_other_sessions() {
     let app = common::spawn().await;
     let admin = app.admin().await;
@@ -502,6 +542,13 @@ async fn media_resolve() {
     assert_eq!(v["error"]["code"], "bad_request");
     let (s, _) = admin.post("/api/media/resolve", json!({ "nope": 1 })).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Links are capped at 2048 bytes.
+    let long = format!("https://x.example/{}.mp4", "a".repeat(2048));
+    let (s, v) = admin
+        .post("/api/media/resolve", json!({ "url": long }))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(v["error"]["message"], "That link is too long.");
     assert_eq!(
         app.client()
             .post("/api/media/resolve", json!({ "url": "https://x/a.mp4" }))

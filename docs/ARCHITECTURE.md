@@ -436,6 +436,20 @@ These are requirements, not suggestions.
 - All user text (names, chat, titles, file names) is rendered as text, never as HTML.
 - Uploads: size cap, type verified by `ffprobe`, stored under generated names.
 - External processes are spawned with argument vectors, with timeouts, never via a shell.
+  ffmpeg and ffprobe run with `-protocol_whitelist file` and a fixed demuxer whitelist, and
+  blobs are stored under server-chosen names, so a crafted upload (an HLS playlist, a
+  concat script) cannot make them fetch URLs or read other files.
+- Argon2 work is bounded by a global semaphore; login is rate limited per IP + username
+  and per IP; auth request bodies are capped at 8 KiB.
+- Disk guards: a free-space reserve, reservation of bytes owed by open uploads, a cap of
+  20 open uploads per user, and running downloads stopped when the reserve is crossed.
+- At most 8 WebSocket connections per user per room; queue persistence is coalesced.
+- Known limits: (1) the private-address check for downloads runs before yt-dlp starts and
+  cannot see redirects or manifest URLs it follows later — `canDownload` therefore means
+  "may make the server fetch URLs"; give it to trusted users, and isolate the container's
+  network if that matters. (2) Any room member's client may report that the current item
+  ended, or its duration while unknown, so a member can skip an item; accounts are
+  admin-created and owners can ban.
 - Per-connection WebSocket rate limits; message size cap 16 KB.
 - Runs as a non-root user in the container.
 
@@ -459,6 +473,7 @@ the Docker image's values; the bare binary defaults to `./data` and `./public`.
 | `MATINEE_MAX_DOWNLOAD_MB` | `20480` | per-download cap |
 | `MATINEE_DOWNLOAD_CONCURRENCY` | `2` | parallel yt-dlp jobs |
 | `MATINEE_PROCESS_CONCURRENCY` | `1` | parallel ffmpeg jobs |
+| `MATINEE_MIN_FREE_MB` | 1 GiB or 1 % of the disk | free space always kept in reserve |
 | `MATINEE_ALLOW_PRIVATE_DOWNLOADS` | `false` | allow downloads from private addresses |
 | `MATINEE_TRUST_PROXY` | `false` | read client IP from `X-Forwarded-For` |
 | `MATINEE_LOG` | `info` | log level |

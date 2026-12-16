@@ -15,28 +15,58 @@ const DNS_TIMEOUT: Duration = Duration::from_secs(5);
 pub const PRIVATE_REFUSED: &str = "Links to local or private network addresses are not allowed.";
 
 fn forbidden_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
+    let [a, b, c, _] = ip.octets();
     ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
         || ip.is_unspecified()
         || ip.is_broadcast()
         || ip.is_multicast()
+        || ip.is_documentation() // 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24
         || a == 0 // "this network"
         || (a == 100 && (64..128).contains(&b)) // carrier-grade NAT, 100.64.0.0/10
+        || (a == 192 && b == 0 && c == 0) // IETF protocol assignments, 192.0.0.0/24
+        || (a == 192 && b == 88 && c == 99) // 6to4 relay anycast, 192.88.99.0/24
+        || (a == 198 && (b & 0xfe) == 18) // benchmarking, 198.18.0.0/15
+        || a >= 240 // reserved, 240.0.0.0/4
+}
+
+/// The IPv4 address in the last 32 bits.
+fn low_v4(ip: Ipv6Addr) -> Ipv4Addr {
+    let o = ip.octets();
+    Ipv4Addr::new(o[12], o[13], o[14], o[15])
 }
 
 fn forbidden_v6(ip: Ipv6Addr) -> bool {
     if let Some(v4) = ip.to_ipv4_mapped() {
         return forbidden_v4(v4);
     }
-    let first = ip.segments()[0];
+    let s = ip.segments();
+    // Prefixes that carry an IPv4 address: judged by that address.
+    if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        // NAT64 well-known prefix, 64:ff9b::/96 (DNS64 maps public hosts here too).
+        return forbidden_v4(low_v4(ip));
+    }
+    if s[0] == 0x2002 {
+        // 6to4, 2002::/16: the IPv4 address follows the prefix.
+        let v4 = Ipv4Addr::new((s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8);
+        return forbidden_v4(v4);
+    }
+    if s[0] == 0x2001 && s[1] == 0 {
+        // Teredo, 2001::/32: the client's IPv4 address is stored inverted.
+        let o = (!u32::from(low_v4(ip))).to_be_bytes();
+        return forbidden_v4(Ipv4Addr::from(o));
+    }
     ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
-        || (first & 0xfe00) == 0xfc00 // unique local, fc00::/7
-        || (first & 0xffc0) == 0xfe80 // link-local, fe80::/10
-        || (first & 0xffc0) == 0xfec0 // site-local (deprecated), fec0::/10
+        || s[..6] == [0; 6] // IPv4-compatible (deprecated), ::/96
+        || s[..3] == [0x64, 0xff9b, 1] // local-use NAT64, 64:ff9b:1::/48
+        || s[..4] == [0x100, 0, 0, 0] // discard-only, 100::/64
+        || (s[0] == 0x2001 && s[1] == 0xdb8) // documentation, 2001:db8::/32
+        || (s[0] & 0xfe00) == 0xfc00 // unique local, fc00::/7
+        || (s[0] & 0xffc0) == 0xfe80 // link-local, fe80::/10
+        || (s[0] & 0xffc0) == 0xfec0 // site-local (deprecated), fec0::/10
 }
 
 /// Loopback, private, link-local, unspecified and similar non-public addresses.
@@ -117,6 +147,34 @@ mod tests {
             "ff02::1",
             "::ffff:127.0.0.1",
             "::ffff:10.0.0.1",
+            // Added ranges.
+            "192.0.0.1",
+            "192.0.2.10",
+            "198.51.100.1",
+            "203.0.113.7",
+            "198.18.0.1",
+            "198.19.255.255",
+            "240.0.0.1",
+            "250.1.2.3",
+            "192.88.99.1",
+            "100.127.255.255",
+            "fec0::1",
+            "fdff:ffff::1",
+            "febf::1",
+            "ff0e::1",
+            "2001:db8::1",
+            "100::1",
+            "::127.0.0.1",
+            "::10.0.0.1",
+            "::8.8.8.8",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b::c0a8:101",
+            "64:ff9b:1::8.8.8.8",
+            "2002:7f00:1::",
+            "2002:a00:1::1",
+            "2002:c0a8:101::1",
+            "2001:0:4136:e378:8000:63bf:80ff:fffe", // Teredo client 127.0.0.1
         ] {
             assert!(is_forbidden_ip(ip(s)), "{s}");
         }
@@ -129,6 +187,14 @@ mod tests {
             "2606:4700:4700::1111",
             "2001:4860:4860::8888",
             "::ffff:8.8.8.8",
+            "198.17.255.255",
+            "198.20.0.1",
+            "223.255.255.255",
+            "100.63.255.255",
+            "64:ff9b::808:808",
+            "2002:808:808::1",
+            "2001:0:4136:e378:8000:63bf:f7f7:f7f7", // Teredo client 8.8.8.8
+            "2001:db9::1",
         ] {
             assert!(!is_forbidden_ip(ip(s)), "{s}");
         }

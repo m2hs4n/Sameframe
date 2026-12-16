@@ -44,6 +44,16 @@ pub async fn ensure_parent(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Shown when an upload or download would eat into the free-space floor.
+pub const DISK_FULL: &str = "The server is running out of disk space.";
+
+/// Free bytes on `path`'s filesystem above the configured floor (`Config::min_free_bytes`);
+/// `None` if the filesystem cannot be queried.
+pub fn headroom(config: &Config, path: &Path) -> Option<u64> {
+    let (free, total) = crate::util::disk_space(path)?;
+    Some(free.saturating_sub(config.min_free_bytes(total)))
+}
+
 /// Removes a file, ignoring "not found"; other errors are logged.
 pub async fn remove_quietly(path: &Path) {
     match tokio::fs::remove_file(path).await {

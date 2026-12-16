@@ -13,10 +13,11 @@ use serde_json::Number;
 
 use super::protocol::{
     AssignableRole, CallInfo, ChatKind, ChatMessage, ClientCmd, ErrorCode, KickReason, Media,
-    Member, MemberStatus, PermOverrides, Perms, Playback, PlaybackCause, QueueMode, RoomBrief,
-    RoomRole, RoomSettings, RoomSettingsPatch, RtcLeftReason, RtcPeer, SelfInfo, ServerMsg,
-    SignalData, UserRef,
+    MediaSource, Member, MemberStatus, PermOverrides, Perms, Playback, PlaybackCause, QueueMode,
+    RoomBrief, RoomRole, RoomSettings, RoomSettingsPatch, RtcLeftReason, RtcPeer, SelfInfo,
+    ServerMsg, SignalData, UserRef,
 };
+use crate::media::resolve::YOUTUBE_PLACEHOLDER_TITLE;
 
 /// Lead-in for newly started media so every client can load before the clock hits 0.
 pub const START_LEAD_MS: i64 = 1500;
@@ -33,6 +34,8 @@ pub const QUEUE_CAP: usize = 500;
 pub const CHAT_HISTORY: usize = 100;
 pub const CHAT_MAX_CHARS: usize = 2000;
 pub const ROOM_NAME_MAX_CHARS: usize = 60;
+/// Longest title a player may report through `meta`.
+pub const MEDIA_TITLE_MAX_CHARS: usize = 200;
 pub const MIN_RATE: f64 = 0.25;
 pub const MAX_RATE: f64 = 3.0;
 /// How many recent `seq` bumps the stale-command rule remembers.
@@ -937,7 +940,11 @@ impl RoomState {
             }
             ClientCmd::Status { status } => Ok(self.set_status(&uid, status.into())),
             ClientCmd::Ended { media_id } => Ok(self.report_ended(now, &media_id)),
-            ClientCmd::Meta { media_id, duration } => self.report_meta(&media_id, duration),
+            ClientCmd::Meta {
+                media_id,
+                duration,
+                title,
+            } => self.report_meta(&media_id, duration, title.as_deref()),
             ClientCmd::QueueAdd { url, file_id, mode } => {
                 self.queue_add(conn, &uid, id.clone(), url, file_id, mode)
             }
@@ -1135,17 +1142,46 @@ impl RoomState {
         vec![self.playback_msg(None, PlaybackCause::Ended)]
     }
 
-    fn report_meta(&mut self, media_id: &str, duration: f64) -> CmdResult {
-        if !duration.is_finite() || duration <= 0.0 || duration > 1.0e7 {
+    /// `meta`: fills in what the player learned. A duration is taken only while unknown; a
+    /// title only for YouTube media still carrying the placeholder (oEmbed failed). Both
+    /// are first-report-wins and silently ignored otherwise, so stale clients are harmless.
+    fn report_meta(
+        &mut self,
+        media_id: &str,
+        duration: Option<f64>,
+        title: Option<&str>,
+    ) -> CmdResult {
+        if duration.is_none() && title.is_none() {
+            return Err(CmdError::bad_request("Nothing to report."));
+        }
+        if let Some(d) = duration
+            && (!d.is_finite() || d <= 0.0 || d > 1.0e7)
+        {
             return Err(CmdError::bad_request("Invalid duration."));
         }
         let Some(media) = self.playback.media.as_mut() else {
             return Ok(Vec::new());
         };
-        if media.id != media_id || media.duration.is_some() {
+        if media.id != media_id {
             return Ok(Vec::new());
         }
-        media.duration = Some(duration);
+        let mut changed = false;
+        if let Some(d) = duration
+            && media.duration.is_none()
+        {
+            media.duration = Some(d);
+            changed = true;
+        }
+        if media.source == MediaSource::Youtube
+            && media.title == YOUTUBE_PLACEHOLDER_TITLE
+            && let Some(t) = title.and_then(clean_title)
+        {
+            media.title = t;
+            changed = true;
+        }
+        if !changed {
+            return Ok(Vec::new());
+        }
         self.bump_seq(SeqOrigin::Neutral);
         Ok(vec![self.playback_msg(None, PlaybackCause::Media)])
     }
@@ -1729,6 +1765,32 @@ pub fn validate_room_name(name: &str) -> Result<String, &'static str> {
     } else {
         Ok(n.to_owned())
     }
+}
+
+/// Cleans a player-reported media title: every run of whitespace or control characters
+/// (newlines included) becomes one space, the ends are trimmed, and at most
+/// [`MEDIA_TITLE_MAX_CHARS`] characters are kept. `None` if nothing is left.
+fn clean_title(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut len = 0;
+    let mut gap = false;
+    for c in raw.chars() {
+        if c.is_whitespace() || c.is_control() {
+            gap = len > 0;
+            continue;
+        }
+        let need = 1 + usize::from(gap);
+        if len + need > MEDIA_TITLE_MAX_CHARS {
+            break;
+        }
+        if gap {
+            out.push(' ');
+            gap = false;
+        }
+        out.push(c);
+        len += need;
+    }
+    (len > 0).then_some(out)
 }
 
 #[derive(Debug, Clone, Copy)]

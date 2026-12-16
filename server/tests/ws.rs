@@ -793,3 +793,84 @@ async fn default_call_and_ice_servers_from_env() {
     assert_eq!(b2.recv_t("rtc.left").await["reason"], "forbidden");
     assert_eq!(a.recv_t("rtc.peer.gone").await["peerId"], joined["self"]);
 }
+
+#[tokio::test]
+async fn player_reported_title_replaces_youtube_placeholder() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (alice, alice_id) = app.user(&admin, "alice", json!({})).await;
+    let (bob, _) = app.user(&admin, "bob", json!({})).await;
+    let room = alice.create_room("Movie night").await;
+
+    // YouTube media whose oEmbed lookup failed, stored before the room is first loaded
+    // (no network needed).
+    let db = matinee_server::db::connect(&app.data.join("matinee.db"))
+        .await
+        .unwrap();
+    let playback = json!({
+        "media": {
+            "id": "yt1", "source": "youtube", "kind": "video",
+            "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "ref": "dQw4w9WgXcQ",
+            "title": "YouTube video",
+            "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            "duration": null,
+            "addedBy": { "id": alice_id, "name": "alice", "avatarColor": "#ffffff" },
+            "addedAt": 1
+        },
+        "playing": false, "position": 12.0, "rate": 1.0, "at": 1, "seq": 7
+    });
+    matinee_server::db::rooms::save_playback(&db, &room, &playback.to_string(), now_ms())
+        .await
+        .unwrap();
+
+    let (mut a, hello) = alice.ws(&room).await;
+    assert_eq!(hello["playback"]["media"]["title"], "YouTube video");
+    let (mut b, _) = bob.ws(&room).await;
+    let seq = hello["playback"]["seq"].as_u64().unwrap();
+
+    // Neither field → bad_request.
+    b.send(json!({ "t": "meta", "id": 1, "mediaId": "yt1" }))
+        .await;
+    let err = b.recv_t("error").await;
+    assert_eq!(err["code"], "bad_request");
+
+    b.send(json!({ "t": "meta", "mediaId": "yt1", "title": " Never Gonna\nGive You Up " }))
+        .await;
+    for ws in [&mut a, &mut b] {
+        let m = ws.recv_t("playback").await;
+        assert_eq!(m["cause"], "media");
+        assert_eq!(m["by"], Value::Null);
+        assert_eq!(m["playback"]["seq"], seq + 1);
+        assert_eq!(m["playback"]["position"], 12.0);
+        assert_eq!(m["playback"]["media"]["id"], "yt1");
+        assert_eq!(m["playback"]["media"]["title"], "Never Gonna Give You Up");
+    }
+    let (_, info) = alice.get(&format!("/api/rooms/{room}")).await;
+    assert_eq!(
+        info["room"]["nowPlaying"]["title"],
+        "Never Gonna Give You Up"
+    );
+
+    // First report wins: a second title is ignored without an error or broadcast.
+    a.send(json!({ "t": "meta", "mediaId": "yt1", "title": "Other" }))
+        .await;
+    let seen = a.barrier(2).await;
+    assert!(find(&seen, "playback").is_none(), "{seen:?}");
+    assert!(find(&seen, "error").is_none(), "{seen:?}");
+
+    // Everyone leaves: the title is in the persisted snapshot.
+    drop((a, b));
+    let mut stored = String::new();
+    for _ in 0..50 {
+        let row = matinee_server::db::rooms::get(&db, &room)
+            .await
+            .unwrap()
+            .unwrap();
+        stored = row.playback_snapshot().unwrap().media.unwrap().title;
+        if stored != "YouTube video" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(stored, "Never Gonna Give You Up");
+}

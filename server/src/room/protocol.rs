@@ -529,10 +529,12 @@ pub enum ClientCmd {
         media_id: String,
     },
     #[serde(rename = "meta")]
+    /// At least one of `duration` / `title` must be present.
     Meta {
         #[serde(rename = "mediaId")]
         media_id: String,
-        duration: f64,
+        duration: Option<f64>,
+        title: Option<String>,
     },
     #[serde(rename = "queue.add")]
     QueueAdd {

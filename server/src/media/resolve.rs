@@ -15,7 +15,10 @@ pub(crate) const AUDIO_EXT: &[&str] = &[
     "mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "wav", "weba",
 ];
 const VIDEO_EXT: &[&str] = &["mp4", "m4v", "webm", "mov", "ogv", "mkv"];
+/// Whole oEmbed exchange (connect, response and body); adding a link never waits longer.
 const OEMBED_TIMEOUT: Duration = Duration::from_secs(3);
+/// Title of YouTube media until a real one is known (oEmbed, or the player's `meta`).
+pub const YOUTUBE_PLACEHOLDER_TITLE: &str = "YouTube video";
 /// Longest accepted media link (raw, and after normalisation), in bytes.
 pub const MAX_URL_LEN: usize = 2048;
 
@@ -73,7 +76,7 @@ pub fn classify(raw: &str) -> Result<Classified, InvalidUrl> {
                 url: format!("https://www.youtube.com/watch?v={id}"),
                 thumbnail: Some(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")),
                 ref_: Some(id),
-                title: "YouTube video".into(),
+                title: YOUTUBE_PLACEHOLDER_TITLE.into(),
                 duration: None,
             },
             embeddable: true,
@@ -159,21 +162,18 @@ pub fn youtube_id(url: &Url) -> Option<String> {
 #[derive(Deserialize)]
 struct OEmbed {
     title: Option<String>,
-    thumbnail_url: Option<String>,
 }
 
-/// Classifies `raw` and, for YouTube, fills title/thumbnail from oEmbed (best effort).
+/// Classifies `raw` and, for YouTube, fills the title from oEmbed (best effort). The
+/// thumbnail never depends on oEmbed: it is always `i.ytimg.com/vi/<id>/hqdefault.jpg`,
+/// and a failed lookup leaves the placeholder title for the player to replace (`meta`).
 pub async fn resolve(http: &reqwest::Client, raw: &str) -> Result<Classified, InvalidUrl> {
     let mut c = classify(raw)?;
     if c.media.source == MediaSource::Youtube
         && let Some(meta) = youtube_oembed(http, &c.media.url).await
+        && let Some(t) = meta.title.filter(|t| !t.trim().is_empty())
     {
-        if let Some(t) = meta.title.filter(|t| !t.trim().is_empty()) {
-            c.media.title = t.trim().chars().take(300).collect();
-        }
-        if let Some(th) = meta.thumbnail_url.filter(|u| u.starts_with("https://")) {
-            c.media.thumbnail = Some(th);
-        }
+        c.media.title = t.trim().chars().take(300).collect();
     }
     Ok(c)
 }
@@ -294,6 +294,29 @@ mod tests {
         ] {
             assert!(classify(u).is_err(), "{u}");
         }
+    }
+
+    #[tokio::test]
+    async fn youtube_survives_failed_oembed() {
+        // Every request goes to a closed local port, so the lookup fails fast and offline.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let http = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap())
+            .build()
+            .unwrap();
+        let started = std::time::Instant::now();
+        let c = resolve(&http, "https://youtu.be/dQw4w9WgXcQ")
+            .await
+            .unwrap();
+        assert!(started.elapsed() <= OEMBED_TIMEOUT + Duration::from_secs(1));
+        assert_eq!(c.media.source, MediaSource::Youtube);
+        assert_eq!(c.media.title, YOUTUBE_PLACEHOLDER_TITLE);
+        assert_eq!(
+            c.media.thumbnail.as_deref(),
+            Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        );
+        assert!(OEMBED_TIMEOUT <= Duration::from_secs(4));
     }
 
     #[test]

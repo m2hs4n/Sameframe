@@ -640,7 +640,8 @@ fn meta_bumps_never_make_commands_stale() {
             BOB,
             ClientCmd::Meta {
                 media_id: "m1".into(),
-                duration: 600.0,
+                duration: Some(600.0),
+                title: None,
             },
         );
         assert_eq!(playbacks(&fx).len(), 1);
@@ -845,7 +846,8 @@ fn meta_sets_unknown_duration_once() {
         BOB,
         ClientCmd::Meta {
             media_id: "m1".into(),
-            duration: 90.0,
+            duration: Some(90.0),
+            title: None,
         },
     );
     let (p, by, cause) = &playbacks(&fx)[0];
@@ -864,7 +866,8 @@ fn meta_sets_unknown_duration_once() {
             BOB,
             ClientCmd::Meta {
                 media_id: "m1".into(),
-                duration: 91.0
+                duration: Some(91.0),
+                title: None
             }
         )
         .is_empty()
@@ -876,7 +879,8 @@ fn meta_sets_unknown_duration_once() {
             BOB,
             ClientCmd::Meta {
                 media_id: "zz".into(),
-                duration: 91.0
+                duration: Some(91.0),
+                title: None
             }
         )
         .is_empty()
@@ -887,10 +891,195 @@ fn meta_sets_unknown_duration_once() {
         BOB,
         ClientCmd::Meta {
             media_id: "m1".into(),
-            duration: -1.0,
+            duration: Some(-1.0),
+            title: None,
         },
     );
     assert_eq!(errors(&fx), vec![ErrorCode::BadRequest]);
+}
+
+fn yt(id: &str, title: &str) -> Media {
+    Media {
+        source: MediaSource::Youtube,
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".into(),
+        ref_: Some("dQw4w9WgXcQ".into()),
+        title: title.into(),
+        thumbnail: Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg".into()),
+        ..media(id, None)
+    }
+}
+
+fn meta(
+    r: &mut RoomState,
+    media_id: &str,
+    duration: Option<f64>,
+    title: Option<&str>,
+) -> Vec<Effect> {
+    cmd(
+        r,
+        T0 + 100,
+        BOB,
+        ClientCmd::Meta {
+            media_id: media_id.into(),
+            duration,
+            title: title.map(str::to_owned),
+        },
+    )
+}
+
+#[test]
+fn meta_title_replaces_youtube_placeholder_once() {
+    let mut r = room();
+    start(&mut r, T0, yt("m1", YOUTUBE_PLACEHOLDER_TITLE));
+    let before = r.playback().clone();
+    let fx = meta(&mut r, "m1", None, Some("  Never Gonna\nGive You Up  "));
+    let (p, by, cause) = &playbacks(&fx)[0];
+    assert_eq!((*cause, by.clone()), (PlaybackCause::Media, None));
+    assert_eq!(p.seq, before.seq + 1);
+    assert_eq!(
+        (p.position, p.at, p.playing),
+        (before.position, before.at, before.playing)
+    );
+    let m = p.media.as_ref().unwrap();
+    assert_eq!(
+        (m.id.as_str(), m.title.as_str()),
+        ("m1", "Never Gonna Give You Up")
+    );
+    assert_eq!(m.duration, None);
+    // The stored media (what is persisted and shown) carries it too.
+    assert_eq!(
+        r.resume_snapshot(T0).media.unwrap().title,
+        "Never Gonna Give You Up"
+    );
+    // First report wins.
+    assert!(meta(&mut r, "m1", None, Some("Something else")).is_empty());
+    assert_eq!(r.playback().seq, before.seq + 1);
+}
+
+#[test]
+fn meta_title_ignored_unless_current_youtube_placeholder() {
+    // Not YouTube, even with the placeholder text.
+    let mut r = room();
+    start(&mut r, T0, media("m1", None));
+    assert!(meta(&mut r, "m1", None, Some("Real")).is_empty());
+    let mut r = room();
+    let mut m = media("m1", None);
+    m.title = YOUTUBE_PLACEHOLDER_TITLE.into();
+    start(&mut r, T0, m);
+    assert!(meta(&mut r, "m1", None, Some("Real")).is_empty());
+    assert_eq!(
+        r.playback().media.as_ref().unwrap().title,
+        YOUTUBE_PLACEHOLDER_TITLE
+    );
+    // YouTube whose oEmbed title is already real.
+    let mut r = room();
+    start(&mut r, T0, yt("m1", "From oEmbed"));
+    assert!(meta(&mut r, "m1", None, Some("Real")).is_empty());
+    assert_eq!(r.playback().media.as_ref().unwrap().title, "From oEmbed");
+    // Not the current media (e.g. a queued item or a stale client).
+    let mut r = room();
+    start(&mut r, T0, yt("m1", YOUTUBE_PLACEHOLDER_TITLE));
+    assert!(meta(&mut r, "m2", None, Some("Real")).is_empty());
+    // Nothing playing.
+    let mut r = room();
+    assert!(meta(&mut r, "m1", None, Some("Real")).is_empty());
+    // Empty after cleaning → ignored, no error.
+    let mut r = room();
+    start(&mut r, T0, yt("m1", YOUTUBE_PLACEHOLDER_TITLE));
+    assert!(meta(&mut r, "m1", None, Some(" \n\t\u{0} ")).is_empty());
+    assert_eq!(
+        r.playback().media.as_ref().unwrap().title,
+        YOUTUBE_PLACEHOLDER_TITLE
+    );
+}
+
+#[test]
+fn meta_title_is_cleaned_and_truncated() {
+    assert_eq!(
+        clean_title("a\r\n\u{7}b\t\tc  d").as_deref(),
+        Some("a b c d")
+    );
+    assert_eq!(clean_title(" \n "), None);
+    assert_eq!(clean_title(""), None);
+    // 200 characters on a char boundary, multi-byte included.
+    let long = "é".repeat(150) + &"日本".repeat(100);
+    let t = clean_title(&long).unwrap();
+    assert_eq!(t.chars().count(), MEDIA_TITLE_MAX_CHARS);
+    assert_eq!(t, "é".repeat(150) + &"日本".repeat(25));
+    let emoji = "\u{1F600}".repeat(250);
+    assert_eq!(clean_title(&emoji).unwrap(), "\u{1F600}".repeat(200));
+    // A gap at the cut never leaves a trailing space.
+    let t = clean_title(&format!("{} b", "a".repeat(199))).unwrap();
+    assert_eq!(t, "a".repeat(199));
+    let t = clean_title(&format!("{} b", "a".repeat(198))).unwrap();
+    assert_eq!(t, format!("{} b", "a".repeat(198)));
+
+    let mut r = room();
+    start(&mut r, T0, yt("m1", YOUTUBE_PLACEHOLDER_TITLE));
+    let fx = meta(&mut r, "m1", None, Some(&"界".repeat(500)));
+    let title = playbacks(&fx)[0].0.media.clone().unwrap().title;
+    assert_eq!(title, "界".repeat(200));
+}
+
+#[test]
+fn meta_needs_duration_or_title() {
+    let mut r = room();
+    start(&mut r, T0, yt("m1", YOUTUBE_PLACEHOLDER_TITLE));
+    let seq = r.playback().seq;
+    assert_eq!(
+        errors(&meta(&mut r, "m1", None, None)),
+        vec![ErrorCode::BadRequest]
+    );
+    // Even for a media id that is not current.
+    assert_eq!(
+        errors(&meta(&mut r, "zz", None, None)),
+        vec![ErrorCode::BadRequest]
+    );
+    // An invalid duration refuses the whole message, title included.
+    let fx = meta(&mut r, "m1", Some(f64::NAN), Some("Real"));
+    assert_eq!(errors(&fx), vec![ErrorCode::BadRequest]);
+    assert_eq!(
+        r.playback().media.as_ref().unwrap().title,
+        YOUTUBE_PLACEHOLDER_TITLE
+    );
+    assert_eq!(r.playback().seq, seq);
+}
+
+#[test]
+fn meta_duration_only_and_both_fields() {
+    // Duration alone on YouTube media leaves the placeholder for a later title.
+    let mut r = room();
+    start(&mut r, T0, yt("m1", YOUTUBE_PLACEHOLDER_TITLE));
+    let seq = r.playback().seq;
+    let fx = meta(&mut r, "m1", Some(212.0), None);
+    let m = playbacks(&fx)[0].0.media.clone().unwrap();
+    assert_eq!(
+        (m.duration, m.title.as_str()),
+        (Some(212.0), YOUTUBE_PLACEHOLDER_TITLE)
+    );
+    let fx = meta(&mut r, "m1", Some(300.0), Some("Real"));
+    let m = playbacks(&fx)[0].0.media.clone().unwrap();
+    assert_eq!((m.duration, m.title.as_str()), (Some(212.0), "Real"));
+    assert_eq!(r.playback().seq, seq + 2);
+
+    // Both at once: one broadcast, one seq bump.
+    let mut r = room();
+    start(&mut r, T0, yt("m1", YOUTUBE_PLACEHOLDER_TITLE));
+    let seq = r.playback().seq;
+    let fx = meta(&mut r, "m1", Some(212.0), Some("Real"));
+    assert_eq!(playbacks(&fx).len(), 1);
+    let m = playbacks(&fx)[0].0.media.clone().unwrap();
+    assert_eq!((m.duration, m.title.as_str()), (Some(212.0), "Real"));
+    assert_eq!(r.playback().seq, seq + 1);
+    // Both already known → nothing.
+    assert!(meta(&mut r, "m1", Some(1.0), Some("Other")).is_empty());
+
+    // A title for non-YouTube media does not block its duration.
+    let mut r = room();
+    start(&mut r, T0, media("m1", None));
+    let fx = meta(&mut r, "m1", Some(90.0), Some("Ignored"));
+    let m = playbacks(&fx)[0].0.media.clone().unwrap();
+    assert_eq!((m.duration, m.title.as_str()), (Some(90.0), "Title m1"));
 }
 
 fn queue_url(r: &mut RoomState, now: i64, m: Media, mode: QueueMode) -> Vec<Effect> {

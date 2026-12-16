@@ -517,6 +517,13 @@ they watch.
   override like the others. Revoking it removes the person from the call at once; other
   clients also drop media from anyone the server does not list as a participant.
 - **One call session per user**: joining from a second tab or device moves the session.
+- **Lifecycle**: a failed ICE connection gets one automatic restart after 1.5 s, then the
+  tile offers "Try again". When the room socket reconnects, the client re-joins the call by
+  itself with the same microphone / camera state; after a page reload it never does —
+  joining always starts with a click. Turning the camera off stops the capture track (the
+  camera light goes out); muting only disables the microphone track.
+- **Client state**: device choices, join defaults, call volume and per-person volume / mute
+  live in `localStorage` (`matinee.call`); nothing about calls is stored on the server.
 - **Browsers** only expose camera and microphone to secure origins: calls need HTTPS (or
   `localhost`). On plain-http LAN addresses the UI explains this instead of failing.
 

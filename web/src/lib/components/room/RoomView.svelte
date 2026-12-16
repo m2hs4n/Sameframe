@@ -20,12 +20,17 @@
 	import ChatComposer from './ChatComposer.svelte';
 	import ChatPanel from './ChatPanel.svelte';
 	import LibraryPicker from './LibraryPicker.svelte';
+	import MemberConfirm from './MemberConfirm.svelte';
 	import { SOURCE_LABEL } from './MediaThumb.svelte';
 	import PeoplePanel from './PeoplePanel.svelte';
 	import QueuePanel from './QueuePanel.svelte';
+	import ReactionLayer from './ReactionLayer.svelte';
+	import ReactionPicker from './ReactionPicker.svelte';
 	import RoomGone from './RoomGone.svelte';
 	import RoomTopBar from './RoomTopBar.svelte';
 	import SettingsPanel from './SettingsPanel.svelte';
+	import CallBubbles from './call/CallBubbles.svelte';
+	import PeopleStrip from './call/PeopleStrip.svelte';
 
 	type Props = { id: string; onRejoin: () => void };
 	let { id, onRejoin }: Props = $props();
@@ -84,6 +89,8 @@
 	}
 
 	let overlayOpen = $state(false);
+	/** The control bar's reaction row is open: keep the bar up. */
+	let barPickerOpen = $state(false);
 
 	/* ---- tabs ------------------------------------------------------------------------ */
 
@@ -227,7 +234,17 @@
 		</div>
 
 		<section class="a-player relative min-h-0 min-w-0 bg-player" aria-label="Player">
-			<Player {store} onTheatre={toggleTheatre} />
+			<Player {store} onTheatre={toggleTheatre} holdControls={barPickerOpen}>
+				{#snippet overlay({ fullscreen, controlsVisible })}
+					<ReactionLayer {store} />
+					{#if fullscreen || layout === 'landscape' || (layout === 'desktop' && theatre)}
+						<CallBubbles {store} {controlsVisible} />
+					{/if}
+				{/snippet}
+				{#snippet barExtra()}
+					<ReactionPicker {store} onMedia onOpenChange={(o) => (barPickerOpen = o)} />
+				{/snippet}
+			</Player>
 			{#if layout === 'landscape'}
 				<!-- Both on the left so the chat overlay (right third) never covers them. -->
 				<div class="pointer-events-none absolute top-0 left-0 z-40 flex gap-1 p-2">
@@ -273,7 +290,15 @@
 			<AddMedia {store} variant="bar" onLibrary={openLibrary} />
 		</div>
 
-		<aside class="a-side flex min-h-0 min-w-0 flex-col bg-surface" aria-label="Room sidebar">
+		<aside
+			class="a-side [container-type:size] flex min-h-0 min-w-0 flex-col bg-surface"
+			aria-label="Room sidebar"
+		>
+			{#if layout === 'phone'}
+				<PeopleStrip {store} variant="phone" />
+			{:else if layout !== 'landscape'}
+				<PeopleStrip {store} variant="side" />
+			{/if}
 			<Tabs
 				bind:value={tab}
 				items={tabs}
@@ -354,6 +379,7 @@
 		</div>
 	</Modal>
 	<LibraryPicker bind:open={pickerOpen} busyRoom={!!store.playback.media} onPick={pickFile} />
+	<MemberConfirm {store} />
 {/if}
 
 <style>

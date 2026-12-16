@@ -151,7 +151,7 @@ async function newPage(
 					userId: 'u_admin',
 					role: 'owner',
 					isAdmin: true,
-					perms: { control: true, queue: true, chat: true }
+					perms: { control: true, queue: true, chat: true, call: true }
 				},
 				room: {
 					id,
@@ -163,6 +163,7 @@ async function newPage(
 						defaultControl: true,
 						defaultQueue: true,
 						defaultChat: true,
+						defaultCall: true,
 						autoplayNext: true
 					}
 				},

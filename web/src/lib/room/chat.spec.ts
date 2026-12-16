@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '../api/types';
 import { asUrl, groupChat, isMediaUrl, linkify } from './chat';
-import { canModerate, canManageRoles, canTransfer, effectivePerms, sortMembers } from './perms';
+import {
+	canModerate,
+	canManageRoles,
+	canTransfer,
+	effectivePerms,
+	overrideFor,
+	permDefault,
+	sortMembers
+} from './perms';
 
 const ava = { id: 'a', name: 'Ava', avatarColor: '#ff0000' };
 const sam = { id: 's', name: 'Sam', avatarColor: '#00ff00' };
@@ -81,23 +89,42 @@ describe('room permissions', () => {
 		defaultControl: true,
 		defaultQueue: false,
 		defaultChat: true,
+		defaultCall: false,
 		autoplayNext: true
 	};
-	const none = { control: null, queue: null, chat: null };
+	const none = { control: null, queue: null, chat: null, call: null };
 	it('privileged roles hold everything; members follow override ?? default', () => {
 		expect(
 			effectivePerms({ role: 'moderator', isAdmin: false, overrides: none }, settings)
 		).toEqual({
 			control: true,
 			queue: true,
-			chat: true
+			chat: true,
+			call: true
 		});
 		expect(
 			effectivePerms(
 				{ role: 'member', isAdmin: false, overrides: { ...none, control: false, queue: true } },
 				settings
 			)
-		).toEqual({ control: false, queue: true, chat: true });
+		).toEqual({ control: false, queue: true, chat: true, call: false });
+		expect(
+			effectivePerms(
+				{ role: 'member', isAdmin: false, overrides: { ...none, call: true } },
+				settings
+			).call
+		).toBe(true);
+	});
+
+	it('call follows the same override rules as the other permissions', () => {
+		expect(permDefault(settings, 'call')).toBe(false);
+		expect(permDefault(settings, 'chat')).toBe(true);
+		// Allowing what the default denies needs an explicit override…
+		expect(overrideFor(settings, 'call', true)).toBe(true);
+		// …and going back to the default clears it.
+		expect(overrideFor(settings, 'call', false)).toBeNull();
+		expect(overrideFor(settings, 'chat', false)).toBe(false);
+		expect(overrideFor({ ...settings, defaultCall: true }, 'call', true)).toBeNull();
 	});
 
 	const member = (id: string, role: 'owner' | 'moderator' | 'member', isAdmin = false) => ({
@@ -152,7 +179,7 @@ describe('room permissions', () => {
 			{ ...member('o', 'owner'), user: { id: 'o', name: 'Otto', avatarColor: '' } }
 		].map((m) => ({
 			...m,
-			perms: { control: true, queue: true, chat: true },
+			perms: { control: true, queue: true, chat: true, call: true },
 			overrides: none,
 			status: 'idle' as const,
 			connections: 1

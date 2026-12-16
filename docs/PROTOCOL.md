@@ -647,7 +647,9 @@ now). The WebSocket frame cap is 64 KB (SDP blobs); `rtc.signal.data` is capped 
   is `youtube` and its stored title is still the placeholder `"YouTube video"` (the oEmbed
   lookup failed); first report wins. It is broadcast like a duration update (`playback`,
   cause `"media"`, unchanged `media.id`). YouTube thumbnails never depend on oEmbed: they
-  are `https://i.ytimg.com/vi/<id>/hqdefault.jpg`.
+  are `https://i.ytimg.com/vi/<id>/hqdefault.jpg`. A `meta` with neither field → `error
+  bad_request`; an invalid `duration` rejects the whole message; a title that does not
+  qualify (or is empty after whitespace is collapsed) is ignored without an error.
 - Call state lives in memory only; it is never persisted. `member.perms` accepts `call` in
   `overrides`, `room.update` accepts `defaultCall`.
 - ICE servers: `MATINEE_ICE_SERVERS` (JSON, default one public STUN server) plus, when

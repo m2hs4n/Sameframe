@@ -25,6 +25,9 @@ export default defineConfig({
 			args: [
 				'--autoplay-policy=no-user-gesture-required',
 				'--mute-audio',
+				// Calls: a synthetic camera / microphone, granted without a prompt.
+				'--use-fake-device-for-media-stream',
+				'--use-fake-ui-for-media-stream',
 				'--disable-gpu',
 				'--disable-dev-shm-usage'
 			]

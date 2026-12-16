@@ -82,6 +82,7 @@ const settings = {
 	defaultControl: true,
 	defaultQueue: true,
 	defaultChat: true,
+	defaultCall: true,
 	autoplayNext: true
 };
 

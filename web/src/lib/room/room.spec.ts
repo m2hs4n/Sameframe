@@ -5,7 +5,7 @@ import { CONFIRM_MS, RoomStore } from './room.svelte';
 class FakeSocket {
 	static last: FakeSocket | null = null;
 	readyState = 0;
-	sent: { t: string; id?: number; position?: number }[] = [];
+	sent: { t: string; id?: number; position?: number; [k: string]: unknown }[] = [];
 	onopen: (() => void) | null = null;
 	onmessage: ((ev: { data: string }) => void) | null = null;
 	onclose: ((ev: { code: number; reason: string }) => void) | null = null;
@@ -54,10 +54,10 @@ const paused = (position: number, seq: number): Playback => ({
 	seq
 });
 
-function join() {
+function join(notice: (m: string) => void = () => {}) {
 	const store = new RoomStore('r1', {
 		url: 'ws://x/api/rooms/r1/ws',
-		notice: () => {},
+		notice,
 		WebSocketImpl: FakeSocket as unknown as typeof WebSocket
 	});
 	store.connect();
@@ -69,7 +69,7 @@ function join() {
 			userId: 'u1',
 			role: 'owner',
 			isAdmin: false,
-			perms: { control: true, queue: true, chat: true }
+			perms: { control: true, queue: true, chat: true, call: true }
 		},
 		room: {
 			id: 'r1',
@@ -82,6 +82,7 @@ function join() {
 		queue: [],
 		chat: [],
 		bans: [],
+		call: { peers: [], max: 8 },
 		now: 1_000_000
 	});
 	return { store, ws };
@@ -140,6 +141,75 @@ describe('RoomStore optimistic playback', () => {
 		expect(store.playback.position).toBe(100);
 		store.seek(100.6);
 		expect(ws.commands).toHaveLength(1);
+		store.destroy();
+	});
+});
+
+describe('RoomStore reactions, title reports and the call', () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	it('throttles reactions to the server limit and shows broadcasts for 2 s', () => {
+		const { store, ws } = join();
+		const sent = () => ws.sent.filter((m) => m.t === 'react');
+		for (let i = 0; i < 7; i++) store.react('🎉');
+		expect(sent()).toHaveLength(5);
+		vi.advanceTimersByTime(3000);
+		expect(store.react('👍')).toBe(true);
+		expect(store.react('nope')).toBe(false);
+		expect(sent()).toHaveLength(6);
+
+		ws.receive({ t: 'reaction', userId: 'u2', emoji: '🔥' });
+		expect(store.reactions).toMatchObject([{ userId: 'u2', emoji: '🔥' }]);
+		vi.advanceTimersByTime(2500);
+		expect(store.reactions).toEqual([]);
+		store.destroy();
+	});
+
+	it('reports a YouTube title once, only for the placeholder, and hides a refusal', () => {
+		const notices: string[] = [];
+		const { store, ws } = join((m) => notices.push(m));
+		const yt: Media = { ...media, id: 'y1', source: 'youtube', title: 'YouTube video' };
+		ws.receive({
+			t: 'playback',
+			playback: { ...paused(0, 6), media: yt },
+			by: null,
+			cause: 'media'
+		});
+		store.reportTitle('y1', '  Big Buck Bunny  ');
+		store.reportTitle('y1', 'Again');
+		const metas = ws.sent.filter((m) => m.t === 'meta');
+		expect(metas).toEqual([{ t: 'meta', mediaId: 'y1', title: 'Big Buck Bunny', id: metas[0].id }]);
+		// An older server answers with an error: not shown.
+		ws.receive({ t: 'error', code: 'bad_request', message: 'Invalid command', re: metas[0].id });
+		expect(notices).toEqual([]);
+		// A real title is never overwritten.
+		const named: Media = { ...yt, id: 'y2', title: 'Sintel' };
+		ws.receive({
+			t: 'playback',
+			playback: { ...paused(0, 7), media: named },
+			by: null,
+			cause: 'media'
+		});
+		store.reportTitle('y2', 'Other');
+		expect(ws.sent.filter((m) => m.t === 'meta')).toHaveLength(1);
+		store.destroy();
+	});
+
+	it('forwards the call roster from hello and rtc messages', () => {
+		const { store, ws } = join();
+		ws.receive({
+			t: 'rtc.peer',
+			peer: {
+				peerId: 'p1',
+				user: { id: 'u2', name: 'Bea', avatarColor: '#000000' },
+				audio: true,
+				video: false
+			}
+		});
+		expect(store.call.peers.map((p) => p.peerId)).toEqual(['p1']);
+		ws.receive({ t: 'rtc.peer.gone', peerId: 'p1' });
+		expect(store.call.peers).toEqual([]);
 		store.destroy();
 	});
 });

@@ -5,6 +5,8 @@
 - [Rooms](#rooms): creating, inviting, what can be played, the queue
 - [Moderating a room](#moderating-a-room): roles, permissions, kick and ban, settings
 - [The player](#the-player): sync, controls, keyboard shortcuts, phones
+- [Calls and reactions](#calls-and-reactions): talking and seeing each other while watching,
+  emoji reactions
 - [Library](#library): folders, uploads, conversion
 - [Downloads](#downloads): saving videos from links on the server, scheduling
 
@@ -71,8 +73,8 @@ conversions misbehave.
 ### Creating and sharing
 
 **Rooms → New room**: a name, whether it is shown on everyone's dashboard ("listed"),
-and what members may do by default: control playback, edit the queue, chat. You can change
-all of this later.
+and what members may do by default: control playback, edit the queue, chat, use mic and
+camera. You can change all of this later.
 
 Share the room by copying its link (the **Invite** button in the room copies it). Anyone
 with an account and the link can join, unless they are banned or the room is locked. The
@@ -118,7 +120,7 @@ A pasted media link in chat offers **Queue this** to people who may edit the que
 
 | | Owner | Moderator | Member |
 |---|---|---|---|
-| Control playback, edit queue, chat | always | always | room default or per-person setting |
+| Control playback, edit queue, chat, use mic and camera | always | always | room default or per-person setting |
 | Change member permissions, kick, ban, unban | yes | members only | — |
 | Make / remove moderators, transfer ownership | yes | — | — |
 | Rename, settings, lock, delete room | yes | — | — |
@@ -127,17 +129,18 @@ A global admin can do everything the owner can, in every room.
 
 ### Per-person permissions
 
-In the **People** tab, each person shows three small icons — player control, queue,
-chat. Click one (or use the `⋯` menu) to allow or forbid that person regardless of the
+In the **People** tab, each person shows four small icons — player control, queue,
+chat, mic and camera. Click one (or use the `⋯` menu) to allow or forbid that person regardless of the
 room defaults; choose the default again to make them follow the room setting. Examples:
 
 - A movie night where only you control the player: turn off **Members can control
   playback** in Settings; give one friend control from their `⋯` menu.
 - Someone spamming the chat: **Mute chat** on that person.
+- Someone with a noisy microphone: **Don't allow mic and camera** takes them out of the
+  call at once; they keep watching and chatting.
 
 People without control still watch in sync; their play/pause/seek controls are shown
-dimmed with a lock and an explanation. On YouTube, if they press pause in the YouTube
-player anyway, their player snaps back to the room.
+dimmed with a lock and an explanation.
 
 ### Kick, ban, lock
 
@@ -160,15 +163,28 @@ spot; you do not need to do anything. The pill at the top shows the state: **In 
 (with the latency to the server), **Syncing…**, or **Reconnecting…** (your video keeps
 playing meanwhile; the room state is restored when the connection is back).
 
-Local things are yours alone: volume and mute, fullscreen, picture-in-picture, and on
-YouTube the quality and captions.
+Local things are yours alone: volume and mute, fullscreen, picture-in-picture and
+captions. On YouTube the quality is chosen automatically for your connection, as on
+youtube.com.
 
 ### Controls
 
-Play/pause, seek bar (shows buffered ranges; the jump happens when you release), time,
-volume, speed (0.5×–2×, shared with the room), picture-in-picture and fullscreen. Click
-the video to play/pause, double-click for fullscreen. On touch screens tap to show the
-controls, double-tap the left or right side to jump 10 s.
+Every source — files, links, streams and YouTube — uses the same control bar: play/pause,
+seek bar (shows buffered ranges; the jump happens when you release), time, volume, speed
+(0.5×–2×, shared with the room), reactions, captions (when the video has them),
+picture-in-picture and fullscreen.
+
+A click or tap on the picture never pauses or seeks the room: it only shows or hides the
+controls. While the room is paused a large **play** button sits in the middle of the
+picture. Double-click for fullscreen. On touch screens double-tap the left or right third
+to jump 10 s, the middle to go fullscreen.
+
+On YouTube the **captions** button turns subtitles on in your browser's language when the
+video has them (otherwise the first available track); nobody else is affected.
+
+On an iPhone, where Safari has no real fullscreen for a page, fullscreen makes the player
+fill the window instead; leave it with the button again, `Esc`, or the browser's back
+gesture.
 
 ### Keyboard shortcuts
 
@@ -183,6 +199,7 @@ Active when the focus is not in a text field.
 | `m` | mute |
 | `f` | fullscreen |
 | `t` | theatre mode (hide the sidebar) |
+| `Esc` | leave fullscreen |
 
 ### Autoplay and phones
 
@@ -204,6 +221,72 @@ room.
   library files: ask the file's owner or an admin to **Convert** it).
 - A direct `http://` link on a site served over `https://` is blocked by the browser as
   mixed content. Use an `https://` link or download it to the library.
+
+## Calls and reactions
+
+### Joining a call
+
+Everyone in a room can talk and see each other while watching. The people strip at the
+top of the sidebar (on a phone: the row of round pictures under the player) shows who is
+in the room; people in the call get a tile, the others a small chip.
+
+Before joining choose how you enter with the **microphone** and **camera** buttons (by
+default the mic is on and the camera off), then press **Join call**. The browser asks once
+for permission to use them. Joining is always a click: after a reload or a new visit you
+are not put back in the call automatically. If the connection to the server drops for a
+moment you are, though: the strip shows **Reconnecting to call…** and you rejoin with the
+same mic and camera state.
+
+In the call:
+
+- **Microphone** / **camera** buttons turn them on and off at any time. With the camera
+  off your camera light goes out; others see your avatar.
+- **⋯** chooses the microphone, camera and speaker (the speaker only where the browser
+  can switch it) and sets the **call volume**: how loud the other
+  people are, separately from the film's volume. Choices are remembered on this device.
+- The red button leaves the call.
+- Click a person's tile for a bigger picture, **Volume for you** and **Mute for me** (only
+  you stop hearing them). Moderators find the person's permission and moderation actions
+  there too.
+- The person talking gets a green ring; a struck-out mic means they are muted.
+- The arrow next to the call buttons collapses the strip to a row of small avatars.
+
+The film always keeps its size and stays in sync; calls do not slow down playback. In
+fullscreen, in theatre mode and on a phone in landscape, the people in the call float as
+small round bubbles at the edge of the picture, with your mic and camera buttons; the
+**×** hides them. Sound from the call keeps playing when the strip is collapsed or hidden.
+
+**Tip:** use headphones. Otherwise the film coming out of your speakers goes into your
+microphone and everyone hears it twice, slightly out of step. Echo cancellation removes
+most of it, not all.
+
+### Limits and requirements
+
+- Up to **8 people** per call (everyone else in the room can still watch and chat). The
+  picture is kept small and light (about 640×360) so a call of 8 still works on home
+  connections; each person sends to every other person directly.
+- Calls need **HTTPS**: browsers only give a page access to the camera and microphone on a
+  secure address. On plain `http://` Matinee shows *Calls need HTTPS* instead of the join
+  button; `http://localhost` is the one exception browsers allow.
+- Mic and camera are subject to the room's permission (room default **Members can use mic
+  and camera** in Settings, or per person in the People tab). When it is taken away while
+  you are in the call you leave it at once, with a message; the join button explains why it
+  is disabled.
+- If your browser blocked the microphone or camera, Matinee says so: allow it in the site
+  settings (the icon left of the address) and press Join again. Other messages explain a
+  missing device or one used by another app; if only the camera fails you join with the
+  microphone alone.
+- When a person's tile says the connection failed, **Try again** reconnects. If it fails
+  for everyone behind a strict network (some offices, mobile networks), the server needs a
+  TURN relay — see the configuration docs.
+
+### Reactions
+
+The smiley button in the player's control bar and next to the chat field opens eight
+reactions (👍 ❤️ 😂 😮 😢 👏 🔥 🎉). A reaction floats over the picture for everyone for
+two seconds, with your avatar, and is not stored in the chat. You can send up to 5 every
+3 seconds. Reactions follow the chat permission: someone muted in chat cannot send them.
+With *reduce motion* set in the system, reactions fade in place instead of floating.
 
 ## Library
 

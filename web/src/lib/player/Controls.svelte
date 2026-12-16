@@ -14,6 +14,7 @@
 	import Volume1 from '@lucide/svelte/icons/volume-1';
 	import Volume2 from '@lucide/svelte/icons/volume-2';
 	import VolumeX from '@lucide/svelte/icons/volume-x';
+	import type { Snippet } from 'svelte';
 	import { Button, Menu, Slider, type MenuEntry } from '#lib/ui';
 	import { formatDuration } from '#lib/format.ts';
 
@@ -46,6 +47,8 @@
 		onPip: () => void;
 		/** Dragging / menu open — the parent keeps the bar visible meanwhile. */
 		busy?: boolean;
+		/** Extra buttons before captions / PiP / fullscreen (e.g. reactions). */
+		extra?: Snippet;
 	};
 
 	let {
@@ -71,7 +74,8 @@
 		onToggleMute,
 		onFullscreen,
 		onPip,
-		busy = $bindable(false)
+		busy = $bindable(false),
+		extra
 	}: Props = $props();
 
 	const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -244,6 +248,8 @@
 				{/snippet}
 			</Menu>
 		{/if}
+
+		{@render extra?.()}
 
 		{#if captions}
 			<Button

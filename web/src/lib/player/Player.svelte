@@ -10,7 +10,7 @@
 	 * touch double-tap seeking and Media Session (ARCHITECTURE §5.4). The YouTube iframe sits
 	 * under a transparent shield, inert and out of the tab order, so it never sees input.
 	 */
-	import { onMount, untrack } from 'svelte';
+	import { onMount, untrack, type Snippet } from 'svelte';
 	import Download from '@lucide/svelte/icons/download';
 	import Lock from '@lucide/svelte/icons/lock';
 	import Music from '@lucide/svelte/icons/music';
@@ -22,7 +22,7 @@
 	import { library, type Media } from '#lib/api';
 	import { Button, Spinner } from '#lib/ui';
 	import { session } from '#lib/session.svelte.ts';
-	import type { RoomStore } from '#lib/room/room.svelte.ts';
+	import { YOUTUBE_PLACEHOLDER_TITLE, type RoomStore } from '#lib/room/room.svelte.ts';
 	import { SyncDriver, type AutoplayState } from '#lib/room/driver.ts';
 	import type { SyncDecision } from '#lib/room/sync.ts';
 	import type { PlayerAdapter, PlayerError } from './adapter';
@@ -36,11 +36,23 @@
 		store: RoomStore;
 		/** `t` shortcut. */
 		onTheatre?: () => void;
-		/** Fill the whole area (landscape phone) instead of letterboxing a 16:9 box. */
+		/** Drawn over the picture (also in full screen): call bubbles, reactions. */
+		overlay?: Snippet<[{ fullscreen: boolean; controlsVisible: boolean }]>;
+		/** Extra control-bar buttons (reactions). */
+		barExtra?: Snippet;
+		/** Keep the control bar up (e.g. a popup of `barExtra` is open). */
+		holdControls?: boolean;
 		class?: string;
 	};
 
-	let { store, onTheatre, class: klass = '' }: Props = $props();
+	let {
+		store,
+		onTheatre,
+		overlay,
+		barExtra,
+		holdControls = false,
+		class: klass = ''
+	}: Props = $props();
 
 	const HIDE_AFTER_MS = 2500;
 	const SPINNER_AFTER_MS = 400;
@@ -72,7 +84,14 @@
 	let rates = $state<number[] | null>(null);
 	let captions = $state<{ on: boolean } | null>(null);
 
-	let fullscreen = $state(false);
+	/** The Fullscreen API has the player box. */
+	let nativeFs = $state(false);
+	/**
+	 * CSS "fill the window" fallback where the Fullscreen API can't take the player box (iPhone
+	 * Safari): fixed, inset 0, safe-area aware, page scroll locked; Esc / back / the button exit.
+	 */
+	let pseudoFs = $state(false);
+	const fullscreen = $derived(nativeFs || pseudoFs);
 	let pip = $state(false);
 	const pipSupported =
 		typeof document !== 'undefined' &&
@@ -195,7 +214,11 @@
 			seekBy: (d) => store.seekBy(d),
 			next: () => store.skip()
 		});
-		const onFs = () => (fullscreen = document.fullscreenElement === box);
+		const onFs = () => (nativeFs = !!box && document.fullscreenElement === box);
+		const onPop = () => {
+			if (pseudoFs) exitPseudoFs(true);
+		};
+		window.addEventListener('popstate', onPop);
 		document.addEventListener('fullscreenchange', onFs);
 		// Focus moving into the YouTube iframe blurs the window: take it back, so shortcuts keep
 		// working and the embed never acts on keys (it is inert and unfocusable anyway).
@@ -219,6 +242,8 @@
 			clearInterval(ui);
 			offSession();
 			document.removeEventListener('fullscreenchange', onFs);
+			window.removeEventListener('popstate', onPop);
+			if (pseudoFs) exitPseudoFs(true);
 			window.removeEventListener('blur', onWinBlur);
 			v.removeEventListener('enterpictureinpicture', onPipIn);
 			v.removeEventListener('leavepictureinpicture', onPipOut);
@@ -265,6 +290,10 @@
 		if (r?.join() !== rates?.join()) rates = r;
 		const c = a.captions?.() ?? null;
 		if (c?.on !== captions?.on) captions = c;
+		if (media.source === 'youtube' && media.title === YOUTUBE_PLACEHOLDER_TITLE) {
+			const t = a.title?.();
+			if (t) store.reportTitle(media.id, t);
+		}
 		const b = s.buffering || s.seeking || (!s.ready && !error);
 		if (b !== localBuffering) {
 			localBuffering = b;
@@ -392,18 +421,42 @@
 
 	async function toggleFullscreen() {
 		if (!box) return;
-		try {
-			if (document.fullscreenElement) await document.exitFullscreen();
-			else if (box.requestFullscreen) await box.requestFullscreen({ navigationUI: 'hide' });
-			else {
-				// iPhone Safari: only the video element can go full screen.
-				(
-					video as HTMLVideoElement & { webkitEnterFullscreen?: () => void }
-				)?.webkitEnterFullscreen?.();
-			}
-		} catch {
-			/* refused */
+		if (pseudoFs) return exitPseudoFs();
+		if (document.fullscreenElement) {
+			await document.exitFullscreen().catch(() => {});
+			return;
 		}
+		if (document.fullscreenEnabled && typeof box.requestFullscreen === 'function') {
+			try {
+				await box.requestFullscreen({ navigationUI: 'hide' });
+				return;
+			} catch {
+				/* refused: fill the window instead */
+			}
+		}
+		enterPseudoFs();
+	}
+
+	let savedOverflow = '';
+	function enterPseudoFs() {
+		pseudoFs = true;
+		savedOverflow = document.documentElement.style.overflow;
+		document.documentElement.style.overflow = 'hidden';
+		// The phone's back gesture leaves the mode instead of the room.
+		try {
+			history.pushState({ ...(history.state as object | null), matineeFill: true }, '');
+		} catch {
+			/* history unavailable */
+		}
+		poke();
+	}
+
+	function exitPseudoFs(fromHistory = false) {
+		if (!pseudoFs) return;
+		pseudoFs = false;
+		document.documentElement.style.overflow = savedOverflow;
+		if (!fromHistory && (history.state as { matineeFill?: boolean } | null)?.matineeFill)
+			history.back();
 	}
 
 	function setCaptions(on: boolean) {
@@ -428,6 +481,7 @@
 	const keepVisible = $derived(
 		!store.playback.playing ||
 			controlsBusy ||
+			holdControls ||
 			hoverControls ||
 			keyboardInBar ||
 			isAudio ||
@@ -547,6 +601,11 @@
 	}
 
 	function onKeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape' && pseudoFs && !document.querySelector('[role="dialog"]')) {
+			e.preventDefault();
+			exitPseudoFs();
+			return;
+		}
 		if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
 		// Leave keys alone while a dialog or menu is open.
 		if (document.querySelector('[role="dialog"], [role="menu"]')) return;
@@ -627,10 +686,14 @@
 
 <div
 	class={[
-		'[container-type:size] relative flex size-full flex-col items-center justify-center bg-player',
+		'[container-type:size] flex flex-col items-center justify-center bg-player',
+		pseudoFs
+			? 'fixed inset-0 z-[60] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]'
+			: 'relative size-full',
 		klass
 	]}
 	data-testid="player"
+	data-fill={pseudoFs || undefined}
 >
 	<div
 		bind:this={box}
@@ -834,6 +897,8 @@
 			{/key}
 		{/if}
 
+		{@render overlay?.({ fullscreen, controlsVisible: controlsVisible && !!media })}
+
 		<!-- The control bar (every source) -->
 		{#if media}
 			<div
@@ -878,6 +943,7 @@
 					onFullscreen={() => void toggleFullscreen()}
 					onPip={() => void togglePip()}
 					bind:busy={controlsBusy}
+					extra={barExtra}
 				/>
 			</div>
 		{/if}

@@ -409,7 +409,22 @@ and next to the chat field. A reaction floats up over the right side of the pict
 2 s with the sender's avatar, for everyone. No chat line. Disabled with a reason when
 `chat` is off; reduced-motion: fades in place.
 
-### 8.4 General
+### 8.4 As built
+
+- The header avatar stack is shown only in theatre mode; elsewhere the people strip
+  replaces it. Call bubbles appear in fullscreen, phone landscape and desktop theatre mode
+  and can be hidden.
+- Insecure origin, denied permission, missing or busy device: a status line with the
+  explanation takes the place of the Join button. If only the camera fails, the person
+  joins with the microphone and is told so.
+- Menus that would be cramped on a phone (devices, reactions, person panel) are popovers
+  on desktop and bottom sheets below `sm` (`Popover` primitive).
+- Touch targets in the call pill and reaction row are a fixed 44 px.
+- Where the browser cannot put the player in fullscreen (iPhone Safari), the fullscreen
+  button fills the window instead (safe-area aware; Esc, back or the button exits).
+- Reactions appear only from the server's broadcast, show for 2 s, at most 16 at once.
+
+### 8.5 General
 
 Take the freedom to improve any room interaction that feels clumsy once it is real, as
 long as the principles in §1 hold; explain such changes in the hand-over.

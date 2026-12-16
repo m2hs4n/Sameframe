@@ -62,6 +62,8 @@ export interface PlayerAdapter {
 	live(): boolean;
 	/** The playback rates this player can apply, ascending; null = any rate. */
 	rates(): number[] | null;
+	/** The media's title as the player learned it (YouTube), or null. */
+	title?(): string | null;
 	/** Captions this viewer can switch on and off (local), or null when there are none. */
 	captions?(): { on: boolean } | null;
 	setCaptions?(on: boolean): void;

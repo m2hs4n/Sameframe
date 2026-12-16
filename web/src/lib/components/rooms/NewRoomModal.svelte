@@ -16,6 +16,7 @@
 	let defaultControl = $state(true);
 	let defaultQueue = $state(true);
 	let defaultChat = $state(true);
+	let defaultCall = $state(true);
 	let touched = $state(false);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -25,7 +26,7 @@
 		if (open) {
 			name = '';
 			listed = false;
-			defaultControl = defaultQueue = defaultChat = true;
+			defaultControl = defaultQueue = defaultChat = defaultCall = true;
 			touched = false;
 			error = null;
 		}
@@ -42,7 +43,7 @@
 		try {
 			const room = await rooms.createRoom({
 				name: name.trim(),
-				settings: { listed, defaultControl, defaultQueue, defaultChat }
+				settings: { listed, defaultControl, defaultQueue, defaultChat, defaultCall }
 			});
 			open = false;
 			if (oncreated) oncreated(room);
@@ -87,6 +88,11 @@
 				description="Add, remove and reorder media."
 			/>
 			<Switch bind:checked={defaultChat} label="Chat" />
+			<Switch
+				bind:checked={defaultCall}
+				label="Use mic and camera"
+				description="Join the room’s voice and video call."
+			/>
 			<p class="mt-1 text-sm text-faint">You can change these for each person later.</p>
 		</fieldset>
 		{#if error}<p class="text-sm text-danger" role="alert">{error}</p>{/if}

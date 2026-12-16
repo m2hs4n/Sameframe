@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * Room top bar (DESIGN §6.1 / §6.3). Desktop & tablet: back · name · Invite · sync pill ·
-	 * avatar stack · theatre · account. Phone: back · name · sync dot · people count · ⋯.
+	 * theatre · account (the avatar stack only in theatre mode — otherwise the people strip
+	 * already shows everyone). Phone: back · name · sync dot · people count · ⋯.
 	 */
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Link2 from '@lucide/svelte/icons/link-2';
@@ -96,14 +97,17 @@
 	<div class="hidden items-center gap-2 md:flex">
 		<Button size="sm" icon={UserPlus} onclick={invite}>Invite</Button>
 		<SyncPill {store} />
-		<button
-			type="button"
-			class="inline-flex h-9 items-center rounded-full px-1 hover:bg-surface-2"
-			onclick={onPeople}
-			aria-label="People in this room: {users.length}"
-		>
-			<AvatarStack {users} max={3} size="sm" />
-		</button>
+		{#if theatre}
+			<!-- The people strip shows everyone; with the sidebar hidden this is the reminder. -->
+			<button
+				type="button"
+				class="inline-flex h-9 items-center rounded-full px-1 hover:bg-surface-2 max-lg:hidden"
+				onclick={onPeople}
+				aria-label="People in this room: {users.length}"
+			>
+				<AvatarStack {users} max={3} size="sm" />
+			</button>
+		{/if}
 		<Button
 			variant="ghost"
 			size="sm"

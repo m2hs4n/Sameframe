@@ -38,6 +38,8 @@ export type RoomSettings = {
 	defaultControl: boolean;
 	defaultQueue: boolean;
 	defaultChat: boolean;
+	/** microphone / camera */
+	defaultCall: boolean;
 	autoplayNext: boolean;
 };
 
@@ -93,7 +95,7 @@ export type Playback = {
 export type RoomRole = 'owner' | 'moderator' | 'member';
 
 /** Effective permissions. */
-export type Perms = { control: boolean; queue: boolean; chat: boolean };
+export type Perms = { control: boolean; queue: boolean; chat: boolean; call: boolean };
 
 export type PermName = keyof Perms;
 
@@ -102,6 +104,7 @@ export type PermOverrides = {
 	control: boolean | null;
 	queue: boolean | null;
 	chat: boolean | null;
+	call: boolean | null;
 };
 
 export type MemberStatus = 'idle' | 'ready' | 'buffering' | 'error';
@@ -119,6 +122,22 @@ export type Member = {
 	/** tabs/devices */
 	connections: number;
 };
+
+/** One participant of the room's call (PROTOCOL §5). */
+export type RtcPeer = {
+	/** opaque id of one call session (one per user) */
+	peerId: string;
+	user: UserRef;
+	/** microphone on */
+	audio: boolean;
+	/** camera on */
+	video: boolean;
+};
+
+export type IceServer = { urls: string | string[]; username?: string; credential?: string };
+
+/** The eight reactions the server accepts (PROTOCOL §5.1). */
+export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '👏', '🔥', '🎉'] as const;
 
 export type ChatMessage = {
 	id: string;
@@ -381,6 +400,8 @@ export type HelloMessage = {
 	chat: ChatMessage[];
 	/** only for owner/moderator/admin, else [] */
 	bans: UserRef[];
+	/** who is in the room's call right now (PROTOCOL §5) */
+	call: { peers: RtcPeer[]; max: number };
 	/** server epoch ms */
 	now: number;
 };
@@ -402,6 +423,31 @@ export type SelfMessage = { t: 'self'; self: SelfInfo };
 export type KickedMessage = { t: 'kicked'; reason: KickReason };
 export type ErrorMessage = { t: 'error'; code: WsErrorCode; message: string; re?: number };
 
+// §5.2 Calls and reactions
+export type RtcLeftReason = 'moved' | 'forbidden' | 'full';
+/** Opaque WebRTC signalling for one participant: `{ description }` or `{ candidate }`. */
+export type RtcSignalData = {
+	description?: { type: RTCSdpType; sdp?: string };
+	candidate?: RTCIceCandidateInit;
+};
+/** Answer to `rtc.join`, to the joining connection only. `peers` excludes yourself. */
+export type RtcJoinedMessage = {
+	t: 'rtc.joined';
+	self: string;
+	peers: RtcPeer[];
+	iceServers: IceServer[];
+};
+/** Joined or changed (also reaches the joiner). */
+export type RtcPeerMessage = { t: 'rtc.peer'; peer: RtcPeer };
+export type RtcPeerGoneMessage = { t: 'rtc.peer.gone'; peerId: string };
+export type RtcSignalMessage = { t: 'rtc.signal'; from: string; data: RtcSignalData };
+/** Your own call session ended without you asking. */
+export type RtcLeftMessage = { t: 'rtc.left'; reason: RtcLeftReason };
+export type ReactionMessage = { t: 'reaction'; userId: string; emoji: string };
+
+export type CallMessage =
+	RtcJoinedMessage | RtcPeerMessage | RtcPeerGoneMessage | RtcSignalMessage | RtcLeftMessage;
+
 export type ServerMessage =
 	| HelloMessage
 	| PongMessage
@@ -414,7 +460,9 @@ export type ServerMessage =
 	| ChatBroadcast
 	| SelfMessage
 	| KickedMessage
-	| ErrorMessage;
+	| ErrorMessage
+	| CallMessage
+	| ReactionMessage;
 
 // 3.2 Client → server
 export type QueueAddMode = 'now' | 'next' | 'last';
@@ -429,7 +477,7 @@ type ClientCommand =
 	// reports (any member)
 	| { t: 'status'; status: 'ready' | 'buffering' | 'error' }
 	| { t: 'ended'; mediaId: string }
-	| { t: 'meta'; mediaId: string; duration: number }
+	| { t: 'meta'; mediaId: string; duration?: number; title?: string }
 	// queue (needs perms.queue) — exactly one of url / fileId
 	| { t: 'queue.add'; url: string; fileId?: never; mode?: QueueAddMode }
 	| { t: 'queue.add'; fileId: string; url?: never; mode?: QueueAddMode }
@@ -448,7 +496,14 @@ type ClientCommand =
 	| { t: 'member.perms'; userId: string; overrides: Partial<PermOverrides> }
 	| { t: 'member.role'; userId: string; role: 'moderator' | 'member' }
 	| { t: 'room.transfer'; userId: string }
-	| { t: 'room.update'; name?: string; settings?: Partial<RoomSettings> };
+	| { t: 'room.update'; name?: string; settings?: Partial<RoomSettings> }
+	// calls (§5; rtc.join needs perms.call)
+	| { t: 'rtc.join'; audio: boolean; video: boolean }
+	| { t: 'rtc.leave' }
+	| { t: 'rtc.state'; audio: boolean; video: boolean }
+	| { t: 'rtc.signal'; to: string; data: RtcSignalData }
+	// reactions (needs perms.chat; max 5 per 3 s)
+	| { t: 'react'; emoji: string };
 
 /** Every command may carry `id`; it is echoed in `error.re`. */
 export type ClientMessage = ClientCommand & { id?: number };

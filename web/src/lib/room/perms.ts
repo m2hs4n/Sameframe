@@ -29,12 +29,36 @@ export function effectivePerms(
 	m: { role: RoomRole; isAdmin: boolean; overrides: PermOverrides },
 	settings: RoomSettings
 ): Perms {
-	if (isPrivileged(m)) return { control: true, queue: true, chat: true };
+	if (isPrivileged(m)) return { control: true, queue: true, chat: true, call: true };
 	return {
 		control: m.overrides.control ?? settings.defaultControl,
 		queue: m.overrides.queue ?? settings.defaultQueue,
-		chat: m.overrides.chat ?? settings.defaultChat
+		chat: m.overrides.chat ?? settings.defaultChat,
+		call: m.overrides.call ?? settings.defaultCall
 	};
+}
+
+/** The room default a permission falls back to when a member has no override. */
+export function permDefault(settings: RoomSettings | null | undefined, perm: PermName): boolean {
+	if (!settings) return true;
+	return {
+		control: settings.defaultControl,
+		queue: settings.defaultQueue,
+		chat: settings.defaultChat,
+		call: settings.defaultCall
+	}[perm];
+}
+
+/**
+ * The override to send so that `perm` becomes `allowed` for a member: `null` (follow the
+ * room default) when the default already gives that, otherwise the explicit value.
+ */
+export function overrideFor(
+	settings: RoomSettings | null | undefined,
+	perm: PermName,
+	allowed: boolean
+): boolean | null {
+	return allowed === permDefault(settings, perm) ? null : allowed;
 }
 
 /**
@@ -74,13 +98,15 @@ export function canManageRoles(
 export const LOCK_REASON: Record<PermName, string> = {
 	control: 'Only people with player control can do this',
 	queue: 'Only people who can edit the queue can do this',
-	chat: 'Chat is turned off for you in this room'
+	chat: 'Chat is turned off for you in this room',
+	call: 'Mic and camera are turned off for you in this room'
 };
 
 export const PERM_LABEL: Record<PermName, string> = {
 	control: 'Player control',
 	queue: 'Queue editing',
-	chat: 'Chat'
+	chat: 'Chat',
+	call: 'Mic and camera'
 };
 
 const ROLE_ORDER: Record<RoomRole, number> = { owner: 0, moderator: 1, member: 2 };

@@ -36,7 +36,7 @@ export interface YTPlayer {
 	isMuted(): boolean;
 	destroy(): void;
 	/** Undocumented but long-standing: `isLive` for live streams. */
-	getVideoData?(): { isLive?: boolean; video_id?: string };
+	getVideoData?(): { isLive?: boolean; video_id?: string; title?: string };
 	/** Module options (captions); undocumented beyond "captions". */
 	getOptions?(module?: string): string[];
 	getOption?(module: string, option: string): unknown;
@@ -346,6 +346,14 @@ export class YouTubeAdapter implements PlayerAdapter {
 		// Duration 0 once the video has started means a stream without an end.
 		const d = p.getDuration();
 		return !Number.isFinite(d) || (d === 0 && this.#lastState === S.PLAYING);
+	}
+
+	/** The video's title as the player knows it (empty until the video data loaded). */
+	title(): string | null {
+		const p = this.#player;
+		if (!p || !this.#ready) return null;
+		const t = p.getVideoData?.()?.title;
+		return typeof t === 'string' && t.trim() ? t.trim() : null;
 	}
 
 	rates(): number[] | null {

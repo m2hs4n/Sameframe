@@ -17,6 +17,11 @@
 		{ key: 'defaultControl', label: 'Members can control playback' },
 		{ key: 'defaultQueue', label: 'Members can edit the queue' },
 		{ key: 'defaultChat', label: 'Members can chat' },
+		{
+			key: 'defaultCall',
+			label: 'Members can use mic and camera',
+			description: 'Join the room’s voice and video call.'
+		},
 		{ key: 'autoplayNext', label: 'Play the next item automatically' },
 		{ key: 'listed', label: 'Show on everyone’s dashboard' },
 		{

@@ -1,8 +1,12 @@
 <script lang="ts">
-	/** Message field: Enter sends, Shift+Enter adds a line; disabled with a reason without `chat`. */
+	/**
+	 * Message field: Enter sends, Shift+Enter adds a line; disabled with a reason without `chat`.
+	 * The smiley next to it sends a reaction over the picture (DESIGN §8.3).
+	 */
 	import SendHorizontal from '@lucide/svelte/icons/send-horizontal';
 	import { Button, Textarea } from '#lib/ui';
 	import type { RoomStore } from '#lib/room/room.svelte.ts';
+	import ReactionPicker from './ReactionPicker.svelte';
 
 	type Props = { store: RoomStore; value: string; class?: string };
 	let { store, value = $bindable(''), class: klass = '' }: Props = $props();
@@ -43,6 +47,7 @@
 			}
 		}}
 	/>
+	<ReactionPicker {store} />
 	<Button
 		type="submit"
 		variant="primary"

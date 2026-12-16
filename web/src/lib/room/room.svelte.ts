@@ -8,6 +8,7 @@
  *   redundant commands silently (ARCHITECTURE §5.4 dedupe), so an optimistic change that no
  *   broadcast confirms within CONFIRM_MS is reverted to the last server state.
  */
+import { CallStore } from '../call/call.svelte';
 import { formatDuration } from '../format';
 import {
 	rooms as roomsApi,
@@ -29,7 +30,8 @@ import {
 } from '../api';
 import { ClockSync } from './clock';
 import { RoomConnection, type CloseInfo, type ConnectionState } from './connection';
-import { isOwnerLike, isPrivileged, LOCK_REASON } from './perms';
+import { isOwnerLike, isPrivileged, LOCK_REASON, permDefault } from './perms';
+import { isReaction, RateWindow, REACTION_SHOW_MS } from './reactions';
 import { targetPosition, type SyncState } from './sync';
 
 export type GoneReason = KickReason | 'locked' | 'not_found';
@@ -45,6 +47,14 @@ export type SyncInfo = {
 };
 
 export type NoticeHandler = (message: string, tone: 'error' | 'info') => void;
+
+/** A reaction floating over the picture (DESIGN §8.3). */
+export type FloatingReaction = { id: number; userId: string; emoji: string };
+
+/** The placeholder title the server stores when YouTube's oEmbed lookup failed. */
+export const YOUTUBE_PLACEHOLDER_TITLE = 'YouTube video';
+const TITLE_MAX = 200;
+const MAX_FLOATING = 16;
 
 const CHAT_LIMIT = 300;
 const STATUS_MIN_GAP_MS = 260; // ≤ 4 per second
@@ -63,10 +73,13 @@ const EMPTY_PLAYBACK: Playback = {
 };
 
 let eventId = 1;
+let reactionId = 1;
 
 export class RoomStore {
 	readonly id: string;
 	readonly clock = new ClockSync();
+	/** The room's voice / video call. */
+	readonly call: CallStore;
 
 	/** 'loading' until the first hello; 'gone' when kicked / banned / deleted / locked. */
 	phase = $state<'loading' | 'live' | 'gone'>('loading');
@@ -82,6 +95,9 @@ export class RoomStore {
 	queue = $state<Media[]>([]);
 	chat = $state<ChatMessage[]>([]);
 	bans = $state<UserRef[]>([]);
+
+	/** Reactions floating over the picture right now. */
+	reactions = $state<FloatingReaction[]>([]);
 
 	/** Latest "who did what" event for the player chip. */
 	event = $state<RoomEvent | null>(null);
@@ -104,7 +120,13 @@ export class RoomStore {
 	#statusSentAt = 0;
 	#wantedStatus: 'ready' | 'buffering' | 'error' | null = null;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
-	#reported = { ended: new Set<string>(), meta: new Set<string>() };
+	#reported = { ended: new Set<string>(), meta: new Set<string>(), title: new Set<string>() };
+	/** Commands whose `error` reply is not shown (best-effort reports). */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#quiet = new Set<number>();
+	#reactWindow = new RateWindow();
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#reactionTimers = new Set<ReturnType<typeof setTimeout>>();
 	#lastCheck = 0;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	#playbackListeners = new Set<() => void>();
@@ -115,6 +137,11 @@ export class RoomStore {
 	) {
 		this.id = id;
 		this.#notice = opts.notice;
+		this.call = new CallStore({
+			send: (cmd) => this.#conn.send(cmd),
+			notice: (message, tone) => this.#notice(message, tone),
+			selfUserId: () => this.self?.userId ?? null
+		});
 		this.#conn = new RoomConnection(
 			opts.url,
 			{
@@ -122,6 +149,7 @@ export class RoomStore {
 				state: (s) => {
 					this.connection = s;
 					if (s !== 'open') this.clock.stop();
+					this.call.connectionChanged(s);
 				},
 				open: () =>
 					this.clock.start((c) => {
@@ -143,6 +171,9 @@ export class RoomStore {
 	}
 
 	destroy() {
+		this.call.destroy();
+		for (const t of this.#reactionTimers) clearTimeout(t);
+		this.#reactionTimers.clear();
 		this.#conn.close();
 		this.clock.stop();
 		if (this.#statusTimer) clearTimeout(this.#statusTimer);
@@ -166,7 +197,7 @@ export class RoomStore {
 	/* ---------------------------------------------------------------------------------- */
 
 	get perms() {
-		return this.self?.perms ?? { control: false, queue: false, chat: false };
+		return this.self?.perms ?? { control: false, queue: false, chat: false, call: false };
 	}
 
 	can(p: PermName): boolean {
@@ -228,6 +259,8 @@ export class RoomStore {
 				// The server resets our status to idle on a new connection.
 				this.#lastStatus = null;
 				if (this.#wantedStatus) this.reportStatus(this.#wantedStatus);
+				this.#quiet.clear();
+				this.call.handle(m);
 				return;
 			case 'pong':
 				this.clock.onPong(m.c, m.s);
@@ -262,7 +295,19 @@ export class RoomStore {
 			case 'kicked':
 				this.#leave(m.reason);
 				return;
+			case 'rtc.joined':
+			case 'rtc.peer':
+			case 'rtc.peer.gone':
+			case 'rtc.signal':
+			case 'rtc.left':
+				this.call.handle(m);
+				return;
+			case 'reaction':
+				this.#onReaction(m.userId, m.emoji);
+				return;
 			case 'error':
+				if (m.re != null && this.#quiet.delete(m.re)) return;
+				if (this.call.handle(m)) return;
 				if (m.re != null && this.#pendingPlayback.has(m.re)) {
 					this.#clearPending();
 					this.#revert();
@@ -342,6 +387,18 @@ export class RoomStore {
 		this.gone = reason;
 		this.phase = 'gone';
 		this.clock.stop();
+		this.call.leave();
+	}
+
+	#onReaction(userId: string, emoji: string) {
+		const r: FloatingReaction = { id: reactionId++, userId, emoji };
+		const list = [...this.reactions, r];
+		this.reactions = list.length > MAX_FLOATING ? list.slice(-MAX_FLOATING) : list;
+		const t = setTimeout(() => {
+			this.#reactionTimers.delete(t);
+			this.reactions = this.reactions.filter((x) => x.id !== r.id);
+		}, REACTION_SHOW_MS + 250);
+		this.#reactionTimers.add(t);
 	}
 
 	async #onClose(info: CloseInfo) {
@@ -496,6 +553,41 @@ export class RoomStore {
 			this.#reported.meta.add(mediaId);
 	}
 
+	/**
+	 * The YouTube player learned the real title of a video whose oEmbed lookup failed: tell the
+	 * server once per media (PROTOCOL §5.3). An older server refuses the message; that error is
+	 * not shown.
+	 */
+	reportTitle(mediaId: string, title: string) {
+		const m = this.playback.media;
+		if (!m || m.id !== mediaId || m.source !== 'youtube') return;
+		if (m.title !== YOUTUBE_PLACEHOLDER_TITLE || this.#reported.title.has(mediaId)) return;
+		const t = title.trim().slice(0, TITLE_MAX);
+		if (!t || t === YOUTUBE_PLACEHOLDER_TITLE) return;
+		const id = this.#conn.send({ t: 'meta', mediaId, title: t });
+		if (id === null) return;
+		this.#reported.title.add(mediaId);
+		this.#quiet.add(id);
+	}
+
+	/* ---- reactions -------------------------------------------------------------------- */
+
+	/** Milliseconds until another reaction may be sent (client-side limit), 0 = now. */
+	reactionWait(): number {
+		return this.#reactWindow.waitMs();
+	}
+
+	/** Sends a reaction (needs `chat`); false when refused locally. */
+	react(emoji: string): boolean {
+		if (!isReaction(emoji)) return false;
+		if (!this.can('chat')) {
+			this.#notice(LOCK_REASON.chat, 'info');
+			return false;
+		}
+		if (!this.#reactWindow.tryHit()) return false;
+		return this.#send({ t: 'react', emoji }) !== null;
+	}
+
 	/* ---- queue ------------------------------------------------------------------------ */
 
 	#queueCmd(cmd: Parameters<RoomConnection['send']>[0]): boolean {
@@ -586,9 +678,10 @@ export class RoomStore {
 			if (m.role === 'member' && !m.isAdmin) {
 				const s = this.room.settings;
 				m.perms = {
-					control: o.control ?? s.defaultControl,
-					queue: o.queue ?? s.defaultQueue,
-					chat: o.chat ?? s.defaultChat
+					control: o.control ?? permDefault(s, 'control'),
+					queue: o.queue ?? permDefault(s, 'queue'),
+					chat: o.chat ?? permDefault(s, 'chat'),
+					call: o.call ?? permDefault(s, 'call')
 				};
 			}
 		}

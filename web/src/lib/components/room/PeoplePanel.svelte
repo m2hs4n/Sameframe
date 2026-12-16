@@ -1,41 +1,38 @@
 <script lang="ts">
 	/**
-	 * People tab (DESIGN §6.5): online members (owner → moderators → members), status dots,
-	 * clickable permission glyphs, a ⋯ menu with every moderation action, and the Banned list.
+	 * People tab (DESIGN §6.5, §8.2): online members (owner → moderators → members), status dots,
+	 * who is in the call, clickable permission glyphs (control / queue / chat / call), a ⋯ menu
+	 * with every moderation action, and the Banned list.
 	 */
-	import Ban from '@lucide/svelte/icons/ban';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Crown from '@lucide/svelte/icons/crown';
 	import Gamepad2 from '@lucide/svelte/icons/gamepad-2';
 	import ListPlus from '@lucide/svelte/icons/list-plus';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
-	import MessageSquareOff from '@lucide/svelte/icons/message-square-off';
+	import Mic from '@lucide/svelte/icons/mic';
+	import MicOff from '@lucide/svelte/icons/mic-off';
+	import Phone from '@lucide/svelte/icons/phone';
 	import Shield from '@lucide/svelte/icons/shield';
-	import ShieldOff from '@lucide/svelte/icons/shield-off';
-	import UserX from '@lucide/svelte/icons/user-x';
 	import type { LucideIcon } from '@lucide/svelte';
 	import type { Member, PermName } from '#lib/api';
-	import { Avatar, Badge, Button, ConfirmDialog, Menu, Tooltip, type MenuEntry } from '#lib/ui';
-	import {
-		canManageRoles,
-		canTransfer,
-		canModerate,
-		isPrivileged,
-		PERM_LABEL,
-		sortMembers
-	} from '#lib/room/perms.ts';
+	import { Avatar, Badge, Button, Menu, Tooltip } from '#lib/ui';
+	import { PERM_LABEL, sortMembers } from '#lib/room/perms.ts';
 	import type { RoomStore } from '#lib/room/room.svelte.ts';
+	import { canEditPerms, memberActions, togglePerm } from './member-actions.svelte';
 
 	type Props = { store: RoomStore; class?: string };
 	let { store, class: klass = '' }: Props = $props();
 
 	const members = $derived(sortMembers(store.members));
 	const me = $derived(store.self);
+	/** userId → their call session (mic state). */
+	const inCall = $derived(new Map(store.call.peers.map((p) => [p.user.id, p])));
 
 	const GLYPHS: { perm: PermName; icon: LucideIcon }[] = [
 		{ perm: 'control', icon: Gamepad2 },
 		{ perm: 'queue', icon: ListPlus },
-		{ perm: 'chat', icon: MessageSquare }
+		{ perm: 'chat', icon: MessageSquare },
+		{ perm: 'call', icon: Mic }
 	];
 
 	const STATUS: Record<Member['status'], { cls: string; label: string }> = {
@@ -44,75 +41,6 @@
 		error: { cls: 'bg-danger', label: 'Can’t play this media' },
 		idle: { cls: 'bg-faint/60', label: 'Idle' }
 	};
-
-	function toggle(m: Member, perm: PermName) {
-		const next = !m.perms[perm];
-		const s = store.room?.settings;
-		const def =
-			perm === 'control' ? s?.defaultControl : perm === 'queue' ? s?.defaultQueue : s?.defaultChat;
-		store.setPerms(m.user.id, { [perm]: next === def ? null : next });
-	}
-
-	let confirm = $state<{ kind: 'ban' | 'transfer'; member: Member } | null>(null);
-	let confirmOpen = $state(false);
-
-	function ask(kind: 'ban' | 'transfer', member: Member) {
-		confirm = { kind, member };
-		confirmOpen = true;
-	}
-
-	function menu(m: Member): MenuEntry[] {
-		if (!me) return [];
-		const out: MenuEntry[] = [];
-		const mod = canModerate(me, m);
-		const plain = !isPrivileged(m);
-		if (mod && plain) {
-			out.push(
-				{
-					label: m.perms.control ? 'Don’t allow player control' : 'Allow player control',
-					icon: Gamepad2,
-					onSelect: () => toggle(m, 'control')
-				},
-				{
-					label: m.perms.queue ? 'Don’t allow queue editing' : 'Allow queue editing',
-					icon: ListPlus,
-					onSelect: () => toggle(m, 'queue')
-				},
-				{
-					label: m.perms.chat ? 'Mute chat' : 'Allow chat',
-					icon: m.perms.chat ? MessageSquareOff : MessageSquare,
-					onSelect: () => toggle(m, 'chat')
-				}
-			);
-		}
-		if (canTransfer(me, m)) {
-			if (out.length) out.push({ separator: true });
-			if (canManageRoles(me, m)) {
-				out.push(
-					m.role === 'moderator'
-						? {
-								label: 'Remove moderator',
-								icon: ShieldOff,
-								onSelect: () => store.setRole(m.user.id, 'member')
-							}
-						: {
-								label: 'Make moderator',
-								icon: Shield,
-								onSelect: () => store.setRole(m.user.id, 'moderator')
-							}
-				);
-			}
-			out.push({ label: 'Transfer ownership…', icon: Crown, onSelect: () => ask('transfer', m) });
-		}
-		if (mod) {
-			if (out.length) out.push({ separator: true });
-			out.push(
-				{ label: 'Kick', icon: UserX, danger: true, onSelect: () => store.kick(m.user.id) },
-				{ label: 'Ban…', icon: Ban, danger: true, onSelect: () => ask('ban', m) }
-			);
-		}
-		return out;
-	}
 
 	let bansOpen = $state(false);
 </script>
@@ -123,8 +51,9 @@
 >
 	<ul class="flex flex-col">
 		{#each members as m (m.user.id)}
-			{@const items = menu(m)}
-			{@const editable = !!me && canModerate(me, m) && !isPrivileged(m)}
+			{@const items = memberActions(store, m)}
+			{@const editable = canEditPerms(store, m)}
+			{@const call = inCall.get(m.user.id)}
 			{@const st = STATUS[m.status]}
 			<li
 				class="flex min-h-14 items-center gap-3 rounded-control px-2 py-1.5 hover:bg-surface-2"
@@ -146,6 +75,19 @@
 					<p class="flex items-center gap-1.5">
 						<span class="truncate font-medium">{m.user.name}</span>
 						{#if m.user.id === me?.userId}<span class="shrink-0 text-sm text-faint">you</span>{/if}
+						{#if call}
+							{@const CallIcon = call.audio ? Phone : MicOff}
+							<span
+								class="inline-flex shrink-0 items-center text-ok"
+								title={call.audio ? 'In the call' : 'In the call, microphone off'}
+								data-testid="in-call"
+							>
+								<CallIcon size={13} strokeWidth={2} aria-hidden="true" />
+								<span class="sr-only">
+									{call.audio ? 'In the call' : 'In the call, microphone off'}
+								</span>
+							</span>
+						{/if}
 					</p>
 					<p class="mt-0.5 flex items-center gap-1.5">
 						{#if m.role === 'owner'}<Badge tone="accent" icon={Crown}>Owner</Badge>
@@ -177,7 +119,7 @@
 										on ? 'text-text' : 'text-faint',
 										editable && 'hover:bg-surface-3'
 									]}
-									onclick={() => toggle(m, g.perm)}
+									onclick={() => togglePerm(store, m, g.perm)}
 								>
 									<g.icon size={16} strokeWidth={1.75} aria-hidden="true" />
 									{#if !on}
@@ -235,20 +177,3 @@
 		</div>
 	{/if}
 </div>
-
-<ConfirmDialog
-	bind:open={confirmOpen}
-	title={confirm?.kind === 'ban'
-		? `Ban ${confirm.member.user.name}?`
-		: `Make ${confirm?.member.user.name ?? ''} the owner?`}
-	message={confirm?.kind === 'ban'
-		? 'They are removed now and can’t come back until someone unbans them.'
-		: 'You become a moderator. Only the new owner can undo this.'}
-	confirmLabel={confirm?.kind === 'ban' ? 'Ban' : 'Transfer ownership'}
-	danger={confirm?.kind === 'ban'}
-	onConfirm={() => {
-		if (!confirm) return;
-		if (confirm.kind === 'ban') store.ban(confirm.member.user.id);
-		else store.transfer(confirm.member.user.id);
-	}}
-/>

@@ -105,6 +105,8 @@ export class YouTubeAdapter implements PlayerAdapter {
 	#duration: number | null = null;
 	#volume = 1;
 	#muted = false;
+	/** The player reported an error for the current video (101/150, …): don't try to play. */
+	#failed = false;
 
 	constructor(host: HTMLElement) {
 		this.#host = host;
@@ -115,8 +117,10 @@ export class YouTubeAdapter implements PlayerAdapter {
 		this.#duration = null;
 		this.#reconciler.reset();
 		this.#wantPlaying = false;
+		this.#failed = false;
 		const videoId = media.ref ?? parseYouTubeId(media.url);
 		if (!videoId) {
+			this.#failed = true;
 			this.#events.emit('error', { kind: 'not_found', message: 'Not a valid YouTube link.' });
 			return;
 		}
@@ -163,7 +167,10 @@ export class YouTubeAdapter implements PlayerAdapter {
 					if (e.data === S.PLAYING) this.#checkDuration();
 					this.#events.emit('change');
 				},
-				onError: (e) => this.#events.emit('error', mapYouTubeError(e.data)),
+				onError: (e) => {
+					this.#failed = true;
+					this.#events.emit('error', mapYouTubeError(e.data));
+				},
 				onPlaybackRateChange: () => this.#events.emit('change')
 			}
 		});
@@ -171,19 +178,24 @@ export class YouTubeAdapter implements PlayerAdapter {
 
 	play(): Promise<PlayResult> {
 		const p = this.#player;
-		if (!p || !this.#ready) return Promise.resolve('failed');
+		if (!p || !this.#ready || this.#failed) return Promise.resolve('failed');
 		this.#wantPlaying = true;
+		this.#reconciler.want('playing');
 		this.#markSelf();
 		p.playVideo();
-		// The IFrame API has no promise; an autoplay refusal leaves the player unstarted/paused.
+		// The IFrame API has no promise; an autoplay refusal leaves the player paused.
 		return new Promise((resolve) => {
 			const started = Date.now();
 			const check = () => {
-				if (this.#destroyed || !this.#wantPlaying) return resolve('failed');
+				if (this.#destroyed || !this.#wantPlaying || this.#failed) return resolve('failed');
 				const s = p.getPlayerState();
 				if (s === S.PLAYING) return resolve('ok');
 				if (Date.now() - started > 2500) {
-					return resolve(s === S.BUFFERING ? 'ok' : document.hidden ? 'failed' : 'blocked');
+					// Only a player that settled in PAUSED refused to start. One that is still
+					// loading (unstarted / cued / buffering) is not "blocked": no muted retry, no
+					// "Join playback" prompt; the driver simply tries again later.
+					if (s === S.BUFFERING) return resolve('ok');
+					return resolve(s === S.PAUSED && !document.hidden ? 'blocked' : 'failed');
 				}
 				setTimeout(check, 100);
 			};
@@ -193,6 +205,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 
 	pause() {
 		this.#wantPlaying = false;
+		this.#reconciler.want('paused');
 		const p = this.#player;
 		if (!p || !this.#ready) return;
 		const s = p.getPlayerState();

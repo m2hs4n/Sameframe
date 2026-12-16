@@ -81,6 +81,27 @@ describe('ClockSync schedule', () => {
 		expect(sent).toHaveLength(7);
 	});
 
+	it('forgets old samples when restarted (reconnect after sleep)', () => {
+		let t = 1000;
+		const sync = new ClockSync(() => t);
+		sync.start(() => true);
+		t = 1010;
+		sync.onPong(1000, 50_005); // rtt 10 → offset 49_000
+		expect(sync.estimator.offset).toBe(49_000);
+		sync.stop();
+		// Hours later the clocks have drifted; the new connection's samples must win even
+		// though their RTT is worse.
+		t = 10_000_000;
+		sync.start(() => true);
+		expect(sync.estimator.sampleCount).toBe(0);
+		sync.seed(10_060_000);
+		expect(sync.estimator.offset).toBe(60_000);
+		t = 10_000_200;
+		sync.onPong(10_000_000, 10_060_300); // rtt 200 → offset 60_200
+		expect(sync.estimator.offset).toBe(60_200);
+		sync.stop();
+	});
+
 	it('notifies subscribers on accepted pongs', () => {
 		let t = 100;
 		const sync = new ClockSync(() => t);

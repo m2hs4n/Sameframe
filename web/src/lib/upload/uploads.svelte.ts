@@ -13,7 +13,7 @@ import { isApiError } from '../api/client';
 import * as uploadsApi from '../api/uploads';
 import type { LibraryFile, UploadSession } from '../api/types';
 import { SpeedMeter, etaSeconds, fileFingerprint } from './plan';
-import { runUpload, type RunResult, type UploadTransport } from './runner';
+import { runUpload, settleRun, type RunResult, type UploadTransport } from './runner';
 
 export const PARALLEL_UPLOADS = 3;
 /** Sessions older than this are dropped from the resume list (server deletes them at 24 h). */
@@ -111,7 +111,7 @@ export class UploadTask {
 }
 
 const transport: UploadTransport = {
-	create: (body) => uploadsApi.createUpload(body),
+	create: (body, signal) => uploadsApi.createUpload(body, signal),
 	status: (id, signal) => uploadsApi.getUpload(id, signal),
 	chunk: (id, offset, chunk, opts) => uploadsApi.uploadChunk(id, offset, chunk, opts),
 	complete: (id) => uploadsApi.completeUpload(id)
@@ -344,7 +344,9 @@ class UploadManager {
 				transport,
 				{
 					sleep,
-					onSession: (s) => this.#remember(task, s),
+					onSession: (s) => {
+						if (!ctl.signal.aborted && task.controller === ctl) this.#remember(task, s);
+					},
 					onProgress: (sent, confirmed) => {
 						task.sent = sent;
 						task.confirmed = confirmed;
@@ -380,17 +382,32 @@ class UploadManager {
 				state: { uploadId: task.uploadId, chunkSize: task.chunkSize, received: task.confirmed }
 			};
 		}
-		if (task.controller === ctl) task.controller = null;
+		const { apply, discard } = settleRun(result, {
+			current: task.controller === ctl,
+			removed: !this.tasks.includes(task),
+			uploadId: task.uploadId
+		});
+		if (discard) {
+			uploadsApi.cancelUpload(discard).catch(() => {
+				/* expires on the server anyway */
+			});
+		}
+		// Superseded by a newer run (Pause → Resume during `create`) or cancelled: hands off.
+		if (!apply) {
+			this.#pump();
+			return;
+		}
+		task.controller = null;
 
-		task.uploadId = result.state.uploadId;
+		if (!discard) task.uploadId = result.state.uploadId;
 		task.chunkSize = result.state.chunkSize;
 		task.confirmed = result.state.received;
 		task.retryAt = null;
 		task.notice = null;
 
-		// Cancelled (row removed) or paused: the user's action already set the status.
-		if (!this.tasks.includes(task) || result.kind === 'aborted') {
-			if (this.tasks.includes(task) && task.live) task.status = 'paused';
+		// Paused: the user's action already set the status.
+		if (result.kind === 'aborted') {
+			if (task.live) task.status = 'paused';
 			task.sent = task.confirmed;
 			this.#pump();
 			return;

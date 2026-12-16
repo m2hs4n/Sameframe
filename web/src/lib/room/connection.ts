@@ -4,11 +4,15 @@
  * - Typed messages; every command except `ping` gets an increasing `id` (echoed in `error.re`).
  * - Auto-reconnect with exponential backoff 0.5 s → 8 s (ARCHITECTURE §11.10). Never after
  *   close codes 4001 / 4002 or after a `kicked` message; always after anything else.
- * - A watchdog closes connections that went silent (half-open sockets after a network switch);
- *   coming back online / to the foreground retries immediately.
+ * - A watchdog closes connections that went silent (half-open sockets after a network switch):
+ *   only when a `ping` was sent more than `silenceMs` ago and nothing arrived since. It is
+ *   skipped while the tab is hidden (timers there may fire only once a minute); coming back to
+ *   the foreground sends a fresh ping and gives it the normal timeout. Coming back online
+ *   retries a lost connection immediately.
  * - The caller resynchronises completely from every `hello`.
  */
 import { WS_CLOSE, type ClientMessage, type KickReason, type ServerMessage } from '../api/types';
+import { localNow } from './clock';
 
 export type ConnectionState =
 	/** First connection attempt in progress. */
@@ -51,7 +55,7 @@ export type ConnectionHandlers = {
 export type ConnectionOptions = {
 	minBackoffMs?: number;
 	maxBackoffMs?: number;
-	/** Close a socket that received nothing for this long (ms). */
+	/** Close a socket that answered nothing for this long (ms) after a ping. */
 	silenceMs?: number;
 	WebSocketImpl?: typeof WebSocket;
 };
@@ -82,7 +86,8 @@ export class RoomConnection {
 	#attempts = 0;
 	#retry: ReturnType<typeof setTimeout> | null = null;
 	#watchdog: ReturnType<typeof setInterval> | null = null;
-	#lastMessageAt = 0;
+	/** Epoch ms of the first ping sent since the last message arrived (null: none pending). */
+	#pingSentAt: number | null = null;
 	#gotHello = false;
 	#kicked: KickReason | null = null;
 	#stopped = false;
@@ -122,6 +127,7 @@ export class RoomConnection {
 		if (!ws || ws.readyState !== 1) return null;
 		if (cmd.t === 'ping') {
 			ws.send(JSON.stringify(cmd));
+			this.#pingSentAt ??= Date.now();
 			return null;
 		}
 		const id = this.#nextId++;
@@ -170,14 +176,13 @@ export class RoomConnection {
 			return;
 		}
 		this.#ws = ws;
-		this.#lastMessageAt = Date.now();
+		this.#pingSentAt = null;
 		ws.onopen = () => {
-			this.#lastMessageAt = Date.now();
 			this.#setState('open');
 			this.#h.open?.();
 		};
 		ws.onmessage = (ev: MessageEvent) => {
-			this.#lastMessageAt = Date.now();
+			this.#pingSentAt = null;
 			let msg: ServerMessage;
 			try {
 				msg = JSON.parse(String(ev.data)) as ServerMessage;
@@ -238,8 +243,9 @@ export class RoomConnection {
 
 	#checkSilence = () => {
 		const ws = this.#ws;
-		if (!ws || ws.readyState !== 1) return;
-		if (Date.now() - this.#lastMessageAt > this.#opts.silenceMs) {
+		if (!ws || ws.readyState !== 1 || isHidden()) return;
+		const sent = this.#pingSentAt;
+		if (sent !== null && Date.now() - sent > this.#opts.silenceMs) {
 			// Half-open socket: drop it and reconnect.
 			ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
 			this.#ws = null;
@@ -255,10 +261,13 @@ export class RoomConnection {
 	#wake = () => this.retryNow();
 
 	#onVisible = () => {
-		if (document.visibilityState === 'visible') {
-			this.#checkSilence();
-			this.retryNow();
+		if (document.visibilityState !== 'visible') return;
+		if (this.connected) {
+			// Whatever was pending while hidden proves nothing: probe now, normal timeout.
+			this.#pingSentAt = null;
+			this.send({ t: 'ping', c: localNow() });
 		}
+		this.retryNow();
 	};
 
 	#clearTimers() {
@@ -268,3 +277,5 @@ export class RoomConnection {
 		this.#watchdog = null;
 	}
 }
+
+const isHidden = () => typeof document !== 'undefined' && document.hidden;

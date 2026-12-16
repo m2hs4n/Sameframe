@@ -10,7 +10,7 @@ import type { CreateUploadBody, LibraryFile, UploadSession } from '../api/types'
 import { backoffDelay, classifyError, nextChunk } from './plan';
 
 export interface UploadTransport {
-	create(body: CreateUploadBody): Promise<UploadSession>;
+	create(body: CreateUploadBody, signal?: AbortSignal): Promise<UploadSession>;
 	status(id: string, signal?: AbortSignal): Promise<UploadSession>;
 	chunk(
 		id: string,
@@ -49,6 +49,8 @@ export type RunHooks = {
 
 export type RunResult =
 	| { kind: 'done'; file: LibraryFile; state: RunState }
+	/** `state.uploadId` may name a session created after the abort and never reported
+	 *  through `onSession`; see `settleRun()`. */
 	| { kind: 'aborted'; state: RunState }
 	| { kind: 'failed'; message: string; state: RunState };
 
@@ -77,10 +79,15 @@ export async function runUpload(
 		if (signal.aborted) return { kind: 'aborted', state: snapshot() };
 		try {
 			if (state.uploadId === null) {
-				const s = await t.create({ name: job.name, size: job.size, folderId: job.folderId });
+				const s = await t.create(
+					{ name: job.name, size: job.size, folderId: job.folderId },
+					signal
+				);
 				state.uploadId = s.id;
 				state.chunkSize = s.chunkSize;
 				state.received = s.received;
+				// Paused / cancelled while creating: the caller must not adopt this session.
+				if (signal.aborted) return { kind: 'aborted', state: snapshot() };
 				hooks.onSession?.(s);
 				needSync = false;
 			} else if (needSync) {
@@ -192,4 +199,22 @@ export async function runUpload(
 		hooks.onResume?.();
 		return true;
 	}
+}
+
+/**
+ * How the upload queue settles a finished run (uploads.svelte.ts).
+ *
+ * - `apply`: the result belongs to the task's current run and the task still exists. A run
+ *   that was paused and superseded by a newer one (Pause → Resume while it was still
+ *   creating its session), or whose task was cancelled, must not touch the task.
+ * - `discard`: a session this run created but the task never adopted (created after the
+ *   abort): delete it on the server so it doesn't linger.
+ */
+export function settleRun(
+	result: RunResult,
+	task: { current: boolean; removed: boolean; uploadId: string | null }
+): { apply: boolean; discard: string | null } {
+	const id = result.state.uploadId;
+	const orphan = result.kind !== 'done' && id !== null && id !== task.uploadId;
+	return { apply: task.current && !task.removed, discard: orphan ? id : null };
 }

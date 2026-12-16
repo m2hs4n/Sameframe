@@ -2,8 +2,11 @@ import { ApiError, api, buildUrl, seg, toApiError } from './client';
 import type { CreateUploadBody, LibraryFile, UploadSession } from './types';
 
 /** POST /uploads → 201. Needs canUpload. Too large → 413. */
-export async function createUpload(body: CreateUploadBody): Promise<UploadSession> {
-	return (await api.post<{ upload: UploadSession }>('/uploads', body)).upload;
+export async function createUpload(
+	body: CreateUploadBody,
+	signal?: AbortSignal
+): Promise<UploadSession> {
+	return (await api.post<{ upload: UploadSession }>('/uploads', body, { signal })).upload;
 }
 
 /** GET /uploads/:id — ask how many bytes the server has (for resuming). */
@@ -35,10 +38,18 @@ export function conflictOffset(e: ApiError): number | null {
 	return Number.isFinite(n) ? n : null;
 }
 
+/** Abort a chunk when no upload progress (or response) arrived for this long. */
+export const CHUNK_STALL_MS = 30_000;
+const STALL_CHECK_MS = 5_000;
+
 /**
  * PATCH /uploads/:id?offset=N with raw bytes. Resolves with the server's new `received`.
  * Uses XMLHttpRequest because fetch() cannot report upload progress.
  * A `409` rejects with an ApiError whose offset is available via `conflictOffset()`.
+ *
+ * A stall watchdog aborts the request when no progress event arrived for CHUNK_STALL_MS and
+ * rejects with a `network` error, so the runner retries and resumes from the server's offset.
+ * There is no total timeout: a large chunk on a slow link is fine as long as it moves.
  */
 export function uploadChunk(
 	id: string,
@@ -47,15 +58,35 @@ export function uploadChunk(
 	opts: ChunkOptions = {}
 ): Promise<number> {
 	return new Promise((resolve, reject) => {
+		if (opts.signal?.aborted) {
+			reject(new ApiError(0, 'aborted', 'Upload was paused or cancelled.'));
+			return;
+		}
 		const xhr = new XMLHttpRequest();
 		xhr.open('PATCH', buildUrl(`/uploads/${seg(id)}`, { offset }));
 		xhr.setRequestHeader('Content-Type', 'application/octet-stream');
 		xhr.setRequestHeader('Accept', 'application/json');
-		xhr.upload.onprogress = (ev) => opts.onProgress?.(ev.loaded);
+		let lastActivity = Date.now();
+		let stalled = false;
+		xhr.upload.onprogress = (ev) => {
+			lastActivity = Date.now();
+			opts.onProgress?.(ev.loaded);
+		};
+		// All bytes sent: the response gets the same allowance.
+		xhr.upload.onload = () => (lastActivity = Date.now());
+		const watchdog = setInterval(() => {
+			if (Date.now() - lastActivity > CHUNK_STALL_MS) {
+				stalled = true;
+				xhr.abort();
+			}
+		}, STALL_CHECK_MS);
 
 		const onAbort = () => xhr.abort();
 		opts.signal?.addEventListener('abort', onAbort, { once: true });
-		const done = () => opts.signal?.removeEventListener('abort', onAbort);
+		const done = () => {
+			clearInterval(watchdog);
+			opts.signal?.removeEventListener('abort', onAbort);
+		};
 
 		xhr.onload = async () => {
 			done();
@@ -80,12 +111,12 @@ export function uploadChunk(
 		};
 		xhr.onabort = () => {
 			done();
-			reject(new ApiError(0, 'aborted', 'Upload was paused or cancelled.'));
+			reject(
+				stalled
+					? new ApiError(0, 'network', 'The upload stalled.')
+					: new ApiError(0, 'aborted', 'Upload was paused or cancelled.')
+			);
 		};
-		if (opts.signal?.aborted) {
-			xhr.abort();
-			return;
-		}
 		xhr.send(chunk);
 	});
 }

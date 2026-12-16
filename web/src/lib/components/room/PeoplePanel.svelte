@@ -18,6 +18,7 @@
 	import { Avatar, Badge, Button, ConfirmDialog, Menu, Tooltip, type MenuEntry } from '#lib/ui';
 	import {
 		canManageRoles,
+		canTransfer,
 		canModerate,
 		isPrivileged,
 		PERM_LABEL,
@@ -84,22 +85,24 @@
 				}
 			);
 		}
-		if (canManageRoles(me, m)) {
+		if (canTransfer(me, m)) {
 			if (out.length) out.push({ separator: true });
-			out.push(
-				m.role === 'moderator'
-					? {
-							label: 'Remove moderator',
-							icon: ShieldOff,
-							onSelect: () => store.setRole(m.user.id, 'member')
-						}
-					: {
-							label: 'Make moderator',
-							icon: Shield,
-							onSelect: () => store.setRole(m.user.id, 'moderator')
-						},
-				{ label: 'Transfer ownership…', icon: Crown, onSelect: () => ask('transfer', m) }
-			);
+			if (canManageRoles(me, m)) {
+				out.push(
+					m.role === 'moderator'
+						? {
+								label: 'Remove moderator',
+								icon: ShieldOff,
+								onSelect: () => store.setRole(m.user.id, 'member')
+							}
+						: {
+								label: 'Make moderator',
+								icon: Shield,
+								onSelect: () => store.setRole(m.user.id, 'moderator')
+							}
+				);
+			}
+			out.push({ label: 'Transfer ownership…', icon: Crown, onSelect: () => ask('transfer', m) });
 		}
 		if (mod) {
 			if (out.length) out.push({ separator: true });

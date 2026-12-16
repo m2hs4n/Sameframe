@@ -166,12 +166,88 @@ describe('RoomConnection', () => {
 		expect(conn.state).toBe('closed');
 	});
 
-	it('drops a silent socket and reconnects', () => {
+	it('drops a socket that leaves a ping unanswered and reconnects', () => {
 		const { conn, closes } = make();
 		conn.connect();
 		last().open();
-		vi.advanceTimersByTime(36_000);
+		conn.send({ t: 'ping', c: 1 });
+		vi.advanceTimersByTime(29_000);
+		expect(closes).toEqual([]);
+		vi.advanceTimersByTime(7_000);
 		expect(closes[0]).toMatchObject({ reason: 'silent', willReconnect: true });
 		conn.close();
+	});
+
+	it('is not fooled by quiet periods without pings', () => {
+		const { conn, closes } = make();
+		conn.connect();
+		last().open();
+		vi.advanceTimersByTime(120_000);
+		expect(closes).toEqual([]);
+		// A ping answered by any message clears the suspicion.
+		conn.send({ t: 'ping', c: 1 });
+		vi.advanceTimersByTime(20_000);
+		last().receive({ t: 'pong', c: 1, s: 2 });
+		vi.advanceTimersByTime(60_000);
+		expect(closes).toEqual([]);
+		conn.close();
+	});
+
+	describe('in a hidden tab', () => {
+		let doc: EventTarget & { hidden: boolean; visibilityState: string };
+		beforeEach(() => {
+			doc = Object.assign(new EventTarget(), { hidden: true, visibilityState: 'hidden' });
+			vi.stubGlobal('window', new EventTarget());
+			vi.stubGlobal('document', doc);
+		});
+		afterEach(() => vi.unstubAllGlobals());
+
+		const show = () => {
+			doc.hidden = false;
+			doc.visibilityState = 'visible';
+			doc.dispatchEvent(new Event('visibilitychange'));
+		};
+
+		it('never declares silence while hidden', () => {
+			const { conn, closes } = make();
+			conn.connect();
+			last().open();
+			// Throttled timers: one ping, then nothing for minutes.
+			conn.send({ t: 'ping', c: 1 });
+			vi.advanceTimersByTime(300_000);
+			expect(closes).toEqual([]);
+			conn.close();
+		});
+
+		it('probes with a fresh ping when visible again and keeps a healthy socket', () => {
+			const { conn, closes } = make();
+			conn.connect();
+			last().open();
+			conn.send({ t: 'ping', c: 1 });
+			vi.advanceTimersByTime(300_000);
+			show();
+			const sent = last().sent.map((x) => JSON.parse(x) as { t: string });
+			expect(sent.map((m) => m.t)).toEqual(['ping', 'ping']);
+			expect(closes).toEqual([]);
+			vi.advanceTimersByTime(10_000);
+			last().receive({ t: 'pong', c: 1, s: 2 });
+			vi.advanceTimersByTime(60_000);
+			expect(closes).toEqual([]);
+			conn.close();
+		});
+
+		it('drops the socket when the probe stays unanswered', () => {
+			const { conn, closes } = make();
+			conn.connect();
+			last().open();
+			conn.send({ t: 'ping', c: 1 });
+			vi.advanceTimersByTime(300_000);
+			show();
+			vi.advanceTimersByTime(25_000);
+			expect(closes).toEqual([]);
+			vi.advanceTimersByTime(11_000);
+			expect(closes[0]).toMatchObject({ reason: 'silent', willReconnect: true });
+			conn.close();
+		});
 	});
 });

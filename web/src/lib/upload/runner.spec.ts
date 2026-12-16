@@ -2,7 +2,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import type { LibraryFile, UploadSession } from '../api/types';
-import { MAX_ATTEMPTS, runUpload, type RunHooks, type UploadTransport } from './runner';
+import {
+	MAX_ATTEMPTS,
+	runUpload,
+	settleRun,
+	type RunHooks,
+	type RunResult,
+	type UploadTransport
+} from './runner';
 
 /* A fake server that follows PROTOCOL §2.7 and can be told to misbehave. */
 
@@ -369,5 +376,135 @@ describe('runUpload', () => {
 		expect(res.kind).toBe('done');
 		expect(h.sleeps).toHaveLength(1);
 		expect(s.created).toBe(1);
+	});
+
+	it('passes the abort signal to create', async () => {
+		const { transport } = fakeServer(10, 10);
+		const signals: (AbortSignal | undefined)[] = [];
+		const t: UploadTransport = {
+			...transport,
+			async create(body, signal) {
+				signals.push(signal);
+				return transport.create(body, signal);
+			}
+		};
+		const ctl = new AbortController();
+		await runUpload(job(10), fresh, t, hooks(), ctl.signal);
+		expect(signals).toEqual([ctl.signal]);
+	});
+
+	it('stops when create is aborted (pause / cancel while creating)', async () => {
+		const { s, transport } = fakeServer(30, 10);
+		const ctl = new AbortController();
+		const t: UploadTransport = {
+			...transport,
+			create: (_body, signal) =>
+				new Promise((_resolve, reject) => {
+					signal?.addEventListener('abort', () =>
+						reject(new ApiError(0, 'aborted', 'Request was cancelled.'))
+					);
+				})
+		};
+		const sessions: string[] = [];
+		const running = runUpload(
+			job(30),
+			fresh,
+			t,
+			hooks({ onSession: (x) => sessions.push(x.id) }),
+			ctl.signal
+		);
+		ctl.abort();
+		const res = await running;
+		expect(res).toEqual({ kind: 'aborted', state: fresh });
+		expect(sessions).toEqual([]);
+		expect(s.calls).toEqual([]);
+	});
+
+	it('does not adopt a session created after the abort', async () => {
+		const { s, transport } = fakeServer(30, 10);
+		const ctl = new AbortController();
+		const t: UploadTransport = {
+			...transport,
+			async create(body) {
+				// The response arrives just after the user pressed Pause / Cancel.
+				const session = await transport.create(body);
+				ctl.abort();
+				return session;
+			}
+		};
+		const sessions: string[] = [];
+		const res = await runUpload(
+			job(30),
+			fresh,
+			t,
+			hooks({ onSession: (x) => sessions.push(x.id) }),
+			ctl.signal
+		);
+		expect(res.kind).toBe('aborted');
+		expect(res.state.uploadId).toBe('up1');
+		expect(sessions).toEqual([]);
+		expect(s.calls).toEqual(['create movie.mp4']);
+		// …so the queue deletes it instead of remembering it.
+		expect(settleRun(res, { current: true, removed: false, uploadId: null })).toEqual({
+			apply: true,
+			discard: 'up1'
+		});
+	});
+});
+
+describe('settleRun', () => {
+	const state = (uploadId: string | null) => ({ uploadId, chunkSize: 10, received: 10 });
+	const aborted = (uploadId: string | null): RunResult => ({
+		kind: 'aborted',
+		state: state(uploadId)
+	});
+
+	it('applies a paused run that owns the task’s session', () => {
+		expect(settleRun(aborted('up1'), { current: true, removed: false, uploadId: 'up1' })).toEqual({
+			apply: true,
+			discard: null
+		});
+	});
+
+	it('ignores a run superseded by Pause → Resume and deletes its late session', () => {
+		// The new run is still creating its own session…
+		expect(settleRun(aborted('up1'), { current: false, removed: false, uploadId: null })).toEqual({
+			apply: false,
+			discard: 'up1'
+		});
+		// …or already has one.
+		expect(settleRun(aborted('up1'), { current: false, removed: false, uploadId: 'up2' })).toEqual({
+			apply: false,
+			discard: 'up1'
+		});
+		// The old run's create was aborted in flight: nothing to clean up.
+		expect(settleRun(aborted(null), { current: false, removed: false, uploadId: null })).toEqual({
+			apply: false,
+			discard: null
+		});
+	});
+
+	it('deletes a session created after Cancel (the row is gone)', () => {
+		expect(settleRun(aborted('up1'), { current: true, removed: true, uploadId: null })).toEqual({
+			apply: false,
+			discard: 'up1'
+		});
+		// An adopted session was already deleted by cancel() itself.
+		expect(settleRun(aborted('up1'), { current: true, removed: true, uploadId: 'up1' })).toEqual({
+			apply: false,
+			discard: null
+		});
+	});
+
+	it('never discards a finished upload', () => {
+		const done: RunResult = {
+			kind: 'done',
+			file: { id: 'f' } as LibraryFile,
+			state: state('up1')
+		};
+		expect(settleRun(done, { current: true, removed: false, uploadId: null })).toEqual({
+			apply: true,
+			discard: null
+		});
 	});
 });

@@ -98,6 +98,12 @@ export class SyncDriver {
 		this.#setAutoplay('ok');
 		const pb = this.#o.getPlayback();
 		if (pb.playing) {
+			// The element sat paused while blocked: catch up with one seek, then play.
+			const d = this.#decide();
+			if (d.action.type === 'play' && d.action.seekTo != null) {
+				this.#memory = d.memory;
+				a.seek(d.action.seekTo);
+			}
 			const r = await a.play();
 			if (r === 'blocked') {
 				a.setMuted(true);
@@ -114,10 +120,9 @@ export class SyncDriver {
 		this.#o.onAutoplay?.(s);
 	}
 
-	#tick() {
-		if (this.#stopped) return;
+	#decide(): SyncDecision {
 		const a = this.#o.adapter;
-		const d = decide({
+		return decide({
 			playback: this.#o.getPlayback(),
 			serverNow: this.#o.serverNow(),
 			now: localNow(),
@@ -125,8 +130,17 @@ export class SyncDriver {
 			capabilities: a.capabilities,
 			memory: this.#memory
 		});
-		this.#memory = d.memory;
-		this.#execute(d);
+	}
+
+	#tick() {
+		if (this.#stopped) return;
+		const d = this.#decide();
+		// Autoplay blocked: the element stays paused until the viewer taps "Join playback".
+		// Don't hard-seek it every tick meanwhile; userActivate() seeks once.
+		if (!(this.#autoplay === 'blocked' && d.action.type === 'play')) {
+			this.#memory = d.memory;
+			this.#execute(d);
+		}
 		this.#o.onDecision?.(d);
 	}
 
@@ -164,7 +178,7 @@ export class SyncDriver {
 			case 'play':
 				if (act.seekTo != null) a.seek(act.seekTo);
 				a.setRate(act.rate);
-				if (this.#autoplay === 'blocked' || this.#playPending) return;
+				if (this.#playPending) return;
 				this.#playPending = true;
 				void this.#play().finally(() => {
 					this.#playPending = false;

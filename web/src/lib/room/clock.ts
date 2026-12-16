@@ -98,8 +98,14 @@ export class ClockSync {
 
 	serverNow = (): number => this.estimator.serverNow(this.now());
 
+	/**
+	 * (Re)starts sampling on a new connection. Old samples are dropped: after a laptop sleeps
+	 * or the network changes they describe another path (and possibly a drifted clock), and a
+	 * low-RTT one would keep winning. The `hello.now` seed covers the gap until the first pong.
+	 */
 	start(send: (c: number) => boolean) {
 		this.stop();
+		this.estimator.reset();
 		this.#send = send;
 		this.#sent = 0;
 		this.#tick();

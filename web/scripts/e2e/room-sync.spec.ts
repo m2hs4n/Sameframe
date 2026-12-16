@@ -154,6 +154,24 @@ test('1b. a library file (cookie-authenticated Range streaming) plays in sync', 
 	await assertInSync('library file');
 });
 
+test('1c. unmuting after turning the volume down to 0 makes sound again', async () => {
+	await blur(b);
+	const element = () =>
+		b.evaluate(() => {
+			const v = document.querySelector<HTMLVideoElement>('[data-testid="video"]')!;
+			return { volume: v.volume, muted: v.muted };
+		});
+	for (let i = 0; i < 10; i++) await b.keyboard.press('ArrowDown');
+	await expect.poll(element).toEqual({ volume: 0, muted: true });
+	await b.keyboard.press('m');
+	await expect.poll(element).toEqual({ volume: 1, muted: false });
+	// Muting and unmuting restarts B's audio output, which nudges its clock by ~0.1 s for a
+	// moment; let the sync engine pull it back before the next test measures tight drift.
+	await expect
+		.poll(async () => (await probeBoth(a, b)).diff, { timeout: 10_000, intervals: [250] })
+		.toBeLessThan(0.05);
+});
+
 test('2. pause, seek and play propagate both ways', async () => {
 	await blur(a);
 	await a.keyboard.press('k');

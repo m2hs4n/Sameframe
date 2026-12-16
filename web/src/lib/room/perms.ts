@@ -54,12 +54,20 @@ export function canModerate(
 	return target.role === 'member' && !target.isAdmin;
 }
 
-/** Whether `actor` may promote/demote or transfer ownership to `target`. */
+/** Whether `actor` may transfer ownership to `target` (owner-like, any other member). */
+export function canTransfer(actor: Actor, target: Pick<Member, 'user' | 'role'>): boolean {
+	return isOwnerLike(actor) && target.user.id !== actor.userId && target.role !== 'owner';
+}
+
+/**
+ * Whether `actor` may promote / demote `target`: owner-like, and — like every action on a
+ * member (server `check_target`) — only an admin may change an admin.
+ */
 export function canManageRoles(
 	actor: Actor,
 	target: Pick<Member, 'user' | 'role' | 'isAdmin'>
 ): boolean {
-	return isOwnerLike(actor) && target.user.id !== actor.userId && target.role !== 'owner';
+	return canTransfer(actor, target) && (!target.isAdmin || actor.isAdmin);
 }
 
 /** Short explanations for locked controls (DESIGN §1.4). */

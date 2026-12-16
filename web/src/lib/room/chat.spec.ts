@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '../api/types';
 import { asUrl, groupChat, isMediaUrl, linkify } from './chat';
-import { canModerate, canManageRoles, effectivePerms, sortMembers } from './perms';
+import { canModerate, canManageRoles, canTransfer, effectivePerms, sortMembers } from './perms';
 
 const ava = { id: 'a', name: 'Ava', avatarColor: '#ff0000' };
 const sam = { id: 's', name: 'Sam', avatarColor: '#00ff00' };
@@ -129,6 +129,19 @@ describe('room permissions', () => {
 		expect(canManageRoles(mod, member('u', 'member'))).toBe(false);
 		expect(canManageRoles(admin, member('u', 'member'))).toBe(true);
 		expect(canManageRoles(owner, member('o', 'owner'))).toBe(false);
+	});
+
+	it('only an admin changes the role of an admin; ownership can go to anyone', () => {
+		const adminMember = member('x2', 'member', true);
+		const adminMod = member('x3', 'moderator', true);
+		expect(canManageRoles(owner, adminMember)).toBe(false);
+		expect(canManageRoles(owner, adminMod)).toBe(false);
+		expect(canManageRoles(admin, adminMember)).toBe(true);
+		expect(canManageRoles(admin, adminMod)).toBe(true);
+		expect(canTransfer(owner, adminMember)).toBe(true);
+		expect(canTransfer(owner, member('u', 'member'))).toBe(true);
+		expect(canTransfer(mod, member('u', 'member'))).toBe(false);
+		expect(canTransfer(owner, member('o', 'owner'))).toBe(false);
 	});
 
 	it('sorts owner → moderators → members, then by name', () => {

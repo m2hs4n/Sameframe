@@ -52,16 +52,39 @@ export function generatePassword(length = 16): string {
 	return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
 }
 
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
 /**
  * A safe same-origin path to return to after signing in (`?next=`).
- * Rejects absolute URLs, protocol-relative `//host` and backslash tricks.
+ * Rejects absolute URLs, protocol-relative `//host`, backslashes and control characters (the
+ * URL parser strips tab / newline, so `/\t/host` would become `//host`), then resolves the
+ * path against this origin and keeps only path, query and hash.
  */
-export function safeNext(next: string | null | undefined, fallback = '/'): string {
-	if (!next || !next.startsWith('/') || next.startsWith('//') || next.includes('\\')) {
+export function safeNext(
+	next: string | null | undefined,
+	fallback = '/',
+	origin: string = typeof location !== 'undefined' ? location.origin : 'http://localhost'
+): string {
+	if (
+		!next ||
+		!next.startsWith('/') ||
+		next.startsWith('//') ||
+		next.includes('\\') ||
+		CONTROL_CHARS.test(next)
+	) {
 		return fallback;
 	}
-	if (next.startsWith('/login') || next.startsWith('/invite/')) return fallback;
-	return next;
+	let url: URL;
+	try {
+		url = new URL(next, origin);
+	} catch {
+		return fallback;
+	}
+	if (url.origin !== new URL(origin).origin) return fallback;
+	const path = url.pathname + url.search + url.hash;
+	if (path.startsWith('/login') || path.startsWith('/invite/')) return fallback;
+	return path;
 }
 
 /**

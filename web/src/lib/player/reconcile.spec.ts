@@ -22,6 +22,11 @@ function rig() {
 			if (p.visible != null) visible = p.visible;
 		},
 		self: () => r.markSelf(now),
+		/** The adapter issues playVideo() / pauseVideo(). */
+		command: (want: 'playing' | 'paused') => {
+			r.want(want);
+			r.markSelf(now);
+		},
 		get now() {
 			return now;
 		}
@@ -145,5 +150,80 @@ describe('IntentReconciler', () => {
 		t.r.reset();
 		t.set({ time: 0, state: 'paused' });
 		expect(t.step()).toEqual([]);
+	});
+
+	describe('with the adapter’s requested state', () => {
+		it('a remote resume that buffers for 3 s emits nothing', () => {
+			const t = rig();
+			t.set({ time: 20 });
+			t.step();
+			t.step();
+			t.command('playing');
+			t.set({ state: 'buffering' });
+			for (let ms = 0; ms < 3000; ms += POLL_MS) expect(t.step()).toEqual([]);
+			t.set({ state: 'playing' });
+			for (let i = 0; i < 10; i++) expect(t.step()).toEqual([]);
+		});
+
+		it('a remote pause that settles late emits nothing', () => {
+			const t = rig();
+			t.set({ state: 'playing', time: 20 });
+			t.step();
+			t.command('paused');
+			t.set({ state: 'buffering' });
+			for (let ms = 0; ms < 2000; ms += POLL_MS) expect(t.step()).toEqual([]);
+			t.set({ state: 'paused' });
+			for (let i = 0; i < 10; i++) expect(t.step()).toEqual([]);
+		});
+
+		it('a user pause while the adapter wants playing emits pause', () => {
+			const t = rig();
+			t.set({ time: 5 });
+			t.step();
+			t.command('playing');
+			t.set({ state: 'playing' });
+			for (let i = 0; i < 8; i++) expect(t.step()).toEqual([]);
+			t.set({ state: 'paused' });
+			expect(t.step().map((i) => i.type)).toEqual(['pause']);
+			expect(t.step()).toEqual([]);
+			// …and playing again from the native UI is intent too.
+			t.set({ state: 'playing' });
+			expect(t.step().map((i) => i.type)).toEqual(['play']);
+		});
+
+		it('a user play while the adapter wants paused emits play', () => {
+			const t = rig();
+			t.set({ state: 'playing', time: 5 });
+			t.step();
+			t.command('paused');
+			t.set({ state: 'paused' });
+			for (let i = 0; i < 8; i++) expect(t.step()).toEqual([]);
+			t.set({ state: 'playing' });
+			expect(t.step().map((i) => i.type)).toEqual(['play']);
+		});
+
+		it('still detects jumps (user scrubs) while the adapter wants playing', () => {
+			const t = rig();
+			t.set({ time: 10 });
+			t.step();
+			t.command('playing');
+			t.set({ state: 'playing' });
+			for (let i = 0; i < 8; i++) t.step();
+			t.set({ time: 80 });
+			expect(t.step()).toEqual([{ type: 'seek', position: 80.25 }]);
+		});
+
+		it('emits nothing while the page is hidden', () => {
+			const t = rig();
+			t.set({ time: 10 });
+			t.step();
+			t.command('playing');
+			t.set({ state: 'playing' });
+			for (let i = 0; i < 8; i++) t.step();
+			t.set({ visible: false, state: 'paused', time: 50 });
+			for (let i = 0; i < 8; i++) expect(t.step()).toEqual([]);
+			t.set({ visible: true });
+			expect(t.step()).toEqual([]);
+		});
 	});
 });

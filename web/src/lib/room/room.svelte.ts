@@ -4,7 +4,9 @@
  * - Fully resynchronised from every `hello` (initial join and every reconnect).
  * - Playback messages with a lower `seq` than the one held are ignored.
  * - play / pause / seek / rate are applied optimistically so controls feel instant; the
- *   server's broadcast (or an `error` echoing the command id) settles them.
+ *   server's broadcast (or an `error` echoing the command id) settles them. The server drops
+ *   redundant commands silently (ARCHITECTURE §5.4 dedupe), so an optimistic change that no
+ *   broadcast confirms within CONFIRM_MS is reverted to the last server state.
  */
 import { formatDuration } from '../format';
 import {
@@ -46,6 +48,10 @@ export type NoticeHandler = (message: string, tone: 'error' | 'info') => void;
 
 const CHAT_LIMIT = 300;
 const STATUS_MIN_GAP_MS = 260; // ≤ 4 per second
+/** Revert an optimistic playback change that no broadcast / error settled within this time. */
+export const CONFIRM_MS = 1500;
+/** The server ignores a seek this close (s) to the expected position (PROTOCOL §3.3). */
+export const SEEK_DEDUPE_S = 0.5;
 
 const EMPTY_PLAYBACK: Playback = {
 	media: null,
@@ -90,6 +96,7 @@ export class RoomStore {
 	// Plain (non-reactive) bookkeeping below: nothing renders from these.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	#pendingPlayback = new Set<number>();
+	#confirmTimer: ReturnType<typeof setTimeout> | null = null;
 	#conn: RoomConnection;
 	#notice: NoticeHandler;
 	#lastStatus: string | null = null;
@@ -139,6 +146,7 @@ export class RoomStore {
 		this.#conn.close();
 		this.clock.stop();
 		if (this.#statusTimer) clearTimeout(this.#statusTimer);
+		this.#clearPending();
 	}
 
 	retryNow() {
@@ -213,6 +221,7 @@ export class RoomStore {
 				this.bans = m.bans;
 				// Always accept: after a server restart seq may start lower.
 				this.#setServerPlayback(m.playback);
+				this.#clearPending();
 				this.phase = 'live';
 				this.gone = null;
 				this.everJoined = true;
@@ -255,7 +264,7 @@ export class RoomStore {
 				return;
 			case 'error':
 				if (m.re != null && this.#pendingPlayback.has(m.re)) {
-					this.#pendingPlayback.delete(m.re);
+					this.#clearPending();
 					this.#revert();
 				}
 				this.#notice(m.message, 'error');
@@ -267,7 +276,7 @@ export class RoomStore {
 		if (m.playback.seq < this.#server.seq) return;
 		const prev = this.#server;
 		this.#setServerPlayback(m.playback);
-		this.#pendingPlayback.clear();
+		this.#clearPending();
 		const by = m.by;
 		if (!by || by === this.self?.userId) {
 			if (m.cause === 'ended' && m.playback.media && m.playback.media.id !== prev.media?.id) {
@@ -313,6 +322,12 @@ export class RoomStore {
 	#revert() {
 		this.playback = this.#server;
 		this.#emitPlayback();
+	}
+
+	#clearPending() {
+		this.#pendingPlayback.clear();
+		if (this.#confirmTimer) clearTimeout(this.#confirmTimer);
+		this.#confirmTimer = null;
 	}
 
 	#emitPlayback() {
@@ -403,6 +418,14 @@ export class RoomStore {
 		if (id === null) return;
 		this.#pendingPlayback.add(id);
 		this.#optimistic(patch);
+		// Unconfirmed (deduplicated by the server): fall back to the authoritative state.
+		if (this.#confirmTimer) clearTimeout(this.#confirmTimer);
+		this.#confirmTimer = setTimeout(() => {
+			this.#confirmTimer = null;
+			if (!this.#pendingPlayback.size) return;
+			this.#pendingPlayback.clear();
+			this.#revert();
+		}, CONFIRM_MS);
 	}
 
 	play(position = this.position()) {
@@ -424,6 +447,8 @@ export class RoomStore {
 	seek(position: number) {
 		const d = this.playback.media?.duration;
 		position = Math.max(0, d != null ? Math.min(position, d) : position);
+		// The server would drop it without a broadcast; don't move the overlay either.
+		if (Math.abs(position - this.position()) <= SEEK_DEDUPE_S) return;
 		this.#playbackCmd({ t: 'seek', position }, { position });
 	}
 

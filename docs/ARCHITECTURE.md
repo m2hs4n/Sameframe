@@ -206,10 +206,18 @@ element* is what makes or breaks this kind of app. Rules:
   reconciliation: a state change or a time jump (> 1 s discontinuity between two 250 ms
   polls) that was not caused by the adapter itself within the last 800 ms, while the page
   is visible, is user intent. If the user has `control` it becomes a command; otherwise the
-  adapter snaps the player back to the room state.
+  adapter snaps the player back to the room state. The adapter remembers the state it
+  asked for: settling *into* that state is never intent (a resume that buffers for seconds
+  on a slow link must not turn into a `play` command), only moving *away* from it is, and
+  the self-caused window stays open while the player is still buffering its own command.
 - **Server-side dedupe**: `play` while already playing within 1 s of the expected position,
   `pause` while already paused, and `seek` within 0.5 s of the expected position are
   dropped. Even a misbehaving client cannot create a feedback loop.
+- **Unconfirmed optimism**: an optimistic local change that no broadcast or error confirms
+  within 1.5 s (the server deduplicated it) is reverted to the last server state; seeks
+  within 0.5 s of the current target are not sent at all.
+- **Blocked autoplay**: while a browser refuses to start playback, every play/pause
+  gesture on that client means "join playback" locally and sends nothing to the room.
 - **Stale commands**: every command carries the `seq` the client last saw. If *someone
   else* changed playback since then (or the media changed), the command is dropped — first
   writer wins. A user's own rapid follow-ups are never dropped.

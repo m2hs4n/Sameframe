@@ -171,8 +171,12 @@
 		const offPlayback = store.onPlayback(() => driver?.kick());
 		const ui = setInterval(updateUi, 250);
 		const offSession = bindMediaSession({
-			play: () => store.play(),
-			pause: () => store.pause(currentPosition()),
+			play: () => {
+				if (!joinIfBlocked()) store.play();
+			},
+			pause: () => {
+				if (!joinIfBlocked()) store.pause(currentPosition());
+			},
 			seekTo: (s) => store.seek(s),
 			seekBy: (d) => store.seekBy(d),
 			next: () => store.skip()
@@ -311,8 +315,21 @@
 		else store.seek(i.position);
 	}
 
+	/**
+	 * While autoplay is blocked (element paused, room playing) a play/pause gesture means "let me
+	 * in", not "pause the room": start local playback from the gesture and send nothing.
+	 */
+	function joinIfBlocked(): boolean {
+		if (!media || autoplay !== 'blocked' || !store.playback.playing) return false;
+		void driver?.userActivate();
+		muted = false;
+		return true;
+	}
+
 	function togglePlay() {
-		if (!media || !guard()) return;
+		if (!media) return;
+		if (joinIfBlocked()) return poke();
+		if (!guard()) return;
 		if (store.playback.playing) store.pause(currentPosition());
 		else store.play(currentPosition());
 		poke();
@@ -334,18 +351,21 @@
 		if (v > 0 && autoplay !== 'ok') void driver?.userActivate();
 	}
 
+	/** Unmute; after the slider went to 0 the volume comes back audible. */
+	function unmute() {
+		volumePref.set(volumePref.volume || 1, false);
+		adapter?.setVolume(volumePref.volume);
+		// From the muted-autoplay fallback, the gesture also lets the browser play audibly.
+		if (autoplay !== 'ok') void driver?.userActivate();
+		else adapter?.setMuted(false);
+		muted = false;
+	}
+
 	function toggleMute() {
-		const next = !muted;
-		if (!next && autoplay !== 'ok') {
-			volumePref.set(volumePref.volume || 1, false);
-			void driver?.userActivate();
-			muted = false;
-			return;
-		}
-		volumePref.set(volumePref.volume || (next ? volumePref.volume : 1), next);
-		adapter?.setMuted(next);
-		if (!next && volumePref.volume === 0) setVolume(0.5);
-		muted = next;
+		if (muted) return unmute();
+		volumePref.set(volumePref.volume, true);
+		adapter?.setMuted(true);
+		muted = true;
 	}
 
 	async function toggleFullscreen() {
@@ -636,17 +656,14 @@
 					'absolute left-3 z-10 inline-flex h-10 items-center gap-2 rounded-full bg-accent px-4 text-base font-semibold text-accent-ink shadow-float',
 					reconnecting ? 'top-9' : 'top-3'
 				]}
-				onclick={() => {
-					volumePref.set(volumePref.volume || 1, false);
-					muted = false;
-					void driver?.userActivate();
-				}}
+				onclick={unmute}
 			>
 				<VolumeX size={18} strokeWidth={2} aria-hidden="true" />
 				Tap to unmute
 			</button>
 		{:else if media && autoplay === 'blocked'}
-			<div class="absolute inset-0 z-10 flex items-center justify-center bg-black/50">
+			<!-- Above the control bar (z-20): its buttons would act on the room, not join it. -->
+			<div class="absolute inset-0 z-20 flex items-center justify-center bg-black/50">
 				<Button
 					variant="primary"
 					icon={Play}

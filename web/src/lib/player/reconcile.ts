@@ -5,6 +5,14 @@
  * A state change (playing ↔ paused) or a time jump (> 1 s discontinuity between two 250 ms
  * polls) that the adapter did not cause itself within the last 800 ms, while the page is
  * visible, is user intent. Pure: everything is passed in, so it is unit-testable.
+ *
+ * Two refinements keep slow players from producing phantom commands:
+ * - A settled transition INTO the state the adapter itself last requested (`want`) is never
+ *   intent, however long it took (a resume that buffers for seconds). Only a transition AWAY
+ *   from the requested state is (the adapter wants playing, the player settles in paused →
+ *   the user paused).
+ * - While the player is buffering / unstarted / cued after a self-issued command, the 800 ms
+ *   window stays open; it starts counting once the player has settled.
  */
 import type { PlayerIntent } from './adapter';
 
@@ -31,16 +39,24 @@ export class IntentReconciler {
 	#lastSelfAt = -Infinity;
 	/** Last settled play state (ignores buffering / other transient states). */
 	#settled: 'playing' | 'paused' | null = null;
+	/** The play state the adapter last asked for (null: nothing asked yet). */
+	#wanted: 'playing' | 'paused' | null = null;
 
 	/** The adapter itself is about to change the player (play/pause/seek/load). */
 	markSelf(now: number) {
 		this.#lastSelfAt = now;
 	}
 
+	/** The adapter asked the player for this play state (or adopted it from user intent). */
+	want(state: 'playing' | 'paused') {
+		this.#wanted = state;
+	}
+
 	/** Forget history (new media). */
 	reset() {
 		this.#prev = null;
 		this.#settled = null;
+		this.#wanted = null;
 	}
 
 	/** Feed one poll; returns the intents detected (usually none). */
@@ -48,6 +64,10 @@ export class IntentReconciler {
 		const prev = this.#prev;
 		this.#prev = cur;
 		const selfCaused = cur.now - this.#lastSelfAt <= SELF_WINDOW_MS;
+		// Still loading after our own command: keep the window open until the player settles.
+		if (selfCaused && (cur.state === 'buffering' || cur.state === 'other')) {
+			this.#lastSelfAt = cur.now;
+		}
 		const settledBefore = this.#settled;
 		if (cur.state === 'playing' || cur.state === 'paused') this.#settled = cur.state;
 		if (!prev || selfCaused || !cur.visible) return [];
@@ -66,9 +86,13 @@ export class IntentReconciler {
 		if (
 			(cur.state === 'playing' || cur.state === 'paused') &&
 			settledBefore !== null &&
-			cur.state !== settledBefore
+			cur.state !== settledBefore &&
+			// Reaching the state we asked for is our own doing, however late it settles.
+			cur.state !== this.#wanted
 		) {
 			intents.push({ type: cur.state === 'playing' ? 'play' : 'pause', position: cur.time });
+			// The user's choice is now what the adapter wants.
+			this.#wanted = cur.state;
 		}
 		return intents;
 	}

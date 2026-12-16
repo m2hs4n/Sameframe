@@ -116,21 +116,32 @@ test('YouTube runs under our control bar and both viewers follow it', async () =
 	await add(a, YT);
 	await expect(a.getByTestId('youtube').locator('iframe')).toBeAttached({ timeout: 20_000 });
 	await expect(b.getByTestId('youtube').locator('iframe')).toBeAttached({ timeout: 20_000 });
-	await expect
-		.poll(async () => [(await room(a)).state, (await room(b)).state].join(','), {
-			timeout: 40_000,
-			intervals: [500]
-		})
-		.toBe('in-sync,in-sync');
+	// Both embeds running (past the frame a cold embed shows while it still buffers at 0).
 	await expect
 		.poll(
 			async () => {
 				const s = await ytBoth();
-				return !!s.a && !!s.b && !s.a.paused && !s.b.paused && s.diff < 1.5;
+				return !!s.a && !!s.b && !s.a.paused && !s.b.paused && s.a.t > 0.3 && s.b.t > 0.3;
 			},
-			{ timeout: 15_000, intervals: [500] }
+			{ timeout: 40_000, intervals: [200] }
 		)
 		.toBe(true);
+	// A cold embed can start later than the room's lead-in allows; that viewer then lands on
+	// the room position with one correcting seek. Converged = both on the room position
+	// (±0.5 s, engine idle) and within 0.5 s of each other — promptly, not after seconds.
+	const playingAt = Date.now();
+	await expect
+		.poll(
+			async () => {
+				const [s, ra, rb] = await Promise.all([ytBoth(), room(a), room(b)]);
+				const on = (r: typeof ra) =>
+					r.state === 'in-sync' && r.drift != null && Math.abs(r.drift) < 0.5;
+				return s.diff < 0.5 && on(ra) && on(rb);
+			},
+			{ timeout: 10_000, intervals: [200] }
+		)
+		.toBe(true);
+	console.log(`[live] youtube converged ${Date.now() - playingAt}ms after both played`);
 	// One control bar, no YouTube UI: the iframe is out of the tab order and under the shield.
 	await expect(a.getByRole('group', { name: 'Player controls' })).toHaveCount(1);
 	await expect(a.getByTestId('youtube').locator('iframe')).toHaveAttribute('tabindex', '-1');
@@ -178,7 +189,8 @@ test('YouTube runs under our control bar and both viewers follow it', async () =
 	const after = await ytBoth();
 	expect(after.a?.paused || after.b?.paused, 'no embed paused').toBe(false);
 	await ytInSync('after a click on B', 3);
-	await a.screenshot({ path: `${process.env.E2E_OUTPUT_DIR ?? '.'}/youtube-a.png` });
+	if (process.env.E2E_OUTPUT_DIR)
+		await a.screenshot({ path: `${process.env.E2E_OUTPUT_DIR}/youtube-a.png` });
 
 	const sorted = [...ytDrifts].sort((x, y) => x - y);
 	console.log(

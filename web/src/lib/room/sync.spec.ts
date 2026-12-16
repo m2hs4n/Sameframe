@@ -245,6 +245,131 @@ describe('decide: coarse-rate adapters (YouTube)', () => {
 	});
 });
 
+describe('decide: coarse-rate start correction', () => {
+	/**
+	 * Replays a measured YouTube cold start: the room clock starts (position 0 at T0) while the
+	 * embed is still loading; the player is ready at +0.4 s, buffers, and starts playing from 0
+	 * when the room is at `startsAt` seconds.
+	 */
+	function coldStart(startsAt: number) {
+		const room = pb({ position: 0, at: T0 });
+		const at = (ms: number, player: Partial<PlayerSnapshot>, memory: EngineMemory) =>
+			decide(
+				input({
+					playback: room,
+					capabilities: YT,
+					now: 50_000 + ms,
+					serverNow: T0 + ms,
+					player: snap({ currentTime: 0, ...player }),
+					memory
+				})
+			);
+		let d = at(400, { paused: true }, initialMemory());
+		expect(d.action).toEqual({ type: 'play', rate: 1 });
+		d = at(450, { buffering: true }, d.memory);
+		expect(d.action).toEqual({ type: 'none' });
+		const startMs = startsAt * 1000;
+		return { first: at(startMs, { currentTime: 0.02 }, d.memory), at, startMs };
+	}
+
+	it('corrects an embed that starts 1.2 s late at once, not after the settle hold', () => {
+		// Measured: A started 1.2 s late (below the 1.5 s hard threshold) and sat there for 3 s
+		// while B (1.6 s late) was hard-seeked at once: 1.1–1.4 s between the two viewers.
+		const { first } = coldStart(1.22);
+		expect(first.action).toMatchObject({ type: 'seek', rate: 1 });
+		expect((first.action as { to: number }).to).toBeCloseTo(1.22);
+		expect(first.memory.startCheck).toBe(false);
+		expect(first.memory.hardSeeks).toHaveLength(1);
+	});
+
+	it('treats a start beyond the hard threshold the same way (one seek)', () => {
+		const { first } = coldStart(1.6);
+		expect(first.action).toMatchObject({ type: 'seek', rate: 1 });
+		expect(first.memory.hardSeeks).toHaveLength(1);
+	});
+
+	it('leaves a start within the tolerance alone and disarms', () => {
+		const { first, at, startMs } = coldStart(0.4);
+		expect(first.action).toEqual({ type: 'none' });
+		expect(first.memory.startCheck).toBe(false);
+		// Later steady playback within the tolerance: still nothing.
+		const later = at(startMs + 2000, { currentTime: 2.02 }, first.memory);
+		expect(later.action).toEqual({ type: 'none' });
+	});
+
+	it('lands with one correction: no landing re-seek within the coarse tolerance', () => {
+		const { first, at, startMs } = coldStart(1.22);
+		// The seek stalls ~0.4 s and keyframe snapping moves it: lands 0.45 s behind.
+		let d = at(startMs + 10, { currentTime: 1.23, seeking: true }, first.memory);
+		expect(d.action).toEqual({ type: 'none' });
+		expect(d.memory.startCheck).toBe(false);
+		d = at(startMs + 400, { currentTime: 1.23 }, d.memory);
+		expect(d.action).toEqual({ type: 'none' });
+		const judgedAt = startMs + 1000 + LEAD_MEASURE_DELAY_MS;
+		const judged = at(judgedAt, { currentTime: judgedAt / 1000 - 0.45 }, d.memory);
+		expect(judged.memory.measureLead).toBe(false);
+		expect(judged.action).toEqual({ type: 'none' });
+		expect(judged.memory.hardSeeks).toHaveLength(1);
+	});
+
+	it('still corrects a landing that is off by the coarse tolerance or more', () => {
+		const { first, at, startMs } = coldStart(1.22);
+		let d = at(startMs + 400, { currentTime: 1.23 }, first.memory);
+		const judgedAt = startMs + 1000 + LEAD_MEASURE_DELAY_MS;
+		d = at(judgedAt, { currentTime: judgedAt / 1000 - 0.6 }, d.memory);
+		expect(d.action).toMatchObject({ type: 'seek' });
+		expect(d.memory.landingCorrected).toBe(true);
+		expect(d.memory.hardSeeks).toHaveLength(2);
+	});
+
+	it('waits for the seek guard instead of seeking twice in a row', () => {
+		const memory: EngineMemory = {
+			...initialMemory(),
+			startCheck: true,
+			lastHardSeekAt: 50_000 - SEEK_MIN_GAP_MS + 10
+		};
+		const d = decide(input({ capabilities: YT, memory, player: snap({ currentTime: 9 }) }));
+		expect(d.action).toEqual({ type: 'none' });
+		expect(d.memory.startCheck).toBe(true);
+	});
+
+	it('also corrects the offset a stall left behind', () => {
+		let d = decide(
+			input({ capabilities: YT, player: snap({ currentTime: 9.3, buffering: true }) })
+		);
+		expect(d.memory.startCheck).toBe(true);
+		d = decide(
+			input({
+				capabilities: YT,
+				now: 50_800,
+				serverNow: T0 + 800,
+				player: snap({ currentTime: 9.35 }),
+				memory: d.memory
+			})
+		);
+		expect(d.action).toMatchObject({ type: 'seek', rate: 1 });
+	});
+
+	it('is not armed by the player catching up with a hard seek', () => {
+		const memory: EngineMemory = { ...initialMemory(), measureLead: true, lastHardSeekAt: 49_900 };
+		const d = decide(
+			input({ capabilities: YT, memory, player: snap({ currentTime: 10, buffering: true }) })
+		);
+		expect(d.memory.startCheck).toBe(false);
+		const s = decide(
+			input({ capabilities: YT, memory, player: snap({ currentTime: 10, seeking: true }) })
+		);
+		expect(s.memory.startCheck).toBe(false);
+	});
+
+	it('does not apply to fine-rate players', () => {
+		const d = decide(input({ player: snap({ paused: true, currentTime: 9 }) }));
+		expect(d.memory.startCheck).toBe(false);
+		const b = decide(input({ player: snap({ buffering: true, currentTime: 9 }) }));
+		expect(b.memory.startCheck).toBe(false);
+	});
+});
+
 describe('decide: hard seeks and guards', () => {
 	it('hard seeks above 1.0 s for HTML5', () => {
 		const d = decide(input({ player: snap({ currentTime: 11.2 }) }));

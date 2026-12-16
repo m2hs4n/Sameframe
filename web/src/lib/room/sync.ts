@@ -13,6 +13,7 @@
  * | drift > hard threshold (1.0 s HTML5 / 1.5 s YT)    | hard seek to target                    |
  * | 0.05 s ≤ drift ≤ hard, adapter has fine rates      | nudge rate ±10 % proportional to drift |
  * | 0.5 s ≤ drift ≤ hard for 3 s, no fine rates (YT)   | one hard seek (settle correction)      |
+ * | drift ≥ 0.5 s on (re)start, no fine rates (YT)     | one hard seek now (start correction)   |
  * | drift < 0.05 s                                     | restore the room rate                  |
  * | player is buffering                                | nothing; correct once it resumes       |
  * | target < 0 (start lead-in)                         | hold paused at 0, wake when target = 0 |
@@ -63,6 +64,16 @@ export const LANDING_TOLERANCE = 0.2;
  */
 export const COARSE_TOLERANCE = 0.5;
 export const COARSE_SETTLE_MS = 3000;
+/*
+ * The settle hold above exists so a transient wobble during steady playback is not chased.
+ * An offset a coarse-rate player brings along when it STARTS (cold start slower than the
+ * room's lead-in, resuming after a stall) is no wobble: it is the time the player sat still
+ * while the room clock ran. Such a player is judged on its first steady tick and, if off by
+ * COARSE_TOLERANCE or more, corrected with one hard seek right away (`startCheck`). Its seeks
+ * also land with a noise of a few tenths of a second (post-seek stall, keyframe snapping), so
+ * its landing correction uses COARSE_TOLERANCE as well: a tighter one only trades one landing
+ * error for another (two seeks, same spread).
+ */
 /** Rates closer than this are considered equal (avoids redundant setRate calls). */
 const RATE_EPSILON = 0.002;
 
@@ -111,6 +122,11 @@ export type EngineMemory = {
 	widenedUntil: number;
 	/** Local ms since a coarse-rate player has steadily been off by > COARSE_TOLERANCE. */
 	offSince: number | null;
+	/**
+	 * A coarse-rate player was paused / stalled while the room played (and no hard seek is
+	 * being judged): check its offset on the first steady tick (start correction).
+	 */
+	startCheck: boolean;
 };
 
 export type SyncAction =
@@ -161,7 +177,8 @@ export function initialMemory(seekLead = 0): EngineMemory {
 		landingCorrected: false,
 		hardSeeks: [],
 		widenedUntil: 0,
-		offSince: null
+		offSince: null,
+		startCheck: false
 	};
 }
 
@@ -269,13 +286,21 @@ export function decide(input: SyncInput): SyncDecision {
 		mem.lastHardSeekAt = now;
 		mem.resumedSinceSeek = false;
 		mem.offSince = null;
+		mem.startCheck = false;
 		mem.measureLead = true;
 		mem.hardSeeks = [...mem.hardSeeks, now];
 		if (mem.hardSeeks.length > SEEK_LOOP_COUNT) mem.widenedUntil = now + WIDEN_FOR_MS;
 		return to;
 	};
 
+	const coarseTolerance = COARSE_TOLERANCE * (widened ? 2 : 1);
+	// A coarse-rate player that is not running while the room plays will (re)start off target.
+	const armStartCheck = () => {
+		if (!capabilities.fineRate && !mem.measureLead) mem.startCheck = true;
+	};
+
 	if (player.paused || player.ended) {
+		armStartCheck();
 		const far = Math.abs(drift) > hard || player.ended;
 		if (far && !player.seeking && canHardSeek) {
 			return out(
@@ -290,6 +315,7 @@ export function decide(input: SyncInput): SyncDecision {
 
 	if (player.buffering || player.seeking) {
 		mem.offSince = null;
+		if (!player.seeking) armStartCheck();
 		return out({ type: 'none' }, 'buffering', target, drift);
 	}
 
@@ -305,7 +331,8 @@ export function decide(input: SyncInput): SyncDecision {
 		mem.landingCorrected = false;
 		if (Math.abs(drift) < hard) {
 			const learned = clamp(mem.seekLead - drift * 0.5, 0, MAX_SEEK_LEAD);
-			if (!wasCorrection && Math.abs(drift) > LANDING_TOLERANCE) {
+			const landingTolerance = capabilities.fineRate ? LANDING_TOLERANCE : coarseTolerance;
+			if (!wasCorrection && Math.abs(drift) > landingTolerance) {
 				// Correct with the full residual this once; keep the smoothed value afterwards.
 				mem.seekLead = clamp(mem.seekLead - drift, 0, MAX_SEEK_LEAD);
 				const to = hardSeekTo();
@@ -318,6 +345,15 @@ export function decide(input: SyncInput): SyncDecision {
 	}
 
 	const abs = Math.abs(drift);
+
+	// First steady tick after a (re)start of a coarse-rate player: fix its offset now.
+	if (mem.startCheck) {
+		if (abs < coarseTolerance) mem.startCheck = false;
+		else if (canHardSeek) {
+			return out({ type: 'seek', to: hardSeekTo(), rate: roomRate }, 'correcting', target, drift);
+		}
+	}
+
 	if (abs > hard) {
 		if (!canHardSeek) return out({ type: 'none' }, 'correcting', target, drift);
 		return out({ type: 'seek', to: hardSeekTo(), rate: roomRate }, 'correcting', target, drift);
@@ -325,7 +361,7 @@ export function decide(input: SyncInput): SyncDecision {
 
 	// Coarse-rate players: settle a persistent offset with one seek (see COARSE_TOLERANCE).
 	if (!capabilities.fineRate) {
-		if (abs >= COARSE_TOLERANCE * (widened ? 2 : 1)) {
+		if (abs >= coarseTolerance) {
 			mem.offSince ??= now;
 			if (now - mem.offSince >= COARSE_SETTLE_MS && canHardSeek) {
 				return out({ type: 'seek', to: hardSeekTo(), rate: roomRate }, 'correcting', target, drift);

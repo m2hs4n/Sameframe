@@ -186,15 +186,26 @@ Seeks rarely land exactly: decoders stall briefly after one. HTML5 hard seeks th
 aim 0.1 s ahead of `target`, and one second after a hard seek the engine applies a single
 "landing correction" if the player is still off, before handing back to rate nudging.
 
-Players without fine playback rates (YouTube) cannot be nudged, so a drift of 0.5 s or
-more that persists for 3 s of steady playback triggers one hard seek (subject to the same
-cooldown and loop guard). YouTube also keeps reporting the old time for a while after a
-seek; the adapter reports the pending target as "seeking" until the player catches up, so
-the engine does not seek again and a play command never carries a stale position.
+Players without fine playback rates (YouTube) cannot be nudged, so they are corrected by
+seeking only:
 
-Measured with two browsers on one machine: median drift 4–7 ms, 90th percentile around
-0.1 s, back in sync about 0.3 s after a page reload. YouTube, corrected by seeking only, measured 8–21 ms between two viewers after settling
-and is bounded at about ±0.5 s.
+- A drift of 0.5 s or more that persists for 3 s of steady playback triggers one hard seek
+  (same cooldown and loop guard as any hard seek). The hold avoids chasing wobble.
+- An offset the player brings with it when it starts or recovers from a stall is not
+  wobble: it is corrected with one hard seek on the first steady tick. This matters on
+  every start, because a cold YouTube embed needs longer than the 1.5 s lead-in and begins
+  1.2–1.9 s behind the room clock.
+- The landing correction for these players tolerates 0.5 s instead of 0.2 s: YouTube seeks
+  land up to ~0.45 s late, and a second seek does not improve on that.
+- YouTube keeps reporting the old time for a while after a seek; the adapter reports the
+  pending target as "seeking" until the player catches up, so the engine does not seek
+  again and a play command never carries a stale position.
+
+Measured with two browsers on one machine. HTML5 sources: median drift 4–10 ms, 90th
+percentile around 0.1 s, back in sync about 0.1–0.3 s after a page reload. YouTube: both
+viewers on the room position 0.2–0.7 s after the embed starts playing, with one seek each;
+after that 8–16 ms median between two viewers (worst under 80 ms), each up to 0.4 s behind
+the room clock.
 
 ### 5.4 Commands and user intent
 

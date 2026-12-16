@@ -4,7 +4,15 @@
  */
 import path from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { blur, createRoom, ensureUser, env, login, uploadLibraryFile } from './helpers';
+import {
+	blur,
+	createRoom,
+	ensureUser,
+	env,
+	login,
+	newE2EContext,
+	uploadLibraryFile
+} from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 const OUT = process.env.E2E_SHOTS_DIR ?? '';
@@ -46,10 +54,10 @@ async function add(page: Page, url: string, action: 'Play now' | 'Add to queue')
 }
 
 test.beforeAll(async ({ browser }) => {
-	ctxA = await browser.newContext({ viewport: VP.desktop, baseURL: env.base });
+	ctxA = await newE2EContext(browser, VP.desktop);
 	await login(ctxA.request, env.adminUser, env.adminPass);
 	await ensureUser(ctxA.request);
-	ctxB = await browser.newContext({ viewport: VP.desktop, baseURL: env.base });
+	ctxB = await newE2EContext(browser, VP.desktop);
 	await login(ctxB.request, env.userName, env.userPass);
 	if (env.mediaDir) await uploadLibraryFile(ctxA.request, path.join(env.mediaDir, 'long.mp4'));
 	roomUrl = `/room/${await createRoom(ctxA.request, 'Movie night')}`;

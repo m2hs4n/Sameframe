@@ -20,7 +20,7 @@ Conventions
 
   Codes: `bad_request` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404,
   `conflict` 409, `too_large` 413, `unsupported_media` 415, `rate_limited` 429,
-  `internal` 500. `message` is safe to show to the user.
+  `internal` 500, plus `wrong_password` 400 (see §2.2). `message` is safe to show to the user.
 
 ---
 
@@ -464,7 +464,8 @@ Decisions taken during implementation. They are part of the contract.
   attempts count towards the rate limit; a successful login clears the counter.
 - `POST /auth/register` → `200`. Invalid or expired invite → `403`. A taken username →
   `409` and the invite is not consumed.
-- `POST /auth/password` with a wrong current password → `400`.
+- `POST /auth/password` with a wrong current password → `400` with code `wrong_password`;
+  an invalid new password → `400` `bad_request`.
 - Admin guards: acting on yourself (demote / disable / delete) → `400`; removing the last
   active admin → `409`. Invites accept `maxUses` 1–1000 and `expiresInHours` up to 8784.
 - Sessions slide on any authenticated request, but only `GET /auth/me` re-issues the cookie

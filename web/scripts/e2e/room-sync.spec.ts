@@ -19,6 +19,7 @@ import {
 	ensureUser,
 	env,
 	login,
+	newE2EContext,
 	probe,
 	probeBoth,
 	uploadLibraryFile
@@ -38,7 +39,7 @@ let libraryName: string;
 const wsList: import('@playwright/test').WebSocket[] = [];
 
 async function newUserContext(browser: Browser, user: string, pass: string) {
-	const ctx = await browser.newContext({ viewport: VIEWPORT, baseURL: env.base });
+	const ctx = await newE2EContext(browser, VIEWPORT);
 	await login(ctx.request, user, pass);
 	return ctx;
 }

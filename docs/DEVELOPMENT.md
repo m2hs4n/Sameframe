@@ -87,6 +87,13 @@ make lint         # cargo fmt --check, cargo clippy --all-targets -D warnings,
   The media directory must contain `long.mp4` (≥ 90 s), `short.mp4` (≈ 8 s) and
   `tone.mp3`. The header of `web/scripts/e2e/room-sync.spec.ts` documents every `E2E_*`
   variable (accounts, optional live YouTube / HLS checks, headed mode, traces).
+  To test the production configuration (real Content-Security-Policy, precompressed
+  assets, SPA fallback) point `E2E_BASE_URL` at the server itself instead of Vite, e.g.
+  `http://127.0.0.1:8080` with `MATINEE_STATIC_DIR=../web/build`. `prod-walk.spec.ts`
+  (`npm run test:e2e -- prod-walk`) visits every page and fails on any CSP violation,
+  console error or failed request. The specs reach the room store through a hook that
+  only exists when `window.__matineeE2E` is set before load.
+- `matinee-server --version` and `--help` print and exit; any other argument is an error.
 
 CI (`.github/workflows/ci.yml`) runs the unit and integration tests, lint, `svelte-check`,
 `npm run build` and a Docker build on every push and pull request.

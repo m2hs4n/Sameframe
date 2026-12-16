@@ -417,10 +417,14 @@ These are requirements, not suggestions.
 
 - Argon2id passwords; hashed session tokens; login rate limit (per IP + username).
 - `Origin` must match the public URL on all state-changing requests and on WebSocket upgrade.
-- Security headers on every response: CSP (self + YouTube frames/scripts, media and images from any
-  http(s) origin — plain-http sources only matter on plain-http installs; browsers block
-  mixed content on https regardless), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`,
-  `frame-ancestors 'none'`.
+- Security headers on every response: `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin`, and a Content-Security-Policy: scripts from self, the
+  hashed SvelteKit bootstrap and the YouTube IFrame API only (no `unsafe-eval`, no inline
+  scripts); stylesheets from self (`style-src-elem 'self'`; inline `style=""` attributes
+  are allowed because Svelte sets them); frames from YouTube only; images, media and
+  XHR from self and any http(s) origin (plain-http sources only matter on plain-http
+  installs — browsers block mixed content on https); `blob:` media for hls.js;
+  `worker-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`.
 - All user text (names, chat, titles, file names) is rendered as text, never as HTML.
 - Uploads: size cap, type verified by `ffprobe`, stored under generated names.
 - External processes are spawned with argument vectors, with timeouts, never via a shell.

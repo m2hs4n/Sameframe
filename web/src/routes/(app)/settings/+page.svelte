@@ -66,9 +66,9 @@
 			pwTouched = false;
 			toast.success('Password changed. Other devices were signed out.');
 		} catch (err) {
-			// A wrong current password is a 400 (PROTOCOL §4): show it on that field, in the
-			// server's words.
-			if (isApiError(err) && err.status === 400 && (!err.message || /current/i.test(err.message))) {
+			// A wrong current password is a 400 with code `wrong_password`: show it on that
+			// field, in the server's words.
+			if (isApiError(err) && err.code === 'wrong_password') {
 				currentError = err.message || 'Your current password is wrong.';
 				pwError = null;
 			} else {

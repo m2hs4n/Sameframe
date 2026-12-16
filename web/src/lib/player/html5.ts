@@ -3,7 +3,8 @@
  *
  * Wraps one <video> element owned by Player.svelte (audio plays through it too; the UI shows a
  * cover instead of the picture). hls.js is imported dynamically only for `.m3u8` sources on
- * browsers without native HLS (everything but Safari / iOS).
+ * browsers without native HLS (Firefox, Chrome before 141; Safari and newer Chrome play HLS
+ * natively).
  *
  * Raw media element events are NEVER treated as user intent (ARCHITECTURE §5.4): a backgrounded
  * tab or a locked phone pausing the element must not pause the room. Intent only comes from

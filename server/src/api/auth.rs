@@ -155,7 +155,9 @@ async fn change_password(
     validate_password(&req.new)?;
     let mut user = auth.user;
     if !password::verify(req.current, Some(user.password_hash.clone())).await {
-        return Err(ApiError::bad_request(
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "wrong_password",
             "Your current password is not correct.",
         ));
     }

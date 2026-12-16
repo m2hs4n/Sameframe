@@ -210,6 +210,7 @@ export type DownloadJob = {
 
 export type ErrorCode =
 	| 'bad_request'
+	| 'wrong_password'
 	| 'unauthorized'
 	| 'forbidden'
 	| 'not_found'

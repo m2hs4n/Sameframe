@@ -3,7 +3,7 @@
  * viewers. Opt-in: `E2E_LIVE=1 npm run test:e2e -- room-sources`.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { blur, createRoom, ensureUser, env, login, probeBoth } from './helpers';
+import { blur, createRoom, ensureUser, env, login, newE2EContext, probeBoth } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 test.skip(!process.env.E2E_LIVE, 'set E2E_LIVE=1 to test live YouTube / HLS sources');
@@ -31,10 +31,10 @@ async function add(page: Page, url: string) {
 }
 
 test.beforeAll(async ({ browser }) => {
-	ctxA = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: env.base });
+	ctxA = await newE2EContext(browser, { width: 1280, height: 800 });
 	await login(ctxA.request, env.adminUser, env.adminPass);
 	await ensureUser(ctxA.request);
-	ctxB = await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: env.base });
+	ctxB = await newE2EContext(browser, { width: 1280, height: 800 });
 	await login(ctxB.request, env.userName, env.userPass);
 	const id = await createRoom(ctxA.request, 'E2E live sources');
 	a = await ctxA.newPage();
@@ -62,9 +62,18 @@ test('HLS stream plays in sync (hls.js)', async () => {
 		)
 		.toBe(true);
 	await a.waitForTimeout(3000);
-	const s = await probeBoth(a, b);
-	console.log(`[live] hls diff=${(s.diff * 1000).toFixed(0)}ms a=${s.a.t.toFixed(2)}`);
-	expect(s.diff).toBeLessThan(0.3);
+	// A remote stream can stall one viewer for a moment while it starts (≈ 0.5 s apart);
+	// the sync engine then converges by rate nudging within a few seconds.
+	await expect
+		.poll(
+			async () => {
+				const s = await probeBoth(a, b);
+				console.log(`[live] hls diff=${(s.diff * 1000).toFixed(0)}ms a=${s.a.t.toFixed(2)}`);
+				return s.diff;
+			},
+			{ timeout: 12_000, intervals: [1000] }
+		)
+		.toBeLessThan(0.3);
 });
 
 test('YouTube embed plays, pauses and resumes on both', async () => {

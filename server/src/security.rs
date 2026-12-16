@@ -27,15 +27,21 @@ pub fn content_security_policy(script_hashes: &[String]) -> HeaderValue {
     // `http://` video links, thumbnails and HLS playlists/segments (fetched by hls.js via
     // XHR/fetch, hence connect-src) must load. On https deployments the browser's
     // mixed-content rules block them regardless of this policy, so it costs nothing there.
+    // `'self'` in connect-src covers the same-origin `ws:`/`wss:` room socket and SSE.
+    // Styles: `style=""` attributes (set by Svelte and the UI library) need 'unsafe-inline',
+    // but `<style>` elements may only come from our own stylesheets (style-src-elem).
+    // media-src `blob:` is hls.js's MediaSource; hls.js's ESM build runs no worker, and the
+    // app uses no `data:`/`blob:` images or fonts.
     let csp = format!(
         "default-src 'self'; \
          script-src {script_src}; \
          style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data: blob: https: http:; \
+         style-src-elem 'self'; \
+         img-src 'self' https: http:; \
          media-src 'self' blob: https: http:; \
          connect-src 'self' https: http:; \
-         font-src 'self' data:; \
-         worker-src 'self' blob:; \
+         font-src 'self'; \
+         worker-src 'self'; \
          frame-src https://www.youtube.com https://www.youtube-nocookie.com; \
          object-src 'none'; \
          base-uri 'self'; \
@@ -221,5 +227,25 @@ mod tests {
             "script-src 'self' https://www.youtube.com https://s.ytimg.com 'sha256-abc';"
         ));
         assert!(s.contains("frame-ancestors 'none'"));
+    }
+
+    /// The exact policy the production walk (web/scripts/e2e/prod-walk.spec.ts) verified
+    /// without violations; change it only together with that check.
+    #[test]
+    fn csp_is_exact() {
+        let v = content_security_policy(&["'sha256-abc'".into()]);
+        assert_eq!(
+            v.to_str().unwrap(),
+            "default-src 'self'; \
+             script-src 'self' https://www.youtube.com https://s.ytimg.com 'sha256-abc'; \
+             style-src 'self' 'unsafe-inline'; style-src-elem 'self'; \
+             img-src 'self' https: http:; media-src 'self' blob: https: http:; \
+             connect-src 'self' https: http:; font-src 'self'; worker-src 'self'; \
+             frame-src https://www.youtube.com https://www.youtube-nocookie.com; \
+             object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+        );
+        let s = v.to_str().unwrap();
+        assert!(!s.contains("unsafe-eval"));
+        assert!(!s.contains("script-src 'self' 'unsafe-inline'"));
     }
 }

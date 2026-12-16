@@ -15,7 +15,7 @@ use crate::auth::AuthUser;
 use crate::db;
 use crate::db::downloads::{DownloadRow, NewDownload};
 use crate::downloads::check_url;
-use crate::downloads::worker::ytdlp_available;
+use crate::downloads::worker::{self, ytdlp_available};
 use crate::downloads::ytdlp::{self, MISSING, QUALITIES};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -95,10 +95,11 @@ async fn probe(
     let url = check_url(&req.url, state.config.allow_private_downloads)
         .await
         .map_err(ApiError::bad_request)?;
+    let cache_dir = worker::cache_dir(&state);
+    let _ = tokio::fs::create_dir_all(&cache_dir).await;
     let info = ytdlp::probe(
         &state.config.ytdlp_bin,
-        url.as_str(),
-        None,
+        ytdlp::probe_args(url.as_str(), None, &cache_dir),
         PROBE_TIMEOUT,
         &state.shutdown,
     )

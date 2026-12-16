@@ -1,7 +1,7 @@
 /** Setup helpers for the room e2e tests: REST calls with the required Origin header. */
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { APIRequestContext, Page } from '@playwright/test';
+import type { APIRequestContext, Browser, BrowserContext, Page } from '@playwright/test';
 
 export const env = {
 	base: process.env.E2E_BASE_URL ?? 'http://localhost:5174',
@@ -14,6 +14,21 @@ export const env = {
 };
 
 const origin = () => new URL(env.base).origin;
+
+/**
+ * A browser context whose room pages expose their store as `window.__matineeRoom` (which the
+ * probes below read) — also in production builds, so the suite can run against the backend.
+ */
+export async function newE2EContext(
+	browser: Browser,
+	viewport: { width: number; height: number }
+): Promise<BrowserContext> {
+	const ctx = await browser.newContext({ viewport, baseURL: env.base });
+	await ctx.addInitScript(() => {
+		(window as unknown as { __matineeE2E?: boolean }).__matineeE2E = true;
+	});
+	return ctx;
+}
 
 async function call<T>(
 	req: APIRequestContext,
@@ -103,7 +118,7 @@ export async function uploadLibraryFile(
 	return f;
 }
 
-/* ---- in-page probes (window.__matineeRoom is exposed in dev builds) ---------------------- */
+/* ---- in-page probes (window.__matineeRoom, see newE2EContext) ---------------------------- */
 
 export type Probe = {
 	t: number;

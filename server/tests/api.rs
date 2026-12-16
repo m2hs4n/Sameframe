@@ -129,20 +129,22 @@ async fn change_password_revokes_other_sessions() {
     let mut alice2 = app.client();
     alice2.login("alice", "password-123").await;
 
-    let (s, _) = alice
+    let (s, b) = alice
         .post(
             "/api/auth/password",
             json!({ "current": "bad", "new": "new-password-1" }),
         )
         .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    let (s, _) = alice
+    assert_eq!(b["error"]["code"], "wrong_password");
+    let (s, b) = alice
         .post(
             "/api/auth/password",
             json!({ "current": "password-123", "new": "short" }),
         )
         .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(b["error"]["code"], "bad_request");
     let (s, _) = alice
         .post(
             "/api/auth/password",
@@ -543,7 +545,7 @@ async fn serves_the_spa() {
     );
     // Plain-http media works on plain-http deployments (LAN without TLS).
     for directive in [
-        "img-src 'self' data: blob: https: http:;",
+        "img-src 'self' https: http:;",
         "media-src 'self' blob: https: http:;",
         "connect-src 'self' https: http:;",
     ] {

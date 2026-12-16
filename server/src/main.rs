@@ -1,4 +1,4 @@
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 
 use anyhow::Context;
 use matinee_server::config::Config;
@@ -7,14 +7,81 @@ use tracing_subscriber::EnvFilter;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+const USAGE: &str = "\
+Usage: matinee-server [--help | --version]
+
+Matinee, a self-hosted watch-together server. It takes no arguments: it is configured
+with MATINEE_* environment variables (MATINEE_BIND, MATINEE_DATA_DIR, MATINEE_STATIC_DIR,
+MATINEE_PUBLIC_URL, MATINEE_ADMIN_PASSWORD, ...), documented in docs/CONFIGURATION.md.
+
+Options:
+  -h, --help       print this help and exit
+  -V, --version    print the version and exit
+";
+
+/// What the command line asks for.
+#[derive(Debug, PartialEq)]
+enum Cli {
+    Serve,
+    Help,
+    Version,
+    /// An argument we do not understand.
+    Invalid(String),
+}
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> Cli {
+    match (args.next(), args.next()) {
+        (None, _) => Cli::Serve,
+        (Some(a), None) if a == "-h" || a == "--help" => Cli::Help,
+        (Some(a), None) if a == "-V" || a == "--version" => Cli::Version,
+        (Some(a), None) => Cli::Invalid(a),
+        (Some(_), Some(b)) => Cli::Invalid(b),
+    }
+}
+
+/// Log output to stdout that never fails: a closed or broken stdout (e.g. `| head -1`)
+/// must not stop the server, so write errors are swallowed.
+struct LogWriter;
+
+impl Write for LogWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let _ = std::io::stdout().lock().write_all(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        let _ = std::io::stdout().lock().flush();
+        Ok(())
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    match parse_args(std::env::args().skip(1)) {
+        Cli::Serve => {}
+        Cli::Help => {
+            let _ = write!(std::io::stdout(), "{USAGE}");
+            return Ok(());
+        }
+        Cli::Version => {
+            let _ = writeln!(
+                std::io::stdout(),
+                "matinee-server {}",
+                env!("CARGO_PKG_VERSION")
+            );
+            return Ok(());
+        }
+        Cli::Invalid(arg) => {
+            eprint!("matinee-server: unexpected argument '{arg}'\n\n{USAGE}");
+            std::process::exit(2);
+        }
+    }
     let config = Config::from_env()?;
     let filter = EnvFilter::try_new(format!("{},sqlx=warn,hyper=warn", config.log))
         .or_else(|_| EnvFilter::try_new("info"))?;
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_ansi(std::io::stdout().is_terminal())
+        .with_writer(|| LogWriter)
         .init();
 
     let bind = config.bind;
@@ -46,5 +113,25 @@ async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => {}
         () = term => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Cli {
+        parse_args(args.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn command_line() {
+        assert_eq!(parse(&[]), Cli::Serve);
+        assert_eq!(parse(&["--version"]), Cli::Version);
+        assert_eq!(parse(&["-V"]), Cli::Version);
+        assert_eq!(parse(&["--help"]), Cli::Help);
+        assert_eq!(parse(&["-h"]), Cli::Help);
+        assert_eq!(parse(&["serve"]), Cli::Invalid("serve".into()));
+        assert_eq!(parse(&["--version", "x"]), Cli::Invalid("x".into()));
     }
 }

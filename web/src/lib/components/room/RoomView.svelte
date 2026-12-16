@@ -40,8 +40,9 @@
 	});
 
 	onMount(() => {
-		// Development aid (and the e2e sync test): inspect the room from the console.
-		if (import.meta.env.DEV)
+		// Development aid (and the e2e tests, which opt in with `window.__matineeE2E` so they
+		// can also run against a production build): inspect the room from the console.
+		if (import.meta.env.DEV || (window as unknown as { __matineeE2E?: boolean }).__matineeE2E)
 			(window as unknown as { __matineeRoom?: RoomStore }).__matineeRoom = store;
 		store.connect();
 		return () => store.destroy();

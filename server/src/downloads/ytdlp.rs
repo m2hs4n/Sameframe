@@ -165,20 +165,38 @@ pub fn parse_info(v: &Value) -> Info {
     }
 }
 
-/// Runs `yt-dlp --dump-single-json` (with `format` = the `-f` the download will use).
+/// `--cache-dir=<dir>`: probe and download share yt-dlp's cache (player signatures etc.).
+fn cache_dir_arg(cache_dir: &Path) -> OsString {
+    let mut cache = OsString::from("--cache-dir=");
+    cache.push(cache_dir.as_os_str());
+    cache
+}
+
+/// Arguments for `yt-dlp --dump-single-json` (with `format` = the `-f` the download will use).
+pub fn probe_args(url: &str, format: Option<&str>, cache_dir: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["--dump-single-json", "--no-playlist", "--no-warnings"]
+        .iter()
+        .map(OsString::from)
+        .collect();
+    if let Some(f) = format {
+        args.push("-f".into());
+        args.push(f.into());
+    }
+    args.push(cache_dir_arg(cache_dir));
+    args.push("--".into());
+    args.push(url.into());
+    args
+}
+
+/// Runs yt-dlp with [`probe_args`] and parses its JSON.
 pub async fn probe(
     bin: &str,
-    url: &str,
-    format: Option<&str>,
+    args: Vec<OsString>,
     timeout: Duration,
     cancel: &CancellationToken,
 ) -> Result<Info, YtError> {
     let mut cmd = exec::command(bin);
-    cmd.args(["--dump-single-json", "--no-playlist", "--no-warnings"]);
-    if let Some(f) = format {
-        cmd.arg("-f").arg(f);
-    }
-    cmd.arg("--").arg(url);
+    cmd.args(args);
     let out = exec::run(cmd, timeout, cancel).await?;
     if !out.status.success() {
         return Err(YtError::Failed(error_message(&String::from_utf8_lossy(
@@ -223,8 +241,6 @@ pub fn download_args(
 ) -> Vec<OsString> {
     let mut out_template = dir.as_os_str().to_owned();
     out_template.push("/media.%(ext)s");
-    let mut cache = OsString::from("--cache-dir=");
-    cache.push(cache_dir.as_os_str());
     let progress = format!(
         "download:{PROGRESS_TAG}|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|\
          %(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.format_id)s"
@@ -248,7 +264,7 @@ pub fn download_args(
     .map(OsString::from)
     .collect();
     args.push(out_template);
-    args.push(cache);
+    args.push(cache_dir_arg(cache_dir));
     args.push("--".into());
     args.push(url.into());
     args
@@ -532,6 +548,29 @@ mod tests {
         assert!(args.contains(&"--no-playlist".to_owned()));
         assert!(args.contains(&"--cache-dir=/data/cache/yt-dlp".to_owned()));
         assert_eq!(&args[args.len() - 2..], ["--", "https://x.example/v"]);
+
+        let probe = probe_args(
+            "https://x.example/v",
+            Some("bv*+ba/b"),
+            Path::new("/data/cache/yt-dlp"),
+        );
+        let probe: Vec<String> = probe
+            .into_iter()
+            .map(|a| a.into_string().unwrap())
+            .collect();
+        assert_eq!(
+            probe,
+            [
+                "--dump-single-json",
+                "--no-playlist",
+                "--no-warnings",
+                "-f",
+                "bv*+ba/b",
+                "--cache-dir=/data/cache/yt-dlp",
+                "--",
+                "https://x.example/v"
+            ]
+        );
     }
 
     #[test]

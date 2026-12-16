@@ -69,7 +69,8 @@ fn job_dir(state: &AppState, id: &str) -> PathBuf {
     storage::tmp_path(&state.config, &format!("dl-{id}"))
 }
 
-fn cache_dir(state: &AppState) -> PathBuf {
+/// yt-dlp's cache directory, shared by every probe and download.
+pub fn cache_dir(state: &AppState) -> PathBuf {
     state.config.data_dir.join("cache").join("yt-dlp")
 }
 
@@ -202,10 +203,10 @@ async fn job(
 
     // 1. Probe with the same format selector the download will use.
     let selector = ytdlp::format_selector(&row.quality);
+    let _ = tokio::fs::create_dir_all(cache_dir(state)).await;
     let info = ytdlp::probe(
         &cfg.ytdlp_bin,
-        &row.url,
-        Some(&selector),
+        ytdlp::probe_args(&row.url, Some(&selector), &cache_dir(state)),
         PROBE_TIMEOUT,
         token,
     )
@@ -234,7 +235,6 @@ async fn job(
     tokio::fs::create_dir_all(dir)
         .await
         .map_err(|e| Outcome::Failed(format!("Could not create a work directory: {e}")))?;
-    let _ = tokio::fs::create_dir_all(cache_dir(state)).await;
     let args = ytdlp::download_args(
         &row.url,
         &row.quality,

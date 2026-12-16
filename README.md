@@ -20,6 +20,8 @@ position in step.
 </p>
 <!-- /screenshots -->
 
+Screenshots show scenes from Big Buck Bunny / Sintel / Tears of Steel / Elephants Dream © Blender Foundation (CC BY).
+
 ## Features
 
 - **Tight sync.** A server-side clock and a client sync engine keep viewers within about

@@ -15,6 +15,7 @@ use super::actor::{self, ActorMsg, SessionFilter};
 use super::protocol::{Media, MediaKind, Playback, RoomSettingsPatch};
 use super::state::{RoomInit, UserBrief};
 use crate::db;
+use crate::ice::IceConfig;
 use crate::room::protocol::KickReason;
 use crate::util;
 
@@ -50,12 +51,21 @@ pub struct RoomHandle {
     generation: u64,
 }
 
+/// What rooms need to run their calls.
+#[derive(Debug, Clone, Default)]
+pub struct CallSettings {
+    /// `MATINEE_CALL_MAX`.
+    pub max: usize,
+    pub ice: IceConfig,
+}
+
 #[derive(Clone)]
 pub struct Registry(Arc<Inner>);
 
 struct Inner {
     db: SqlitePool,
     http: reqwest::Client,
+    calls: CallSettings,
     rooms: Mutex<HashMap<String, RoomHandle>>,
     /// Serialises loads so a room is never spawned twice.
     load_lock: tokio::sync::Mutex<()>,
@@ -65,10 +75,11 @@ struct Inner {
 }
 
 impl Registry {
-    pub fn new(db: SqlitePool, http: reqwest::Client) -> Self {
+    pub fn new(db: SqlitePool, http: reqwest::Client, calls: CallSettings) -> Self {
         Self(Arc::new(Inner {
             db,
             http,
+            calls,
             rooms: Mutex::new(HashMap::new()),
             load_lock: tokio::sync::Mutex::new(()),
             generation: AtomicU64::new(0),
@@ -85,6 +96,9 @@ impl Registry {
     }
     pub(super) fn tasks(&self) -> &TaskTracker {
         &self.0.tasks
+    }
+    pub(super) fn calls(&self) -> &CallSettings {
+        &self.0.calls
     }
 
     /// The handle of a running actor.
@@ -106,7 +120,7 @@ impl Registry {
         if self.0.shutting_down.load(Ordering::SeqCst) {
             anyhow::bail!("server is shutting down");
         }
-        let Some(init) = load(&self.0.db, id).await? else {
+        let Some(init) = load(&self.0.db, id, self.0.calls.max).await? else {
             return Ok(None);
         };
         let generation = self.0.generation.fetch_add(1, Ordering::Relaxed);
@@ -208,7 +222,7 @@ impl Registry {
 }
 
 /// Builds a room from the database. After a restart a room resumes paused where it was.
-async fn load(db: &SqlitePool, id: &str) -> anyhow::Result<Option<RoomInit>> {
+async fn load(db: &SqlitePool, id: &str, call_max: usize) -> anyhow::Result<Option<RoomInit>> {
     let Some(row) = db::rooms::get(db, id).await? else {
         return Ok(None);
     };
@@ -232,5 +246,7 @@ async fn load(db: &SqlitePool, id: &str) -> anyhow::Result<Option<RoomInit>> {
         queue,
         roster,
         chat_id_prefix: format!("{}-", util::random_id(6)),
+        call_max,
+        new_peer_id: || util::random_id(12),
     }))
 }

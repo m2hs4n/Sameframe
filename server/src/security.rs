@@ -63,8 +63,17 @@ pub async fn security_headers(State(state): State<AppState>, req: Request, next:
         .or_insert(HeaderValue::from_static("same-origin"));
     h.entry(X_FRAME_OPTIONS)
         .or_insert(HeaderValue::from_static("DENY"));
+    h.entry(PERMISSIONS_POLICY)
+        .or_insert(HeaderValue::from_static(PERMISSIONS_POLICY_VALUE));
     res
 }
+
+/// `Permissions-Policy` header name (not in `http`'s constants).
+pub const PERMISSIONS_POLICY: &str = "permissions-policy";
+/// Calls need the camera and microphone on our own origin; screen capture and location
+/// are never used.
+pub const PERMISSIONS_POLICY_VALUE: &str =
+    "camera=(self), microphone=(self), display-capture=(), geolocation=()";
 
 fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
     headers

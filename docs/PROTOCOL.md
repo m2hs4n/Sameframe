@@ -306,7 +306,7 @@ Progress events for one job are throttled to at most 2 per second.
 ## 3. Room WebSocket
 
 `GET /api/rooms/:id/ws`. Text frames, one JSON object each, discriminated by `t`.
-Maximum frame size 16 KB. The server sends WebSocket pings every 15 s and drops a
+Maximum frame size 64 KB. The server sends WebSocket pings every 15 s and drops a
 connection silent for 45 s.
 
 ### 3.1 Server → client
@@ -400,7 +400,7 @@ connections; `Member.connections` counts them and a system chat line is emitted 
 the first join / last leave (debounced 3 s so a reload does not spam the chat).
 
 **Effective permissions.** Owner, moderators, admins: all `true`. Members:
-`override ?? room default` for each of the three.
+`override ?? room default` for each of the four.
 
 **Playback commands.** With `now` = server time and
 `expected = playing ? position + (now - at)/1000 * rate : position`:
@@ -636,6 +636,13 @@ now). The WebSocket frame cap is 64 KB (SDP blobs); `rtc.signal.data` is capped 
 - Signalling has its own rate limit (200 messages / 10 s per connection) so ICE trickle is
   never throttled by the general limit; `react` is limited to 5 / 3 s and unknown emoji →
   `error bad_request`.
+- Decisions: `rtc.peer` also reaches the joiner. Moving a session sends `rtc.left
+  {reason:"moved"}` to the old connection, `rtc.peer.gone`, then `rtc.joined` / `rtc.peer`
+  with a new `peerId`; a user already in a full call may still move. `rtc.state` is
+  broadcast only when something changed. `rtc.signal.data` must be a JSON object; it is
+  relayed with its string contents untouched (key order may change). `react` counts
+  towards the general message limit; `rtc.signal` does not. `peerId`s are 12 random
+  URL-safe characters; "greater" means plain string comparison.
 - Call state lives in memory only; it is never persisted. `member.perms` accepts `call` in
   `overrides`, `room.update` accepts `defaultCall`.
 - ICE servers: `MATINEE_ICE_SERVERS` (JSON, default one public STUN server) plus, when

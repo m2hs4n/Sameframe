@@ -22,8 +22,8 @@ use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::util;
 
-/// Maximum size of an incoming frame/message.
-pub const MAX_MESSAGE_BYTES: usize = 16 * 1024;
+/// Maximum size of an incoming frame/message (SDP blobs ride `rtc.signal`).
+pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// Per-connection outbound queue; a connection that falls this far behind is dropped.
 const OUTBOX_CAPACITY: usize = 256;
 const PING_INTERVAL: Duration = Duration::from_secs(15);
@@ -202,11 +202,14 @@ impl Window {
     }
 }
 
-/// Per-connection rate limits (PROTOCOL §3.3).
+/// Per-connection rate limits (PROTOCOL §3.3, §5.3).
 struct Limits {
     overall: Window,
     chat: Window,
     status: Window,
+    react: Window,
+    /// `rtc.signal` only, instead of `overall`: ICE trickle comes in bursts.
+    signal: Window,
     /// Rate-limit violations; too many and the connection is closed.
     violations: Window,
 }
@@ -217,6 +220,8 @@ impl Limits {
             overall: Window::new(30, 1_000),
             chat: Window::new(5, 3_000),
             status: Window::new(4, 1_000),
+            react: Window::new(5, 3_000),
+            signal: Window::new(200, 10_000),
             violations: Window::new(50, 10_000),
         }
     }
@@ -265,12 +270,18 @@ async fn read_loop(
 
         let now = util::now_ms();
         let parsed = ClientFrame::parse(&text);
-        let within_limits = limits.overall.hit(now)
-            && match parsed.as_ref().map(|f| &f.cmd) {
-                Ok(ClientCmd::Chat { .. }) => limits.chat.hit(now),
-                Ok(ClientCmd::Status { .. }) => limits.status.hit(now),
-                _ => true,
-            };
+        let within_limits = match parsed.as_ref().map(|f| &f.cmd) {
+            Ok(ClientCmd::RtcSignal { .. }) => limits.signal.hit(now),
+            cmd => {
+                limits.overall.hit(now)
+                    && match cmd {
+                        Ok(ClientCmd::Chat { .. }) => limits.chat.hit(now),
+                        Ok(ClientCmd::Status { .. }) => limits.status.hit(now),
+                        Ok(ClientCmd::React { .. }) => limits.react.hit(now),
+                        _ => true,
+                    }
+            }
+        };
         if !within_limits {
             if !limits.violations.hit(now) {
                 outbox.close(CLOSE_POLICY, "too many messages");

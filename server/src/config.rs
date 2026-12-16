@@ -5,6 +5,11 @@ use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 
+use crate::ice::IceConfig;
+
+/// `MATINEE_CALL_MAX` bounds: a mesh call needs two people and grows quadratically.
+pub const CALL_MAX_RANGE: (u64, u64) = (2, 16);
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub bind: SocketAddr,
@@ -30,6 +35,10 @@ pub struct Config {
     pub ffmpeg_bin: String,
     pub ffprobe_bin: String,
     pub ytdlp_bin: String,
+    /// `MATINEE_CALL_MAX`: people in one room's voice/video call (2–16, default 8).
+    pub call_max: usize,
+    /// `MATINEE_ICE_SERVERS`, `MATINEE_TURN_URLS`, `MATINEE_TURN_SECRET`.
+    pub ice: IceConfig,
 }
 
 impl Config {
@@ -67,6 +76,15 @@ impl Config {
             None => None,
         };
         let session_days = parse_num("MATINEE_SESSION_DAYS", 30)?.clamp(1, 3650) as i64;
+        let (call_min, call_max) = CALL_MAX_RANGE;
+        let call_max = parse_num("MATINEE_CALL_MAX", 8)?.clamp(call_min, call_max) as usize;
+        let ice = IceConfig::from_env(
+            var("MATINEE_ICE_SERVERS").as_deref(),
+            var("MATINEE_TURN_URLS").as_deref(),
+            get("MATINEE_TURN_SECRET")
+                .filter(|s| !s.is_empty())
+                .as_deref(),
+        )?;
 
         Ok(Self {
             bind,
@@ -94,6 +112,8 @@ impl Config {
             ffmpeg_bin: var("MATINEE_FFMPEG_BIN").unwrap_or_else(|| "ffmpeg".into()),
             ffprobe_bin: var("MATINEE_FFPROBE_BIN").unwrap_or_else(|| "ffprobe".into()),
             ytdlp_bin: var("MATINEE_YTDLP_BIN").unwrap_or_else(|| "yt-dlp".into()),
+            call_max,
+            ice,
         })
     }
 
@@ -179,6 +199,34 @@ mod tests {
         let c = cfg(&[("MATINEE_MIN_FREE_MB", "5")]).unwrap();
         assert_eq!(c.min_free_bytes(u64::MAX), 5 * 1024 * 1024);
         assert!(cfg(&[("MATINEE_MIN_FREE_MB", "lots")]).is_err());
+    }
+
+    #[test]
+    fn call_settings() {
+        let c = cfg(&[]).unwrap();
+        assert_eq!(c.call_max, 8);
+        assert_eq!(c.ice.servers.len(), 1);
+        assert!(c.ice.turn.is_none());
+        assert_eq!(cfg(&[("MATINEE_CALL_MAX", "1")]).unwrap().call_max, 2);
+        assert_eq!(cfg(&[("MATINEE_CALL_MAX", "99")]).unwrap().call_max, 16);
+        assert_eq!(cfg(&[("MATINEE_CALL_MAX", "4")]).unwrap().call_max, 4);
+        assert!(cfg(&[("MATINEE_CALL_MAX", "many")]).is_err());
+        assert!(
+            cfg(&[("MATINEE_ICE_SERVERS", "[]")])
+                .unwrap()
+                .ice
+                .servers
+                .is_empty()
+        );
+        let e = cfg(&[("MATINEE_ICE_SERVERS", "stun:x")]).unwrap_err();
+        assert!(format!("{e:#}").contains("MATINEE_ICE_SERVERS must be a JSON array"));
+        let c = cfg(&[
+            ("MATINEE_TURN_URLS", "turn:t.example:3478"),
+            ("MATINEE_TURN_SECRET", "s"),
+        ])
+        .unwrap();
+        assert_eq!(c.ice.turn.unwrap().urls, ["turn:t.example:3478"]);
+        assert!(cfg(&[("MATINEE_TURN_URLS", "turn:t.example:3478")]).is_err());
     }
 
     #[test]

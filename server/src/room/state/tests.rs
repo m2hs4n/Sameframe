@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::*;
 use crate::room::protocol::{MediaKind, MediaSource, PermOverridesPatch, ReportedStatus};
 
@@ -5,6 +7,13 @@ const T0: i64 = 1_700_000_000_000;
 const OWNER: ConnId = 1;
 const ALICE: ConnId = 2;
 const BOB: ConnId = 3;
+/// Small, so the cap is easy to reach.
+const CALL_MAX: usize = 3;
+
+fn peer_id() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("peer{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
 
 fn user(id: &str, admin: bool) -> UserBrief {
     UserBrief {
@@ -40,6 +49,8 @@ fn new_room(settings: RoomSettings) -> RoomState {
         queue: Vec::new(),
         roster: Vec::new(),
         chat_id_prefix: "c-".into(),
+        call_max: CALL_MAX,
+        new_peer_id: peer_id,
     })
 }
 
@@ -137,6 +148,7 @@ fn set_override(r: &mut RoomState, target: &str, control: Option<bool>) {
                 control: Some(control),
                 queue: None,
                 chat: None,
+                call: None,
             },
         },
     );
@@ -696,6 +708,8 @@ fn restored_seq_acts_as_barrier() {
         queue: Vec::new(),
         roster: Vec::new(),
         chat_id_prefix: "c-".into(),
+        call_max: CALL_MAX,
+        new_peer_id: peer_id,
     });
     join(&mut r, ALICE, user("alice", false));
     assert_eq!(seek(&mut r, T0, ALICE, 30.0, 9), 0);
@@ -1109,6 +1123,7 @@ fn queue_add_validation_and_permission() {
                 control: None,
                 queue: Some(Some(false)),
                 chat: None,
+                call: None,
             },
         },
     );
@@ -1285,6 +1300,7 @@ fn chat_rules() {
                 control: None,
                 queue: None,
                 chat: Some(Some(false)),
+                call: None,
             },
         },
     );
@@ -1509,6 +1525,7 @@ fn perms_merge_and_notify_target() {
                 control: Some(Some(false)),
                 queue: Some(Some(true)),
                 chat: None,
+                call: None,
             },
         },
     );
@@ -1536,6 +1553,7 @@ fn perms_merge_and_notify_target() {
                 control: Some(None),
                 queue: None,
                 chat: None,
+                call: None,
             },
         },
     );
@@ -1699,4 +1717,525 @@ fn room_names() {
     assert!(validate_room_name(&"x".repeat(61)).is_err());
     assert!(validate_room_name("a\nb").is_err());
     assert!(validate_room_name(&"é".repeat(60)).is_ok());
+}
+
+// ------------------------------------------------------------------ call
+
+fn rtc_join(r: &mut RoomState, conn: ConnId, audio: bool, video: bool) -> Vec<Effect> {
+    cmd(r, T0, conn, ClientCmd::RtcJoin { audio, video })
+}
+
+/// The peer id handed out by an `rtc.join` (asserting it was accepted).
+fn joined(fx: &[Effect], conn: ConnId) -> String {
+    fx.iter()
+        .find_map(|e| match e {
+            Effect::CallJoined {
+                conn: c, peer_id, ..
+            } if *c == conn => Some(peer_id.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no rtc.joined for {conn}: {fx:?}"))
+}
+
+fn peer_ids(r: &RoomState) -> Vec<(String, String)> {
+    r.call_peers()
+        .into_iter()
+        .map(|p| (p.user.id, p.peer_id))
+        .collect()
+}
+
+fn gone(peer: &str) -> Effect {
+    Effect::Send(
+        Target::All,
+        ServerMsg::RtcPeerGone {
+            peer_id: peer.into(),
+        },
+    )
+}
+
+fn left(conn: ConnId, reason: RtcLeftReason) -> Effect {
+    Effect::Send(Target::Conns(vec![conn]), ServerMsg::RtcLeft { reason })
+}
+
+/// Only call-related effects (`rtc.*` messages and `rtc.joined`), in order.
+fn call_fx(fx: &[Effect]) -> Vec<Effect> {
+    fx.iter()
+        .filter(|e| {
+            matches!(
+                e,
+                Effect::CallJoined { .. }
+                    | Effect::Send(
+                        _,
+                        ServerMsg::RtcPeer { .. }
+                            | ServerMsg::RtcPeerGone { .. }
+                            | ServerMsg::RtcLeft { .. }
+                            | ServerMsg::RtcSignal { .. }
+                    )
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+fn signal_data(v: serde_json::Value) -> SignalData {
+    serde_json::from_value(v).unwrap()
+}
+
+fn set_call(r: &mut RoomState, target: &str, call: Option<bool>) -> Vec<Effect> {
+    let fx = cmd(
+        r,
+        T0,
+        OWNER,
+        ClientCmd::MemberPerms {
+            user_id: target.into(),
+            overrides: PermOverridesPatch {
+                call: Some(call),
+                ..Default::default()
+            },
+        },
+    );
+    assert!(errors(&fx).is_empty(), "{fx:?}");
+    fx
+}
+
+#[test]
+fn call_join_state_and_leave() {
+    let mut r = room();
+    let fx = rtc_join(&mut r, ALICE, true, false);
+    let a = joined(&fx, ALICE);
+    assert_eq!(
+        fx,
+        vec![
+            Effect::CallJoined {
+                conn: ALICE,
+                user_id: "alice".into(),
+                peer_id: a.clone(),
+                peers: Vec::new(),
+            },
+            Effect::Send(
+                Target::All,
+                ServerMsg::RtcPeer {
+                    peer: RtcPeer {
+                        peer_id: a.clone(),
+                        user: user("alice", false).to_ref(),
+                        audio: true,
+                        video: false,
+                    }
+                }
+            ),
+        ]
+    );
+    // The next one gets the others to call.
+    let fx = rtc_join(&mut r, BOB, false, false);
+    let b = joined(&fx, BOB);
+    assert_ne!(a, b);
+    let Effect::CallJoined { peers, .. } = &fx[0] else {
+        panic!()
+    };
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].peer_id, a);
+    assert!(peers[0].audio);
+
+    // A newcomer to the room sees the call in hello.
+    let fx = join(&mut r, 30, user("carol", false));
+    let Effect::Send(_, ServerMsg::Hello { call, .. }) = &fx[0] else {
+        panic!()
+    };
+    assert_eq!(call.max, CALL_MAX);
+    let ids: Vec<&str> = call.peers.iter().map(|p| p.peer_id.as_str()).collect();
+    assert_eq!(ids, [a.as_str(), b.as_str()]);
+
+    // Camera on: everyone hears about it; repeating the same state is a no-op.
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::RtcState {
+            audio: true,
+            video: true,
+        },
+    );
+    let [Effect::Send(Target::All, ServerMsg::RtcPeer { peer })] = fx.as_slice() else {
+        panic!("{fx:?}")
+    };
+    assert_eq!(
+        (peer.peer_id.as_str(), peer.audio, peer.video),
+        (a.as_str(), true, true)
+    );
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::RtcState {
+            audio: true,
+            video: true,
+        },
+    );
+    assert!(fx.is_empty());
+
+    // Leaving on request: no rtc.left, just gone for everyone.
+    let fx = cmd(&mut r, T0, ALICE, ClientCmd::RtcLeave);
+    assert_eq!(fx, vec![gone(&a)]);
+    assert_eq!(peer_ids(&r), [("bob".to_string(), b.clone())]);
+    // Leaving again does nothing.
+    assert!(cmd(&mut r, T0, ALICE, ClientCmd::RtcLeave).is_empty());
+    // Nothing about the call is persisted.
+    assert!(!fx.iter().any(|e| matches!(e, Effect::Persist(_))));
+}
+
+#[test]
+fn another_connection_moves_the_session() {
+    let mut r = room();
+    let first = joined(&rtc_join(&mut r, ALICE, true, true), ALICE);
+    join(&mut r, 20, user("alice", false));
+
+    // A second tab that is not in the call cannot change or end the session.
+    assert!(
+        cmd(
+            &mut r,
+            T0,
+            20,
+            ClientCmd::RtcState {
+                audio: false,
+                video: false
+            }
+        )
+        .is_empty()
+    );
+    assert!(cmd(&mut r, T0, 20, ClientCmd::RtcLeave).is_empty());
+    assert_eq!(peer_ids(&r).len(), 1);
+
+    let fx = rtc_join(&mut r, 20, false, true);
+    let second = joined(&fx, 20);
+    assert_ne!(first, second);
+    let calls = call_fx(&fx);
+    assert_eq!(calls[0], left(ALICE, RtcLeftReason::Moved));
+    assert_eq!(calls[1], gone(&first));
+    assert!(matches!(calls[2], Effect::CallJoined { conn: 20, .. }));
+    assert!(
+        matches!(&calls[3], Effect::Send(Target::All, ServerMsg::RtcPeer { peer }) if peer.peer_id == second)
+    );
+    assert_eq!(calls.len(), 4);
+    assert_eq!(peer_ids(&r), [("alice".to_string(), second.clone())]);
+
+    // Now the old tab is the one ignored, and closing it leaves the call alone.
+    assert!(
+        cmd(
+            &mut r,
+            T0,
+            ALICE,
+            ClientCmd::RtcState {
+                audio: true,
+                video: true
+            }
+        )
+        .is_empty()
+    );
+    assert!(cmd(&mut r, T0, ALICE, ClientCmd::RtcLeave).is_empty());
+    assert!(call_fx(&r.leave(T0, ALICE)).is_empty());
+    assert_eq!(peer_ids(&r).len(), 1);
+
+    // Joining again from the same connection restarts the session without `moved`.
+    let fx = rtc_join(&mut r, 20, true, true);
+    let third = joined(&fx, 20);
+    let calls = call_fx(&fx);
+    assert_eq!(calls[0], gone(&second));
+    assert!(matches!(calls[1], Effect::CallJoined { conn: 20, .. }));
+    assert_eq!(calls.len(), 3);
+
+    // Closing the call connection ends it.
+    let fx = r.leave(T0, 20);
+    assert_eq!(call_fx(&fx), vec![gone(&third)]);
+    assert!(r.call_peers().is_empty());
+}
+
+#[test]
+fn full_call_refuses_newcomers_but_allows_moves() {
+    let mut r = room();
+    join(&mut r, 30, user("carol", false));
+    for c in [OWNER, ALICE, BOB] {
+        joined(&rtc_join(&mut r, c, true, false), c);
+    }
+    let fx = rtc_join(&mut r, 30, true, false);
+    assert_eq!(fx, vec![left(30, RtcLeftReason::Full)]);
+    assert_eq!(r.call_peers().len(), CALL_MAX);
+    // Moving a session never needs a free seat.
+    join(&mut r, 21, user("alice", false));
+    joined(&rtc_join(&mut r, 21, true, false), 21);
+    assert_eq!(r.call_peers().len(), CALL_MAX);
+    // A seat frees up when someone leaves.
+    cmd(&mut r, T0, BOB, ClientCmd::RtcLeave);
+    joined(&rtc_join(&mut r, 30, true, false), 30);
+}
+
+#[test]
+fn call_needs_the_call_permission() {
+    let mut r = new_room(RoomSettings {
+        default_call: false,
+        ..RoomSettings::default()
+    });
+    join(&mut r, OWNER, user("owner", false));
+    join(&mut r, ALICE, user("alice", false));
+    join(&mut r, BOB, user("bob", false));
+    assert!(!r.perms_of("alice").call);
+    assert!(r.perms_of("owner").call);
+    let fx = rtc_join(&mut r, ALICE, true, false);
+    assert_eq!(errors(&fx), vec![ErrorCode::Forbidden]);
+    assert!(r.call_peers().is_empty());
+    joined(&rtc_join(&mut r, OWNER, true, false), OWNER);
+    // A per-member override beats the room default.
+    set_call(&mut r, "alice", Some(true));
+    joined(&rtc_join(&mut r, ALICE, true, false), ALICE);
+    // Moderators always may.
+    cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberRole {
+            user_id: "bob".into(),
+            role: AssignableRole::Moderator,
+        },
+    );
+    joined(&rtc_join(&mut r, BOB, true, false), BOB);
+}
+
+#[test]
+fn revoking_call_per_member_ends_the_session() {
+    let mut r = room();
+    let a = joined(&rtc_join(&mut r, ALICE, true, true), ALICE);
+    let b = joined(&rtc_join(&mut r, BOB, true, true), BOB);
+    let fx = set_call(&mut r, "alice", Some(false));
+    assert_eq!(
+        call_fx(&fx),
+        vec![left(ALICE, RtcLeftReason::Forbidden), gone(&a)]
+    );
+    // Alice is told about her new perms as well.
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::Send(Target::Conns(c), ServerMsg::SelfChanged { self_ }) if c == &vec![ALICE] && !self_.perms.call
+    )));
+    assert_eq!(peer_ids(&r), [("bob".to_string(), b)]);
+    // Overrides persist (the call itself never does).
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::Persist(PersistOp::Member { user_id, overrides, .. })
+            if user_id == "alice" && overrides.call == Some(false)
+    )));
+    assert_eq!(
+        errors(&rtc_join(&mut r, ALICE, true, true)),
+        vec![ErrorCode::Forbidden]
+    );
+    // Unrelated permission changes leave participants alone.
+    set_override(&mut r, "bob", Some(false));
+    assert_eq!(r.call_peers().len(), 1);
+}
+
+#[test]
+fn revoking_call_via_room_default_ends_member_sessions() {
+    let mut r = room();
+    let o = joined(&rtc_join(&mut r, OWNER, true, true), OWNER);
+    let a = joined(&rtc_join(&mut r, ALICE, true, true), ALICE);
+    let b = joined(&rtc_join(&mut r, BOB, true, true), BOB);
+    // Bob keeps his explicit grant.
+    set_call(&mut r, "bob", Some(true));
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::RoomUpdate {
+            name: None,
+            settings: Some(RoomSettingsPatch {
+                default_call: Some(false),
+                ..Default::default()
+            }),
+        },
+    );
+    assert!(errors(&fx).is_empty());
+    assert!(
+        matches!(fx[0], Effect::Persist(PersistOp::Room { settings, .. }) if !settings.default_call)
+    );
+    assert_eq!(
+        call_fx(&fx),
+        vec![left(ALICE, RtcLeftReason::Forbidden), gone(&a)]
+    );
+    let ids: Vec<String> = peer_ids(&r).into_iter().map(|(_, p)| p).collect();
+    assert_eq!(ids, [o, b]);
+    // The same through REST.
+    let fx = r.external_update(
+        None,
+        Some(RoomSettingsPatch {
+            default_call: Some(true),
+            ..Default::default()
+        }),
+    );
+    assert!(call_fx(&fx).is_empty());
+    assert!(r.perms_of("alice").call);
+}
+
+#[test]
+fn kick_ban_and_disconnect_end_sessions() {
+    let mut r = room();
+    join(&mut r, 30, user("carol", false));
+    let a = joined(&rtc_join(&mut r, ALICE, true, true), ALICE);
+    let b = joined(&rtc_join(&mut r, BOB, true, true), BOB);
+    let c = joined(&rtc_join(&mut r, 30, true, true), 30);
+
+    let fx = kick(&mut r, OWNER, "bob");
+    assert!(matches!(fx[0], Effect::Kick { .. }));
+    assert_eq!(call_fx(&fx), vec![gone(&b)]);
+
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberBan {
+            user_id: "alice".into(),
+        },
+    );
+    assert!(matches!(fx[0], Effect::Kick { .. }));
+    assert_eq!(call_fx(&fx), vec![gone(&a)]);
+
+    // Account disabled / signed out: the actor disconnects the connections.
+    let fx = r.disconnect(T0, &[30]);
+    assert_eq!(call_fx(&fx), vec![gone(&c)]);
+    assert!(r.call_peers().is_empty());
+}
+
+#[test]
+fn displaced_call_connection_ends_the_session() {
+    let mut r = room();
+    let a = joined(&rtc_join(&mut r, ALICE, true, true), ALICE);
+    for c in 0..MAX_CONNS_PER_USER as ConnId - 1 {
+        join(&mut r, 100 + c, user("alice", false));
+    }
+    // A ninth connection pushes out ALICE, the call connection.
+    let fx = join(&mut r, 200, user("alice", false));
+    assert!(matches!(fx[0], Effect::Kick { .. }));
+    assert_eq!(call_fx(&fx), vec![gone(&a)]);
+    assert!(r.call_peers().is_empty());
+}
+
+#[test]
+fn signals_are_relayed_between_participants_only() {
+    let mut r = room();
+    join(&mut r, 20, user("alice", false));
+    let a = joined(&rtc_join(&mut r, ALICE, true, true), ALICE);
+    let b = joined(&rtc_join(&mut r, BOB, true, true), BOB);
+    let data =
+        signal_data(serde_json::json!({ "candidate": { "candidate": "a=x", "sdpMid": "0" } }));
+    let signal = |to: &str| ClientCmd::RtcSignal {
+        to: to.into(),
+        data: data.clone(),
+    };
+
+    let fx = cmd(&mut r, T0, ALICE, signal(&b));
+    assert_eq!(
+        fx,
+        vec![Effect::Send(
+            Target::Conns(vec![BOB]),
+            ServerMsg::RtcSignal {
+                from: a.clone(),
+                data: data.clone(),
+            }
+        )]
+    );
+    let fx = cmd(&mut r, T0, BOB, signal(&a));
+    assert!(
+        matches!(&fx[..], [Effect::Send(Target::Conns(c), ServerMsg::RtcSignal { from, .. })] if c == &vec![ALICE] && *from == b)
+    );
+
+    // Not in the call (the owner), not the call connection (alice's other tab), unknown
+    // target, or oneself: dropped silently.
+    assert!(cmd(&mut r, T0, OWNER, signal(&b)).is_empty());
+    assert!(cmd(&mut r, T0, 20, signal(&b)).is_empty());
+    assert!(cmd(&mut r, T0, ALICE, signal("nobody")).is_empty());
+    assert!(cmd(&mut r, T0, ALICE, signal(&a)).is_empty());
+    // A target that left is no longer reachable.
+    cmd(&mut r, T0, BOB, ClientCmd::RtcLeave);
+    assert!(cmd(&mut r, T0, ALICE, signal(&b)).is_empty());
+
+    // Oversized payloads are refused, even when they would be dropped anyway.
+    let big =
+        signal_data(serde_json::json!({ "description": { "sdp": "x".repeat(MAX_SIGNAL_BYTES) } }));
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::RtcSignal {
+            to: b.clone(),
+            data: big,
+        },
+    );
+    assert_eq!(errors(&fx), vec![ErrorCode::BadRequest]);
+    // Just under the cap is fine.
+    let near = signal_data(serde_json::json!({ "c": "x".repeat(MAX_SIGNAL_BYTES - 8) }));
+    assert_eq!(near.len(), MAX_SIGNAL_BYTES);
+    let fx = cmd(
+        &mut r,
+        T0,
+        ALICE,
+        ClientCmd::RtcSignal { to: b, data: near },
+    );
+    assert!(errors(&fx).is_empty());
+}
+
+// ------------------------------------------------------------------ reactions
+
+#[test]
+fn reactions() {
+    let mut r = room();
+    let react =
+        |r: &mut RoomState, conn, e: &str| cmd(r, T0, conn, ClientCmd::React { emoji: e.into() });
+    for e in REACTIONS {
+        let fx = react(&mut r, ALICE, e);
+        assert_eq!(
+            fx,
+            vec![Effect::Send(
+                Target::All,
+                ServerMsg::Reaction {
+                    user_id: "alice".into(),
+                    emoji: e.into(),
+                }
+            )]
+        );
+    }
+    assert_eq!(REACTIONS.join(" "), "👍 ❤️ 😂 😮 😢 👏 🔥 🎉");
+    // The heart with or without its variation selector: broadcast canonically.
+    for e in ["\u{2764}", "\u{2764}\u{FE0F}"] {
+        let fx = react(&mut r, BOB, e);
+        assert!(
+            matches!(&fx[..], [Effect::Send(_, ServerMsg::Reaction { emoji, .. })] if emoji == "❤️")
+        );
+    }
+    assert_eq!(canonical_reaction("👍\u{FE0F}"), Some("👍"));
+    for bad in ["🙂", "", "\u{FE0F}", "👍👍", "👍🏽", " 👍", "heart"] {
+        assert_eq!(
+            errors(&react(&mut r, ALICE, bad)),
+            vec![ErrorCode::BadRequest],
+            "{bad:?}"
+        );
+    }
+    // Not stored, no chat line.
+    let Effect::Send(_, ServerMsg::Hello { chat, .. }) = &join(&mut r, 40, user("dave", false))[0]
+    else {
+        panic!()
+    };
+    assert!(chat.iter().all(|m| m.kind == ChatKind::System));
+    // Needs perms.chat.
+    cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberPerms {
+            user_id: "alice".into(),
+            overrides: PermOverridesPatch {
+                chat: Some(Some(false)),
+                ..Default::default()
+            },
+        },
+    );
+    assert_eq!(
+        errors(&react(&mut r, ALICE, "👍")),
+        vec![ErrorCode::Forbidden]
+    );
 }

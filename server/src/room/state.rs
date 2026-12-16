@@ -3,15 +3,19 @@
 //! No IO and no clock reads: every entry point receives `now` (server epoch ms) and
 //! returns a list of [`Effect`]s for the actor to carry out. Everything here is
 //! deterministic and unit-tested without sockets.
+//!
+//! The room's voice/video call (ARCHITECTURE §15, PROTOCOL §5) lives here too: who is in
+//! it, on which connection, and the relay of their signalling. It is never persisted.
 
 use std::collections::{HashMap, VecDeque};
 
 use serde_json::Number;
 
 use super::protocol::{
-    AssignableRole, ChatKind, ChatMessage, ClientCmd, ErrorCode, KickReason, Media, Member,
-    MemberStatus, PermOverrides, Perms, Playback, PlaybackCause, QueueMode, RoomBrief, RoomRole,
-    RoomSettings, RoomSettingsPatch, SelfInfo, ServerMsg, UserRef,
+    AssignableRole, CallInfo, ChatKind, ChatMessage, ClientCmd, ErrorCode, KickReason, Media,
+    Member, MemberStatus, PermOverrides, Perms, Playback, PlaybackCause, QueueMode, RoomBrief,
+    RoomRole, RoomSettings, RoomSettingsPatch, RtcLeftReason, RtcPeer, SelfInfo, ServerMsg,
+    SignalData, UserRef,
 };
 
 /// Lead-in for newly started media so every client can load before the clock hits 0.
@@ -35,6 +39,27 @@ pub const MAX_RATE: f64 = 3.0;
 pub const SEQ_HISTORY: usize = 64;
 /// WebSocket connections one user may hold in one room.
 pub const MAX_CONNS_PER_USER: usize = 8;
+/// Largest `rtc.signal.data` relayed, serialised (an SDP blob is a few KB).
+pub const MAX_SIGNAL_BYTES: usize = 32 * 1024;
+/// The reactions `react` accepts, in their canonical (broadcast) form.
+pub const REACTIONS: [&str; 8] = [
+    "\u{1F44D}",        // 👍
+    "\u{2764}\u{FE0F}", // ❤️
+    "\u{1F602}",        // 😂
+    "\u{1F62E}",        // 😮
+    "\u{1F622}",        // 😢
+    "\u{1F44F}",        // 👏
+    "\u{1F525}",        // 🔥
+    "\u{1F389}",        // 🎉
+];
+
+/// The canonical form of an allowed reaction. Variation selectors (U+FE0F) are ignored
+/// when comparing, so `❤` and `❤️` are the same reaction.
+pub fn canonical_reaction(emoji: &str) -> Option<&'static str> {
+    let bare = |s: &str| s.chars().filter(|&c| c != '\u{FE0F}').collect::<String>();
+    let wanted = bare(emoji);
+    REACTIONS.into_iter().find(|r| bare(r) == wanted)
+}
 
 pub type ConnId = u64;
 
@@ -94,6 +119,10 @@ pub struct RoomInit {
     pub roster: Vec<MemberRecord>,
     /// Prefix that makes chat ids unique across actor incarnations.
     pub chat_id_prefix: String,
+    /// `MATINEE_CALL_MAX`: participants the call holds.
+    pub call_max: usize,
+    /// Makes a fresh, unguessable peer id for each call session.
+    pub new_peer_id: fn() -> String,
 }
 
 /// Where a message goes.
@@ -177,6 +206,14 @@ pub enum Effect {
         request: MediaRequest,
         mode: QueueMode,
     },
+    /// Send `rtc.joined` to `conn`. The actor adds the ICE servers (with TURN credentials
+    /// for `user_id` minted now), which need the clock and the configuration.
+    CallJoined {
+        conn: ConnId,
+        user_id: String,
+        peer_id: String,
+        peers: Vec<RtcPeer>,
+    },
 }
 
 /// Who caused a `playback.seq` bump; decides which commands it makes stale.
@@ -188,6 +225,18 @@ enum SeqOrigin {
     Barrier,
     /// Duration filled in by `meta`: never makes anything stale.
     Neutral,
+}
+
+/// One user's place in the room's call.
+#[derive(Debug, Clone)]
+struct CallSession {
+    peer_id: String,
+    /// The connection that joined; only it may signal, change state or leave.
+    conn: ConnId,
+    audio: bool,
+    video: bool,
+    /// Join order, for a stable participant list.
+    since: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -227,6 +276,11 @@ pub struct RoomState {
     chat: VecDeque<ChatMessage>,
     chat_id_prefix: String,
     chat_counter: u64,
+    /// Call participants by user id (one session per user).
+    call: HashMap<String, CallSession>,
+    call_max: usize,
+    call_joins: u64,
+    new_peer_id: fn() -> String,
 }
 
 type CmdResult = Result<Vec<Effect>, CmdError>;
@@ -254,6 +308,10 @@ impl RoomState {
             chat: VecDeque::with_capacity(CHAT_HISTORY),
             chat_id_prefix: init.chat_id_prefix,
             chat_counter: 0,
+            call: HashMap::new(),
+            call_max: init.call_max,
+            call_joins: 0,
+            new_peer_id: init.new_peer_id,
         }
     }
 
@@ -389,6 +447,7 @@ impl RoomState {
             control: o.control.unwrap_or(self.settings.default_control),
             queue: o.queue.unwrap_or(self.settings.default_queue),
             chat: o.chat.unwrap_or(self.settings.default_chat),
+            call: o.call.unwrap_or(self.settings.default_call),
         }
     }
 
@@ -465,7 +524,37 @@ impl RoomState {
             } else {
                 Vec::new()
             },
+            call: CallInfo {
+                peers: self.call_peers(),
+                max: self.call_max,
+            },
             now,
+        }
+    }
+
+    /// Everyone in the call, in join order.
+    pub fn call_peers(&self) -> Vec<RtcPeer> {
+        let mut list: Vec<(&String, &CallSession)> = self.call.iter().collect();
+        list.sort_by_key(|(_, s)| s.since);
+        list.into_iter()
+            .map(|(uid, s)| self.rtc_peer(uid, s))
+            .collect()
+    }
+
+    fn rtc_peer(&self, user_id: &str, s: &CallSession) -> RtcPeer {
+        let user = match self.roster.get(user_id) {
+            Some(m) => m.user.to_ref(),
+            None => UserRef {
+                id: user_id.to_owned(),
+                name: "Someone".into(),
+                avatar_color: String::new(),
+            },
+        };
+        RtcPeer {
+            peer_id: s.peer_id.clone(),
+            user,
+            audio: s.audio,
+            video: s.video,
         }
     }
 
@@ -622,6 +711,9 @@ impl RoomState {
                 conns: excess.to_vec(),
                 reason: KickReason::TooManyConnections,
             });
+            for c in excess {
+                fx.extend(self.end_call_on_conn(*c));
+            }
         }
 
         self.conns.insert(conn, uid.clone());
@@ -668,7 +760,7 @@ impl RoomState {
         let Some(uid) = self.conns.remove(&conn) else {
             return Vec::new();
         };
-        let mut fx = Vec::new();
+        let mut fx = self.end_call_on_conn(conn);
         let last = match self.online.get_mut(&uid) {
             Some(p) if p.connections > 1 => {
                 p.connections -= 1;
@@ -743,6 +835,8 @@ impl RoomState {
         }
         let mut fx = vec![self.members_msg()];
         fx.extend(self.self_msg(&uid));
+        // An admin who lost the role may have lost `call` with it.
+        fx.extend(self.enforce_call_perms());
         fx
     }
 
@@ -810,6 +904,7 @@ impl RoomState {
         for u in changed {
             fx.extend(self.self_msg(u));
         }
+        fx.extend(self.enforce_call_perms());
         fx
     }
 
@@ -861,12 +956,19 @@ impl RoomState {
                     self.check_target(&uid, &user_id)?;
                     let rec = self.roster.get_mut(&user_id).expect("checked");
                     rec.overrides.merge(&overrides);
-                    Ok(self.member_changed(&user_id))
+                    let mut fx = self.member_changed(&user_id);
+                    fx.extend(self.enforce_call_perms());
+                    Ok(fx)
                 })
             }
             ClientCmd::MemberRole { user_id, role } => self.set_role(&uid, &user_id, role),
             ClientCmd::RoomTransfer { user_id } => self.transfer(&uid, &user_id),
             ClientCmd::RoomUpdate { name, settings } => self.room_update(&uid, name, settings),
+            ClientCmd::RtcJoin { audio, video } => self.rtc_join(conn, &uid, audio, video),
+            ClientCmd::RtcLeave => Ok(self.rtc_leave(conn, &uid)),
+            ClientCmd::RtcState { audio, video } => Ok(self.rtc_state(conn, &uid, audio, video)),
+            ClientCmd::RtcSignal { to, data } => self.rtc_signal(conn, &uid, &to, data),
+            ClientCmd::React { emoji } => self.react(&uid, &emoji),
         };
         match res {
             Ok(fx) => fx,
@@ -1341,6 +1443,7 @@ impl RoomState {
                 },
             });
         }
+        fx.extend(self.end_call(target, None));
         if ban {
             self.roster.get_mut(target).expect("checked").banned = true;
             fx.extend(self.persist_member(target));
@@ -1349,7 +1452,7 @@ impl RoomState {
         } else if !fx.is_empty() {
             fx.push(self.system_line(now, format!("{name} was kicked")));
         } else {
-            return Ok(fx);
+            return Ok(Vec::new());
         }
         fx.push(self.members_msg());
         Ok(fx)
@@ -1400,6 +1503,7 @@ impl RoomState {
                 fx.push(Effect::Send(Target::Conns(conns), ServerMsg::Bans { bans }));
             }
         }
+        fx.extend(self.enforce_call_perms());
         Ok(fx)
     }
 
@@ -1451,6 +1555,168 @@ impl RoomState {
         let mut fx = self.update_room(name, settings);
         fx.insert(0, self.persist_room());
         Ok(fx)
+    }
+
+    // ------------------------------------------------------------------ call
+
+    /// Ends `user_id`'s call session, if any: `rtc.left {reason}` to its connection when
+    /// it did not ask to leave, then `rtc.peer.gone` to the room.
+    fn end_call(&mut self, user_id: &str, reason: Option<RtcLeftReason>) -> Vec<Effect> {
+        let Some(s) = self.call.remove(user_id) else {
+            return Vec::new();
+        };
+        let mut fx = Vec::new();
+        if let Some(reason) = reason {
+            fx.push(Effect::Send(
+                Target::Conns(vec![s.conn]),
+                ServerMsg::RtcLeft { reason },
+            ));
+        }
+        fx.push(Effect::Send(
+            Target::All,
+            ServerMsg::RtcPeerGone { peer_id: s.peer_id },
+        ));
+        fx
+    }
+
+    /// The connection went away: end the session it carried.
+    fn end_call_on_conn(&mut self, conn: ConnId) -> Vec<Effect> {
+        let user = self
+            .call
+            .iter()
+            .find(|(_, s)| s.conn == conn)
+            .map(|(u, _)| u.clone());
+        match user {
+            Some(u) => self.end_call(&u, None),
+            None => Vec::new(),
+        }
+    }
+
+    /// After a permission change: participants who lost `call` are removed.
+    fn enforce_call_perms(&mut self) -> Vec<Effect> {
+        let mut lost: Vec<String> = self
+            .call
+            .keys()
+            .filter(|u| !self.perms_of(u).call)
+            .cloned()
+            .collect();
+        lost.sort();
+        lost.iter()
+            .flat_map(|u| self.end_call(u, Some(RtcLeftReason::Forbidden)))
+            .collect()
+    }
+
+    fn rtc_join(&mut self, conn: ConnId, uid: &str, audio: bool, video: bool) -> CmdResult {
+        if !self.perms_of(uid).call {
+            return Err(CmdError::forbidden(
+                "You are not allowed to join the call here.",
+            ));
+        }
+        let mut fx = Vec::new();
+        match self.call.get(uid) {
+            // Another tab or device takes the session over. Joining again from the same
+            // connection restarts it (new peer id) without telling it it moved.
+            Some(old) => {
+                let reason = (old.conn != conn).then_some(RtcLeftReason::Moved);
+                fx.extend(self.end_call(uid, reason));
+            }
+            None if self.call.len() >= self.call_max => {
+                return Ok(vec![Effect::Send(
+                    Target::Conns(vec![conn]),
+                    ServerMsg::RtcLeft {
+                        reason: RtcLeftReason::Full,
+                    },
+                )]);
+            }
+            None => {}
+        }
+        let peers = self.call_peers();
+        self.call_joins += 1;
+        let session = CallSession {
+            peer_id: (self.new_peer_id)(),
+            conn,
+            audio,
+            video,
+            since: self.call_joins,
+        };
+        let peer = self.rtc_peer(uid, &session);
+        self.call.insert(uid.to_owned(), session);
+        fx.push(Effect::CallJoined {
+            conn,
+            user_id: uid.to_owned(),
+            peer_id: peer.peer_id.clone(),
+            peers,
+        });
+        fx.push(Effect::Send(Target::All, ServerMsg::RtcPeer { peer }));
+        Ok(fx)
+    }
+
+    /// The session of `uid` if `conn` carries it.
+    fn session_on(&self, conn: ConnId, uid: &str) -> Option<&CallSession> {
+        self.call.get(uid).filter(|s| s.conn == conn)
+    }
+
+    fn rtc_leave(&mut self, conn: ConnId, uid: &str) -> Vec<Effect> {
+        if self.session_on(conn, uid).is_none() {
+            return Vec::new();
+        }
+        self.end_call(uid, None)
+    }
+
+    fn rtc_state(&mut self, conn: ConnId, uid: &str, audio: bool, video: bool) -> Vec<Effect> {
+        if self.session_on(conn, uid).is_none() {
+            return Vec::new();
+        }
+        let s = self.call.get_mut(uid).expect("checked");
+        if (s.audio, s.video) == (audio, video) {
+            return Vec::new();
+        }
+        s.audio = audio;
+        s.video = video;
+        let peer = self.rtc_peer(uid, &self.call[uid]);
+        vec![Effect::Send(Target::All, ServerMsg::RtcPeer { peer })]
+    }
+
+    fn rtc_signal(&self, conn: ConnId, uid: &str, to: &str, data: SignalData) -> CmdResult {
+        if data.len() > MAX_SIGNAL_BYTES {
+            return Err(CmdError::bad_request(
+                "Signalling data is too large (32 KB at most).",
+            ));
+        }
+        let Some(from) = self.session_on(conn, uid) else {
+            return Ok(Vec::new());
+        };
+        let target = self
+            .call
+            .values()
+            .find(|s| s.peer_id == to && s.peer_id != from.peer_id);
+        Ok(match target {
+            Some(t) => vec![Effect::Send(
+                Target::Conns(vec![t.conn]),
+                ServerMsg::RtcSignal {
+                    from: from.peer_id.clone(),
+                    data,
+                },
+            )],
+            None => Vec::new(),
+        })
+    }
+
+    // ------------------------------------------------------------------ reactions
+
+    fn react(&self, uid: &str, emoji: &str) -> CmdResult {
+        if !self.perms_of(uid).chat {
+            return Err(CmdError::forbidden("You are not allowed to react here."));
+        }
+        let emoji = canonical_reaction(emoji)
+            .ok_or_else(|| CmdError::bad_request("That reaction is not available."))?;
+        Ok(vec![Effect::Send(
+            Target::All,
+            ServerMsg::Reaction {
+                user_id: uid.to_owned(),
+                emoji: emoji.to_owned(),
+            },
+        )])
     }
 }
 

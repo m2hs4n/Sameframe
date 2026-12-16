@@ -1,8 +1,11 @@
 //! Wire types of the room WebSocket (PROTOCOL.md §1 and §3) plus the shared media and
 //! playback types that are also persisted as JSON.
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Number;
+use serde_json::value::RawValue;
+
+pub use crate::ice::IceServer;
 
 /// `UserRef` — a compact reference to a user (`name` is the display name).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +82,7 @@ pub struct RoomSettings {
     pub default_control: bool,
     pub default_queue: bool,
     pub default_chat: bool,
+    pub default_call: bool,
     pub autoplay_next: bool,
 }
 
@@ -90,6 +94,7 @@ impl Default for RoomSettings {
             default_control: true,
             default_queue: true,
             default_chat: true,
+            default_call: true,
             autoplay_next: true,
         }
     }
@@ -104,6 +109,7 @@ pub struct RoomSettingsPatch {
     pub default_control: Option<bool>,
     pub default_queue: Option<bool>,
     pub default_chat: Option<bool>,
+    pub default_call: Option<bool>,
     pub autoplay_next: Option<bool>,
 }
 
@@ -119,6 +125,7 @@ impl RoomSettings {
         set(&mut self.default_control, p.default_control);
         set(&mut self.default_queue, p.default_queue);
         set(&mut self.default_chat, p.default_chat);
+        set(&mut self.default_call, p.default_call);
         set(&mut self.autoplay_next, p.autoplay_next);
     }
 }
@@ -136,6 +143,8 @@ pub struct Perms {
     pub control: bool,
     pub queue: bool,
     pub chat: bool,
+    /// Microphone and camera: joining the room's call.
+    pub call: bool,
 }
 
 impl Perms {
@@ -143,6 +152,7 @@ impl Perms {
         control: true,
         queue: true,
         chat: true,
+        call: true,
     };
 }
 
@@ -151,6 +161,7 @@ pub struct PermOverrides {
     pub control: Option<bool>,
     pub queue: Option<bool>,
     pub chat: Option<bool>,
+    pub call: Option<bool>,
 }
 
 /// `Partial<PermOverrides>`: an absent key leaves the override alone, `null` clears it.
@@ -162,6 +173,8 @@ pub struct PermOverridesPatch {
     pub queue: Option<Option<bool>>,
     #[serde(default, deserialize_with = "present")]
     pub chat: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "present")]
+    pub call: Option<Option<bool>>,
 }
 
 /// Maps a present key (including `null`) to `Some(..)`, so `None` means "key absent".
@@ -183,6 +196,9 @@ impl PermOverrides {
         }
         if let Some(v) = p.chat {
             self.chat = v;
+        }
+        if let Some(v) = p.call {
+            self.call = v;
         }
     }
 }
@@ -242,6 +258,81 @@ pub struct RoomBrief {
     pub settings: RoomSettings,
 }
 
+/// `RtcPeer`: one participant of the room's call.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RtcPeer {
+    pub peer_id: String,
+    pub user: UserRef,
+    pub audio: bool,
+    pub video: bool,
+}
+
+/// `hello.call`: who is in the call right now and how many it holds.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CallInfo {
+    pub peers: Vec<RtcPeer>,
+    pub max: usize,
+}
+
+/// Why a call session ended without its owner asking (`rtc.left`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RtcLeftReason {
+    /// The same user joined from another connection.
+    Moved,
+    /// `perms.call` is missing (never had it, or it was revoked).
+    Forbidden,
+    /// The call is at `MATINEE_CALL_MAX`.
+    Full,
+}
+
+/// `rtc.signal.data`: an opaque JSON object relayed verbatim. It is kept as raw JSON
+/// text and never inspected beyond its size.
+#[derive(Debug, Clone)]
+pub struct SignalData(Box<RawValue>);
+
+impl SignalData {
+    /// Serialised size in bytes.
+    pub fn len(&self) -> usize {
+        self.0.get().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.get().is_empty()
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.get()
+    }
+}
+
+impl PartialEq for SignalData {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.get() == other.0.get()
+    }
+}
+
+impl Serialize for SignalData {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for SignalData {
+    /// Commands arrive through a `Value` (see [`ClientFrame::parse`]), where a borrowed
+    /// `RawValue` is not available: take the value and write it back out compactly.
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        if !v.is_object() {
+            return Err(serde::de::Error::custom("data must be an object"));
+        }
+        serde_json::value::to_raw_value(&v)
+            .map(SignalData)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PlaybackCause {
@@ -296,6 +387,9 @@ pub enum ErrorCode {
 }
 
 /// Server → client messages, discriminated by `t`.
+// `hello` is the big one but is sent once per connection; messages are short-lived
+// (serialised once and dropped), so boxing it would only add an allocation.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "t")]
 pub enum ServerMsg {
@@ -309,6 +403,7 @@ pub enum ServerMsg {
         queue: Vec<Media>,
         chat: Vec<ChatMessage>,
         bans: Vec<UserRef>,
+        call: CallInfo,
         now: i64,
     },
     #[serde(rename = "pong")]
@@ -342,6 +437,32 @@ pub enum ServerMsg {
     },
     #[serde(rename = "kicked")]
     Kicked { reason: KickReason },
+    /// Answer to `rtc.join`, to the joining connection only.
+    #[serde(rename = "rtc.joined")]
+    RtcJoined {
+        #[serde(rename = "self")]
+        self_: String,
+        peers: Vec<RtcPeer>,
+        #[serde(rename = "iceServers")]
+        ice_servers: Vec<IceServer>,
+    },
+    #[serde(rename = "rtc.peer")]
+    RtcPeer { peer: RtcPeer },
+    #[serde(rename = "rtc.peer.gone")]
+    RtcPeerGone {
+        #[serde(rename = "peerId")]
+        peer_id: String,
+    },
+    #[serde(rename = "rtc.signal")]
+    RtcSignal { from: String, data: SignalData },
+    #[serde(rename = "rtc.left")]
+    RtcLeft { reason: RtcLeftReason },
+    #[serde(rename = "reaction")]
+    Reaction {
+        #[serde(rename = "userId")]
+        user_id: String,
+        emoji: String,
+    },
     #[serde(rename = "error")]
     Error {
         code: ErrorCode,
@@ -483,6 +604,16 @@ pub enum ClientCmd {
         name: Option<String>,
         settings: Option<RoomSettingsPatch>,
     },
+    #[serde(rename = "rtc.join")]
+    RtcJoin { audio: bool, video: bool },
+    #[serde(rename = "rtc.leave")]
+    RtcLeave,
+    #[serde(rename = "rtc.state")]
+    RtcState { audio: bool, video: bool },
+    #[serde(rename = "rtc.signal")]
+    RtcSignal { to: String, data: SignalData },
+    #[serde(rename = "react")]
+    React { emoji: String },
 }
 
 /// A parsed client frame: the command plus its optional correlation `id`.
@@ -585,5 +716,52 @@ mod tests {
         })
         .unwrap();
         assert_eq!(s, r#"{"t":"error","code":"rate_limited","message":"x"}"#);
+        let s = serde_json::to_string(&ServerMsg::RtcLeft {
+            reason: RtcLeftReason::Moved,
+        })
+        .unwrap();
+        assert_eq!(s, r#"{"t":"rtc.left","reason":"moved"}"#);
+        let s = serde_json::to_string(&ServerMsg::RtcPeerGone {
+            peer_id: "p1".into(),
+        })
+        .unwrap();
+        assert_eq!(s, r#"{"t":"rtc.peer.gone","peerId":"p1"}"#);
+    }
+
+    /// The payload goes through a `Value`, so it comes out compact and with object keys in
+    /// sorted order; strings (the SDP) are untouched.
+    #[test]
+    fn signal_data_is_relayed_verbatim() {
+        let f = ClientFrame::parse(
+            r#"{"t":"rtc.signal","to":"p2","data":{"description":{"sdp":"v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n","type":"offer"}}}"#,
+        )
+        .unwrap();
+        let ClientCmd::RtcSignal { to, data } = f.cmd else {
+            panic!()
+        };
+        assert_eq!(to, "p2");
+        let out = serde_json::to_string(&ServerMsg::RtcSignal {
+            from: "p1".into(),
+            data,
+        })
+        .unwrap();
+        assert_eq!(
+            out,
+            r#"{"t":"rtc.signal","from":"p1","data":{"description":{"sdp":"v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n","type":"offer"}}}"#
+        );
+        for bad in [
+            r#"{"t":"rtc.signal","to":"p2","data":"x"}"#,
+            r#"{"t":"rtc.signal","to":"p2","data":[1]}"#,
+            r#"{"t":"rtc.signal","to":"p2"}"#,
+        ] {
+            assert!(ClientFrame::parse(bad).is_err(), "{bad}");
+        }
+        let f =
+            ClientFrame::parse(r#"{"t":"member.perms","userId":"u","overrides":{"call":false}}"#)
+                .unwrap();
+        let ClientCmd::MemberPerms { overrides, .. } = f.cmd else {
+            panic!()
+        };
+        assert_eq!(overrides.call, Some(Some(false)));
     }
 }

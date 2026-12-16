@@ -16,6 +16,12 @@ async fn health_errors_and_headers() {
     assert!(v["version"].is_string());
     assert!(h.get(CONTENT_SECURITY_POLICY).is_some());
     assert_eq!(h.get(X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+    // Calls need the camera and microphone on our own origin; nothing else is granted.
+    assert_eq!(
+        h.get("permissions-policy").unwrap(),
+        "camera=(self), microphone=(self), display-capture=(), geolocation=()"
+    );
+    assert!(h.get("feature-policy").is_none());
 
     let (s, v) = c.get("/api/does-not-exist").await;
     assert_eq!(s, StatusCode::NOT_FOUND);
@@ -446,6 +452,7 @@ async fn rooms_crud_and_permissions() {
     assert_eq!(room["settings"]["listed"], true);
     assert_eq!(room["settings"]["autoplayNext"], true);
     assert_eq!(room["settings"]["defaultControl"], true);
+    assert_eq!(room["settings"]["defaultCall"], true);
     assert_eq!(room["online"], 0);
     assert!(room["nowPlaying"].is_null());
     let private = alice.create_room("Private").await;

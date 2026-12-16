@@ -491,7 +491,7 @@ they watch.
 - **Topology**: WebRTC peer-to-peer mesh. Media never touches the Matinee server; latency
   is the direct path between two people. A mesh grows quadratically, so a call is capped
   (`MATINEE_CALL_MAX`, default 8). Rooms may hold more viewers than the call does.
-- **Signalling** rides the room WebSocket (PROTOCOL §3.4): the server only keeps the list
+- **Signalling** rides the room WebSocket (PROTOCOL §5): the server only keeps the list
   of call participants and relays opaque SDP / ICE blobs between two participants of the
   same room's call.
 - **Connection setup**: the newcomer sends offers to everyone already in the call. Every

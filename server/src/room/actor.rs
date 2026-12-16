@@ -490,6 +490,25 @@ impl Actor {
                 request,
                 mode,
             } => self.spawn_resolve(conn, user, id, request, mode),
+            Effect::CallJoined {
+                conn,
+                user_id,
+                peer_id,
+                peers,
+            } => {
+                // Built per join: TURN credentials are short-lived and per user.
+                let ice_servers = self
+                    .registry
+                    .calls()
+                    .ice
+                    .servers_for(&user_id, util::now_ms());
+                let msg = ServerMsg::RtcJoined {
+                    self_: peer_id,
+                    peers,
+                    ice_servers,
+                };
+                self.apply_one(Effect::Send(Target::Conns(vec![conn]), msg), slow);
+            }
         }
     }
 

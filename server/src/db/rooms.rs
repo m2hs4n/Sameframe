@@ -16,6 +16,7 @@ pub struct RoomRow {
     pub default_control: bool,
     pub default_queue: bool,
     pub default_chat: bool,
+    pub default_call: bool,
     pub autoplay_next: bool,
     pub playback: Option<String>,
     pub created_at: i64,
@@ -32,6 +33,7 @@ impl RoomRow {
             default_control: self.default_control,
             default_queue: self.default_queue,
             default_chat: self.default_chat,
+            default_call: self.default_call,
             autoplay_next: self.autoplay_next,
         }
     }
@@ -61,7 +63,8 @@ impl RoomRow {
 macro_rules! room_select {
     () => {
         "SELECT r.id, r.name, r.owner_id, r.listed, r.locked, r.default_control,
-                r.default_queue, r.default_chat, r.autoplay_next, r.playback, r.created_at,
+                r.default_queue, r.default_chat, r.default_call, r.autoplay_next, r.playback,
+                r.created_at,
                 r.last_active_at, u.display_name AS owner_name, u.avatar_color AS owner_color
          FROM rooms r JOIN users u ON u.id = r.owner_id "
     };
@@ -136,8 +139,8 @@ pub async fn insert(
     let mut tx = db.begin().await?;
     sqlx::query(
         "INSERT INTO rooms (id, name, owner_id, listed, locked, default_control, default_queue,
-             default_chat, autoplay_next, playback, created_at, last_active_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+             default_chat, default_call, autoplay_next, playback, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
     )
     .bind(id)
     .bind(name)
@@ -147,6 +150,7 @@ pub async fn insert(
     .bind(s.default_control)
     .bind(s.default_queue)
     .bind(s.default_chat)
+    .bind(s.default_call)
     .bind(s.autoplay_next)
     .bind(now)
     .bind(now)
@@ -175,7 +179,7 @@ pub async fn update(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE rooms SET name = ?, owner_id = ?, listed = ?, locked = ?, default_control = ?,
-             default_queue = ?, default_chat = ?, autoplay_next = ?
+             default_queue = ?, default_chat = ?, default_call = ?, autoplay_next = ?
          WHERE id = ?",
     )
     .bind(name)
@@ -185,6 +189,7 @@ pub async fn update(
     .bind(s.default_control)
     .bind(s.default_queue)
     .bind(s.default_chat)
+    .bind(s.default_call)
     .bind(s.autoplay_next)
     .bind(id)
     .execute(db)
@@ -230,6 +235,7 @@ struct RosterRow {
     can_control: Option<bool>,
     can_queue: Option<bool>,
     can_chat: Option<bool>,
+    can_call: Option<bool>,
     banned: bool,
     display_name: String,
     avatar_color: String,
@@ -239,7 +245,7 @@ struct RosterRow {
 /// Every known member of a room with their current profile.
 pub async fn roster(db: &SqlitePool, room_id: &str) -> sqlx::Result<Vec<MemberRecord>> {
     let rows: Vec<RosterRow> = sqlx::query_as(
-        "SELECT m.user_id, m.role, m.can_control, m.can_queue, m.can_chat, m.banned,
+        "SELECT m.user_id, m.role, m.can_control, m.can_queue, m.can_chat, m.can_call, m.banned,
                 u.display_name, u.avatar_color, u.role AS user_role
          FROM room_members m JOIN users u ON u.id = m.user_id
          WHERE m.room_id = ?",
@@ -265,6 +271,7 @@ pub async fn roster(db: &SqlitePool, room_id: &str) -> sqlx::Result<Vec<MemberRe
                 control: r.can_control,
                 queue: r.can_queue,
                 chat: r.can_chat,
+                call: r.can_call,
             },
             banned: r.banned,
         })
@@ -282,12 +289,13 @@ pub async fn upsert_member(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO room_members (room_id, user_id, role, can_control, can_queue, can_chat,
-             banned, joined_at, last_seen_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+             can_call, banned, joined_at, last_seen_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
          ON CONFLICT (room_id, user_id) DO UPDATE SET
              role = excluded.role, can_control = excluded.can_control,
              can_queue = excluded.can_queue, can_chat = excluded.can_chat,
-             banned = excluded.banned, last_seen_at = excluded.last_seen_at",
+             can_call = excluded.can_call, banned = excluded.banned,
+             last_seen_at = excluded.last_seen_at",
     )
     .bind(room_id)
     .bind(user_id)
@@ -295,6 +303,7 @@ pub async fn upsert_member(
     .bind(o.control)
     .bind(o.queue)
     .bind(o.chat)
+    .bind(o.call)
     .bind(banned)
     .bind(now)
     .execute(db)

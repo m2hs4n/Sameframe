@@ -435,3 +435,361 @@ async fn connections_per_user_are_capped() {
     let seen = watcher.barrier(2).await;
     assert!(!seen.iter().any(|m| m["t"] == "chat"), "{seen:?}");
 }
+
+// ------------------------------------------------------------------ calls and reactions
+
+#[tokio::test]
+async fn call_signalling_between_participants() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (alice, alice_id) = app.user(&admin, "alice", json!({})).await;
+    let (bob, bob_id) = app.user(&admin, "bob", json!({})).await;
+    let (carol, _) = app.user(&admin, "carol", json!({})).await;
+    let room = alice.create_room("Call").await;
+    let (mut a, hello) = alice.ws(&room).await;
+    assert_eq!(hello["call"], json!({ "peers": [], "max": 8 }));
+    assert_eq!(hello["self"]["perms"]["call"], true);
+    let (mut b, _) = bob.ws(&room).await;
+    let (mut c, _) = carol.ws(&room).await;
+
+    // --- alice joins: rtc.joined to her, rtc.peer to the room (default STUN server)
+    a.send(json!({ "t": "rtc.join", "audio": true, "video": false }))
+        .await;
+    let joined = a.recv_t("rtc.joined").await;
+    let pa = joined["self"].as_str().unwrap().to_owned();
+    assert_eq!(joined["peers"], json!([]));
+    assert_eq!(
+        joined["iceServers"],
+        json!([{ "urls": "stun:stun.l.google.com:19302" }])
+    );
+    for ws in [&mut a, &mut b, &mut c] {
+        let p = ws.recv_t("rtc.peer").await;
+        assert_eq!(p["peer"]["peerId"], pa);
+        assert_eq!(p["peer"]["user"]["id"], alice_id);
+        assert_eq!(
+            (p["peer"]["audio"].as_bool(), p["peer"]["video"].as_bool()),
+            (Some(true), Some(false))
+        );
+    }
+
+    // --- bob joins and is told to call alice
+    b.send(json!({ "t": "rtc.join", "audio": true, "video": true }))
+        .await;
+    let joined = b.recv_t("rtc.joined").await;
+    let pb = joined["self"].as_str().unwrap().to_owned();
+    assert_ne!(pa, pb);
+    assert_eq!(joined["peers"][0]["peerId"], pa);
+    assert_eq!(joined["peers"].as_array().unwrap().len(), 1);
+    let p = a.recv_t("rtc.peer").await;
+    assert_eq!(
+        (
+            p["peer"]["peerId"].as_str(),
+            p["peer"]["user"]["id"].as_str()
+        ),
+        (Some(pb.as_str()), Some(bob_id.as_str()))
+    );
+
+    // --- a ~10 KB offer one way, the answer the other way, relayed untouched
+    let sdp = format!(
+        "v=0\r\n{}",
+        "a=candidate:1 1 udp 2122260223 10.0.0.1 5000 typ host\r\n".repeat(190)
+    );
+    assert!(sdp.len() > 10_000);
+    let offer = json!({ "description": { "sdp": sdp, "type": "offer" } });
+    a.send(json!({ "t": "rtc.signal", "to": pb, "data": offer }))
+        .await;
+    let m = b.recv_t("rtc.signal").await;
+    assert_eq!(m["from"], pa);
+    assert_eq!(m["data"], offer);
+    let answer =
+        json!({ "description": { "sdp": sdp.replace("offer", "answer"), "type": "answer" } });
+    b.send(json!({ "t": "rtc.signal", "to": pa, "data": answer }))
+        .await;
+    let m = a.recv_t("rtc.signal").await;
+    assert_eq!(m["from"], pb);
+    assert_eq!(m["data"], answer);
+    let candidate = json!({ "candidate": { "candidate": "candidate:2 1 udp 1 1.2.3.4 9 typ srflx", "sdpMid": "0", "sdpMLineIndex": 0 } });
+    b.send(json!({ "t": "rtc.signal", "to": pa, "data": candidate }))
+        .await;
+    assert_eq!(a.recv_t("rtc.signal").await["data"], candidate);
+
+    // --- carol, not in the call, sees peers but never signals; hers are dropped
+    c.send(json!({ "t": "rtc.signal", "to": pa, "data": candidate }))
+        .await;
+    let seen = c.barrier(1).await;
+    assert_eq!(
+        seen.iter().filter(|m| m["t"] == "rtc.peer").count(),
+        1,
+        "{seen:?}"
+    );
+    assert!(find(&seen, "rtc.signal").is_none());
+    let seen = a.barrier(2).await;
+    assert!(find(&seen, "rtc.signal").is_none(), "{seen:?}");
+    let (_, hello) = carol.ws(&room).await;
+    assert_eq!(hello["call"]["peers"].as_array().unwrap().len(), 2);
+
+    // --- oversized signalling data is refused
+    let big = json!({ "description": { "sdp": "x".repeat(40 * 1024), "type": "offer" } });
+    a.send(json!({ "t": "rtc.signal", "to": pb, "data": big, "id": 3 }))
+        .await;
+    let err = a.recv_t("error").await;
+    assert_eq!(
+        (err["code"].as_str(), err["re"].as_u64()),
+        (Some("bad_request"), Some(3))
+    );
+    let seen = b.barrier(4).await;
+    assert!(find(&seen, "rtc.signal").is_none());
+
+    // --- mic off, then revoking bob's `call` takes him out
+    a.send(json!({ "t": "rtc.state", "audio": false, "video": false }))
+        .await;
+    let p = b.recv_t("rtc.peer").await;
+    assert_eq!(
+        (p["peer"]["peerId"].as_str(), p["peer"]["audio"].as_bool()),
+        (Some(pa.as_str()), Some(false))
+    );
+    a.send(json!({ "t": "member.perms", "userId": bob_id, "overrides": { "call": false } }))
+        .await;
+    let me = b.recv_t("self").await;
+    assert_eq!(me["self"]["perms"]["call"], false);
+    assert_eq!(b.recv_t("rtc.left").await["reason"], "forbidden");
+    assert_eq!(a.recv_t("rtc.peer.gone").await["peerId"], pb);
+    b.send(json!({ "t": "rtc.join", "audio": true, "video": true, "id": 5 }))
+        .await;
+    let err = b.recv_t("error").await;
+    assert_eq!(
+        (err["code"].as_str(), err["re"].as_u64()),
+        (Some("forbidden"), Some(5))
+    );
+
+    // --- closing alice's socket ends her session
+    drop(a);
+    c.recv_until(|m| m["t"] == "rtc.peer.gone" && m["peerId"] == pa)
+        .await;
+}
+
+#[tokio::test]
+async fn signalling_has_its_own_rate_limit() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (bob, _) = app.user(&admin, "bob", json!({})).await;
+    let room = admin.create_room("Room").await;
+    let (mut a, _) = admin.ws(&room).await;
+    let (mut b, _) = bob.ws(&room).await;
+    a.send(json!({ "t": "rtc.join", "audio": true, "video": true }))
+        .await;
+    a.recv_t("rtc.joined").await;
+    b.send(json!({ "t": "rtc.join", "audio": true, "video": true }))
+        .await;
+    let pb = b.recv_t("rtc.joined").await["self"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // A burst of ICE trickle: all relayed, no error.
+    for i in 0..100 {
+        let data = json!({ "candidate": { "candidate": format!("candidate:{i} 1 udp 1 10.0.0.1 {i} typ host") } });
+        a.send(json!({ "t": "rtc.signal", "to": pb, "data": data, "id": i }))
+            .await;
+    }
+    for i in 0..100 {
+        let m = b.recv_t("rtc.signal").await;
+        let text = m["data"]["candidate"]["candidate"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(text.starts_with(&format!("candidate:{i} ")), "{text}");
+    }
+    // ...and it did not use up the general allowance: 29 more messages in the same second.
+    for i in 0..29 {
+        a.send(json!({ "t": "ping", "c": i })).await;
+    }
+    let mut seen = Vec::new();
+    for _ in 0..29 {
+        let m = a
+            .recv_until(|m| m["t"] == "pong" || m["t"] == "error")
+            .await;
+        seen.push(m);
+    }
+    assert!(seen.iter().all(|m| m["t"] == "pong"), "{seen:?}");
+
+    // Forty quick chat messages are throttled.
+    for i in 0..40 {
+        b.send(json!({ "t": "chat", "text": format!("m{i}"), "id": 1000 + i }))
+            .await;
+    }
+    let mut limited = 0;
+    loop {
+        let m = b.recv().await;
+        if m["t"] == "error" {
+            assert_eq!(m["code"], "rate_limited");
+            limited += 1;
+            if m["re"] == 1039 {
+                break;
+            }
+        }
+    }
+    assert!(limited >= 35, "{limited}");
+}
+
+#[tokio::test]
+async fn reactions_round_trip() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (bob, bob_id) = app.user(&admin, "bob", json!({})).await;
+    let room = admin.create_room("Room").await;
+    let (mut a, _) = admin.ws(&room).await;
+    let (mut b, _) = bob.ws(&room).await;
+
+    b.send(json!({ "t": "react", "emoji": "\u{2764}" })).await;
+    for ws in [&mut a, &mut b] {
+        let m = ws.recv_t("reaction").await;
+        assert_eq!(
+            m,
+            json!({ "t": "reaction", "userId": bob_id, "emoji": "❤️" })
+        );
+    }
+    b.send(json!({ "t": "react", "emoji": "🙂", "id": 1 }))
+        .await;
+    let err = b.recv_t("error").await;
+    assert_eq!(
+        (err["code"].as_str(), err["re"].as_u64()),
+        (Some("bad_request"), Some(1))
+    );
+    // No chat line, nothing stored.
+    let (_, hello) = bob.ws(&room).await;
+    assert!(
+        hello["chat"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["kind"] == "system")
+    );
+
+    // 5 per 3 s.
+    for i in 0..6 {
+        a.send(json!({ "t": "react", "emoji": "🎉", "id": 10 + i }))
+            .await;
+    }
+    let err = a.recv_t("error").await;
+    assert_eq!(
+        (err["code"].as_str(), err["re"].as_u64()),
+        (Some("rate_limited"), Some(15))
+    );
+}
+
+#[tokio::test]
+async fn default_call_and_ice_servers_from_env() {
+    let app = common::spawn_with_env(&[
+        ("MATINEE_CALL_MAX", "2"),
+        (
+            "MATINEE_ICE_SERVERS",
+            r#"[{"urls":["stun:stun.example.org:3478"]}]"#,
+        ),
+        (
+            "MATINEE_TURN_URLS",
+            "turn:turn.example.org:3478?transport=udp,turns:turn.example.org:5349",
+        ),
+        ("MATINEE_TURN_SECRET", "coturn-shared-secret"),
+    ])
+    .await;
+    let admin = app.admin().await;
+    let (alice, alice_id) = app.user(&admin, "alice", json!({})).await;
+    let (bob, _) = app.user(&admin, "bob", json!({})).await;
+    let (carol, _) = app.user(&admin, "carol", json!({})).await;
+
+    // --- REST: defaultCall on create, get and patch
+    let (s, v) = alice
+        .post(
+            "/api/rooms",
+            json!({ "name": "Quiet", "settings": { "defaultCall": false } }),
+        )
+        .await;
+    assert_eq!(s, reqwest::StatusCode::CREATED, "{v}");
+    assert_eq!(v["room"]["settings"]["defaultCall"], false);
+    let room = v["room"]["id"].as_str().unwrap().to_owned();
+    let (_, v) = alice.get(&format!("/api/rooms/{room}")).await;
+    assert_eq!(v["room"]["settings"]["defaultCall"], false);
+    let (_, hello) = bob.ws(&room).await;
+    assert_eq!(hello["self"]["perms"]["call"], false);
+    assert_eq!(hello["room"]["settings"]["defaultCall"], false);
+    let (s, v) = alice
+        .patch(
+            &format!("/api/rooms/{room}"),
+            json!({ "settings": { "defaultCall": true } }),
+        )
+        .await;
+    assert_eq!(s, reqwest::StatusCode::OK, "{v}");
+    assert_eq!(v["room"]["settings"]["defaultCall"], true);
+    let other = alice.create_room("Default").await;
+    let (_, v) = alice.get(&format!("/api/rooms/{other}")).await;
+    assert_eq!(v["room"]["settings"]["defaultCall"], true);
+
+    // --- ICE servers: configured list plus fresh TURN credentials for this user
+    let (mut a, hello) = alice.ws(&room).await;
+    assert_eq!(hello["call"]["max"], 2);
+    let before = now_ms() / 1000;
+    a.send(json!({ "t": "rtc.join", "audio": true, "video": false }))
+        .await;
+    let joined = a.recv_t("rtc.joined").await;
+    let after = now_ms() / 1000;
+    let ice = joined["iceServers"].as_array().unwrap();
+    assert_eq!(ice.len(), 2, "{ice:?}");
+    assert_eq!(ice[0], json!({ "urls": ["stun:stun.example.org:3478"] }));
+    assert_eq!(
+        ice[1]["urls"],
+        json!([
+            "turn:turn.example.org:3478?transport=udp",
+            "turns:turn.example.org:5349"
+        ])
+    );
+    let username = ice[1]["username"].as_str().unwrap();
+    let (expiry, uid) = username.split_once(':').unwrap();
+    assert_eq!(uid, alice_id);
+    let expiry: i64 = expiry.parse().unwrap();
+    assert!(
+        expiry >= before + 12 * 3600 && expiry <= after + 12 * 3600,
+        "{expiry}"
+    );
+    let credential = ice[1]["credential"].as_str().unwrap();
+    assert_eq!(credential.len(), 28, "base64 of a 20-byte SHA-1 MAC");
+    assert_eq!(
+        credential,
+        matinee_server::ice::turn_credential("coturn-shared-secret", &alice_id, expiry).1
+    );
+
+    // --- the cap: a third person is turned away
+    let (mut b, _) = bob.ws(&room).await;
+    b.send(json!({ "t": "rtc.join", "audio": true, "video": false }))
+        .await;
+    b.recv_t("rtc.joined").await;
+    let (mut c, _) = carol.ws(&room).await;
+    c.send(json!({ "t": "rtc.join", "audio": true, "video": false }))
+        .await;
+    assert_eq!(c.recv_t("rtc.left").await["reason"], "full");
+
+    // --- a second tab of bob takes his session over
+    let (mut b2, hello) = bob.ws(&room).await;
+    let old = hello["call"]["peers"][1]["peerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    b2.send(json!({ "t": "rtc.join", "audio": true, "video": true }))
+        .await;
+    let joined = b2.recv_t("rtc.joined").await;
+    assert_ne!(joined["self"], old);
+    assert_eq!(b.recv_t("rtc.left").await["reason"], "moved");
+    assert_eq!(a.recv_t("rtc.peer.gone").await["peerId"], old);
+    assert_eq!(a.recv_t("rtc.peer").await["peer"]["peerId"], joined["self"]);
+
+    // --- turning the default off removes plain members from the call
+    let (s, _) = alice
+        .patch(
+            &format!("/api/rooms/{room}"),
+            json!({ "settings": { "defaultCall": false } }),
+        )
+        .await;
+    assert_eq!(s, reqwest::StatusCode::OK);
+    assert_eq!(b2.recv_t("rtc.left").await["reason"], "forbidden");
+    assert_eq!(a.recv_t("rtc.peer.gone").await["peerId"], joined["self"]);
+}

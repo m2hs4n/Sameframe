@@ -10,6 +10,7 @@ pub mod downloads;
 pub mod error;
 pub mod events;
 pub mod exec;
+pub mod ice;
 pub mod media;
 pub mod room;
 pub mod security;
@@ -32,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use crate::config::Config;
-use crate::room::registry::Registry;
+use crate::room::registry::{CallSettings, Registry};
 use crate::state::{AppState, Inner};
 
 /// How long live rooms get to close their sockets and flush state on shutdown.
@@ -70,7 +71,14 @@ pub async fn build(config: Config) -> anyhow::Result<(Router, AppState)> {
     media::process::clean_tmp(&config.tmp_dir()).await;
 
     let state = AppState::new(Inner {
-        rooms: Registry::new(db.clone(), http.clone()),
+        rooms: Registry::new(
+            db.clone(),
+            http.clone(),
+            CallSettings {
+                max: config.call_max,
+                ice: config.ice.clone(),
+            },
+        ),
         login_limiter: Default::default(),
         events: Default::default(),
         shutdown: CancellationToken::new(),

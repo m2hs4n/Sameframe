@@ -54,7 +54,10 @@ const paused = (position: number, seq: number): Playback => ({
 	seq
 });
 
-function join(notice: (m: string) => void = () => {}) {
+function join(
+	notice: (m: string) => void = () => {},
+	perms = { control: true, queue: true, chat: true, call: true }
+) {
 	const store = new RoomStore('r1', {
 		url: 'ws://x/api/rooms/r1/ws',
 		notice,
@@ -69,7 +72,7 @@ function join(notice: (m: string) => void = () => {}) {
 			userId: 'u1',
 			role: 'owner',
 			isAdmin: false,
-			perms: { control: true, queue: true, chat: true, call: true }
+			perms
 		},
 		room: {
 			id: 'r1',
@@ -194,6 +197,25 @@ describe('RoomStore reactions, title reports and the call', () => {
 		store.reportTitle('y2', 'Other');
 		expect(ws.sent.filter((m) => m.t === 'meta')).toHaveLength(1);
 		store.destroy();
+	});
+
+	it('reports a YouTube title only with control or queue permission', () => {
+		const yt: Media = { ...media, id: 'y1', source: 'youtube', title: 'YouTube video' };
+		const meta = (perms: { control: boolean; queue: boolean }) => {
+			const { store, ws } = join(() => {}, { ...perms, chat: true, call: true });
+			ws.receive({
+				t: 'playback',
+				playback: { ...paused(0, 6), media: yt },
+				by: null,
+				cause: 'media'
+			});
+			store.reportTitle('y1', 'Big Buck Bunny');
+			store.destroy();
+			return ws.sent.filter((m) => m.t === 'meta').length;
+		};
+		expect(meta({ control: false, queue: false })).toBe(0);
+		expect(meta({ control: false, queue: true })).toBe(1);
+		expect(meta({ control: true, queue: false })).toBe(1);
 	});
 
 	it('forwards the call roster from hello and rtc messages', () => {

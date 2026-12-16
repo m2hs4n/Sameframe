@@ -8,7 +8,10 @@
  *   peer with the greater `peerId` (plain string comparison) is the polite one and rolls back
  *   its own offer on glare; the impolite one ignores the colliding offer.
  * - ICE `failed` → one ICE restart after a short backoff; failing again marks the link
- *   `failed` (the tile offers a retry, which restarts ICE once more).
+ *   `failed` (the tile offers a retry, which restarts ICE once more). A link that hasn't
+ *   connected within `CONNECT_TIMEOUT_MS` (offers or candidates lost on the way, so ICE never
+ *   even fails) is treated the same way; an own offer still waiting for its answer is rolled
+ *   back first so the restart can make a new one.
  * - Signals are processed strictly in arrival order.
  */
 import type { RtcSignalData } from '../api/types';
@@ -34,12 +37,16 @@ export type PeerLinkOptions = {
 	MediaStreamImpl: typeof MediaStream;
 	/** Delay before the ICE restart after a failure. */
 	restartDelayMs?: number;
+	/** Time to reach "connected" before the attempt counts as failed. */
+	connectTimeoutMs?: number;
 	log?: (msg: string, e?: unknown) => void;
 };
 
 export const RESTART_DELAY_MS = 1500;
 /** Automatic ICE restarts before the link is marked failed. */
 export const MAX_AUTO_RESTARTS = 1;
+/** A link that hasn't connected after this long counts as failed. */
+export const CONNECT_TIMEOUT_MS = 15_000;
 
 /** "polite = greater peerId by plain string comparison" (PROTOCOL §5.3). */
 export function isPolite(selfId: string, peerId: string): boolean {
@@ -65,6 +72,7 @@ export class PeerLink {
 	#chain: Promise<void> = Promise.resolve();
 	#restarts = 0;
 	#restartTimer: ReturnType<typeof setTimeout> | null = null;
+	#connectTimer: ReturnType<typeof setTimeout> | null = null;
 	#appliedBitrate = 0;
 	#closed = false;
 
@@ -73,8 +81,20 @@ export class PeerLink {
 		this.peerId = o.peerId;
 		this.polite = isPolite(o.selfId, o.peerId);
 		this.stream = new o.MediaStreamImpl();
+		// Throws for a configuration the browser rejects (bad ICE server entry): the caller ends
+		// the call.
 		const pc = new o.Peer({ iceServers: o.iceServers });
 		this.pc = pc;
+		try {
+			this.#setup(pc);
+		} catch (e) {
+			this.close();
+			throw e;
+		}
+	}
+
+	#setup(pc: RTCPeerConnection) {
+		const o = this.#o;
 		pc.ontrack = (e) => this.#addRemote(e.track);
 		pc.onicecandidate = (e) => {
 			if (e.candidate && !this.#closed) this.#o.send({ candidate: e.candidate.toJSON() });
@@ -91,6 +111,7 @@ export class PeerLink {
 			for (const t of [this.#audio, this.#video]) this.#addRemote(t.receiver.track);
 			void this.#attachTracks();
 		}
+		this.#armConnect();
 	}
 
 	get closed() {
@@ -137,6 +158,7 @@ export class PeerLink {
 		if (this.#closed) return;
 		this.#restarts = 0;
 		this.#setState('connecting');
+		this.#armConnect();
 		this.#restartIce();
 	}
 
@@ -145,6 +167,7 @@ export class PeerLink {
 		this.#closed = true;
 		if (this.#restartTimer) clearTimeout(this.#restartTimer);
 		this.#restartTimer = null;
+		this.#clearConnect();
 		const pc = this.pc;
 		pc.ontrack = pc.onicecandidate = pc.onnegotiationneeded = null;
 		pc.oniceconnectionstatechange = pc.onconnectionstatechange = pc.onsignalingstatechange = null;
@@ -161,6 +184,7 @@ export class PeerLink {
 	async #handle({ description, candidate }: RtcSignalData) {
 		if (this.#closed) return;
 		const pc = this.pc;
+		// Every await below may outlive the link: nothing is sent or touched once it is closed.
 		if (description) {
 			const readyForOffer =
 				!this.#makingOffer && (pc.signalingState === 'stable' || this.#answerPending);
@@ -171,9 +195,11 @@ export class PeerLink {
 			// A polite peer's own pending offer is rolled back implicitly.
 			await pc.setRemoteDescription(description);
 			this.#answerPending = false;
+			if (this.#closed) return;
 			if (description.type === 'offer') {
 				this.#adoptTransceivers();
 				await this.#attachTracks();
+				if (this.#closed) return;
 				await pc.setLocalDescription();
 				this.#sendDescription();
 			}
@@ -202,6 +228,7 @@ export class PeerLink {
 	}
 
 	async #attachTracks() {
+		if (this.#closed) return;
 		const { audio, video } = this.#o.tracks();
 		const jobs: Promise<void>[] = [];
 		if (this.#audio && this.#audio.sender.track !== audio)
@@ -249,25 +276,59 @@ export class PeerLink {
 		const conn = this.pc.connectionState;
 		if (ice === 'connected' || ice === 'completed' || conn === 'connected') {
 			this.#restarts = 0;
+			this.#clearConnect();
 			this.#setState('connected');
 			this.applyBitrate();
 		} else if (ice === 'failed' || conn === 'failed') {
-			if (this.#restarts < MAX_AUTO_RESTARTS) {
-				this.#restarts++;
-				this.#setState('connecting');
-				if (this.#restartTimer) clearTimeout(this.#restartTimer);
-				this.#restartTimer = setTimeout(() => {
-					this.#restartTimer = null;
-					this.#restartIce();
-				}, this.#o.restartDelayMs ?? RESTART_DELAY_MS);
-			} else {
-				this.#setState('failed');
-			}
+			this.#failed();
 		}
+	}
+
+	/** ICE failed, or the link didn't connect in time: restart once, then give up. */
+	#failed() {
+		if (this.#closed) return;
+		if (this.#restarts < MAX_AUTO_RESTARTS) {
+			this.#restarts++;
+			this.#setState('connecting');
+			this.#armConnect();
+			if (this.#restartTimer) clearTimeout(this.#restartTimer);
+			this.#restartTimer = setTimeout(() => {
+				this.#restartTimer = null;
+				this.#restartIce();
+			}, this.#o.restartDelayMs ?? RESTART_DELAY_MS);
+		} else {
+			this.#clearConnect();
+			this.#setState('failed');
+		}
+	}
+
+	#armConnect() {
+		this.#clearConnect();
+		if (this.#closed) return;
+		this.#connectTimer = setTimeout(() => {
+			this.#connectTimer = null;
+			if (this.state === 'connecting') this.#failed();
+		}, this.#o.connectTimeoutMs ?? CONNECT_TIMEOUT_MS);
+	}
+
+	#clearConnect() {
+		if (this.#connectTimer) clearTimeout(this.#connectTimer);
+		this.#connectTimer = null;
 	}
 
 	#restartIce() {
 		if (this.#closed) return;
+		// Our own offer was never answered (lost): take it back, or no new offer can be made.
+		if (this.pc.signalingState === 'have-local-offer' && !this.#makingOffer) {
+			const run = this.#chain.then(async () => {
+				if (this.#closed) return;
+				if (this.pc.signalingState === 'have-local-offer')
+					await this.pc.setLocalDescription({ type: 'rollback' });
+				if (!this.#closed) this.pc.restartIce();
+			});
+			this.#chain = run.catch((e: unknown) => this.#o.log?.('restart failed', e));
+			return;
+		}
 		// Fires negotiationneeded → a new offer with fresh ICE credentials (either side may do it).
 		this.pc.restartIce();
 	}

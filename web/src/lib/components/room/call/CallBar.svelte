@@ -68,11 +68,18 @@
 				{compact ? 'Join' : 'Join call'}
 			</Button>
 		{:else}
-			<CallToggle kind="mic" round={compact} on={call.audio} onclick={() => call.toggleMic()} />
+			<CallToggle
+				kind="mic"
+				round={compact}
+				on={call.wanted.mic}
+				busy={call.pending.mic}
+				onclick={() => call.toggleMic()}
+			/>
 			<CallToggle
 				kind="camera"
 				round={compact}
-				on={call.video}
+				on={call.wanted.camera}
+				busy={call.pending.camera}
 				onclick={() => call.toggleCamera()}
 			/>
 			<Popover

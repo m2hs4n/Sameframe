@@ -555,10 +555,12 @@ export class RoomStore {
 
 	/**
 	 * The YouTube player learned the real title of a video whose oEmbed lookup failed: tell the
-	 * server once per media (PROTOCOL §5.3). An older server refuses the message; that error is
+	 * server once per media (PROTOCOL §5.3), when we may (`control` or `queue`). An older server refuses the message; that error is
 	 * not shown.
 	 */
 	reportTitle(mediaId: string, title: string) {
+		// The server accepts titles only from members who can control or queue.
+		if (!this.can('control') && !this.can('queue')) return;
 		const m = this.playback.media;
 		if (!m || m.id !== mediaId || m.source !== 'youtube') return;
 		if (m.title !== YOUTUBE_PLACEHOLDER_TITLE || this.#reported.title.has(mediaId)) return;

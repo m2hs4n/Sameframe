@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RtcPeer, ServerMessage } from '../api/types';
-import { CallEngine, type CallCommand } from './engine';
+import {
+	CallEngine,
+	CONTROL_LIMIT,
+	ICE_TEXT,
+	JOIN_LIMIT,
+	RATE_TEXT,
+	type CallCommand
+} from './engine';
 import { FakeMediaDevices, FakeMediaStream, FakePeer, FakeTrack, flush } from './fakes';
 import { BITRATE_LARGE, BITRATE_SMALL, callSupport, mediaErrorKind } from './media';
-import { isPolite, PeerLink } from './peer';
+import { CONNECT_TIMEOUT_MS, isPolite, PeerLink } from './peer';
 import { CallPrefs } from './prefs';
 
 const peer = (peerId: string, userId: string, audio = true, video = false): RtcPeer => ({
@@ -27,7 +34,9 @@ const hello = (peers: RtcPeer[] = []): ServerMessage =>
 		now: 0
 	}) as unknown as ServerMessage;
 
-function setup(opts: { supported?: boolean } = {}) {
+function setup(
+	opts: { supported?: boolean; now?: () => number; Peer?: typeof RTCPeerConnection } = {}
+) {
 	const sent: (CallCommand & { id: number })[] = [];
 	let nextId = 1;
 	let connected = true;
@@ -42,11 +51,12 @@ function setup(opts: { supported?: boolean } = {}) {
 		},
 		notice: (m) => notices.push(m),
 		prefs: new CallPrefs(null),
-		Peer: FakePeer as unknown as typeof RTCPeerConnection,
+		Peer: opts.Peer ?? (FakePeer as unknown as typeof RTCPeerConnection),
 		MediaStreamImpl: FakeMediaStream as unknown as typeof MediaStream,
 		mediaDevices: media as unknown as MediaDevices,
 		supported: () => opts.supported ?? true,
-		restartDelayMs: 50
+		restartDelayMs: 50,
+		now: opts.now
 	});
 	const of = <T extends CallCommand['t']>(t: T) =>
 		sent.filter((c): c is Extract<CallCommand, { t: T }> & { id: number } => c.t === t);
@@ -441,8 +451,12 @@ describe('reconnects', () => {
 			pc.setIce('failed');
 			expect(s.engine.linkState('p1')).toBe('failed');
 			s.engine.retry('p1');
-			expect(pc.restarts).toBe(2);
 			expect(s.engine.linkState('p1')).toBe('connecting');
+			// The restart offer was never answered: it is rolled back so a new one can be made.
+			await flush();
+			expect(pc.rollbacks).toBe(1);
+			expect(pc.restarts).toBe(2);
+			expect(s.offers('p1')).toHaveLength(3);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -520,5 +534,466 @@ describe('errors', () => {
 		expect(next.deviceId).toBe('default');
 		expect(s.tx('p1', 'audio').sender.track).toBe(next);
 		expect(s.notices.at(-1)).toMatch(/Switched to the default/);
+	});
+});
+
+/* -------------------------------------------------------------------------------------- */
+/* No captured track outlives its use                                                     */
+/* -------------------------------------------------------------------------------------- */
+
+const live = (s: ReturnType<typeof setup>, kind?: 'audio' | 'video') =>
+	s.media.tracks.filter((t) => t.readyState === 'live' && (!kind || t.kind === kind));
+
+/** Every track ever obtained is stopped, or is THE current track of its kind in a call. */
+function expectNoLeak(s: ReturnType<typeof setup>, where = '') {
+	const e = s.engine;
+	for (const t of live(s)) {
+		const current = t.kind === 'audio' ? e.mic : e.cam;
+		expect(e.active && current === (t as unknown as MediaStreamTrack), `${where} ${t.id}`).toBe(
+			true
+		);
+	}
+	if (!e.active) expect([e.mic, e.cam], where).toEqual([null, null]);
+	expect(live(s, 'audio').length, where).toBeLessThanOrEqual(1);
+	expect(live(s, 'video').length, where).toBeLessThanOrEqual(1);
+}
+
+describe('local media lifecycle', () => {
+	it('double-clicking the camera while the prompt is open, then off: no camera stays on', async () => {
+		const s = setup();
+		await joined(s, [peer('p1', 'u1')], { audio: false, video: false });
+		s.media.deferred = true;
+		const clicks = [s.engine.setCamera(true), s.engine.setCamera(true)];
+		expect(s.media.pending).toHaveLength(1); // one prompt, not two
+		expect(s.engine.pending('camera')).toBe(true);
+		clicks.push(s.engine.setCamera(false));
+		s.media.pending[0].grant();
+		await Promise.all(clicks);
+		await flush();
+		expect(live(s, 'video')).toEqual([]);
+		expect(s.engine.cam).toBeNull();
+		expect(s.engine.video).toBe(false);
+		expect(s.engine.pending('camera')).toBe(false);
+		expect(s.of('rtc.state').filter((x) => x.video)).toEqual([]);
+		expectNoLeak(s);
+	});
+
+	it('turning the camera on while the prompt is open leaves no camera when the call is left', async () => {
+		const s = setup();
+		await joined(s, [peer('p1', 'u1')], { audio: false, video: false });
+		s.media.deferred = true;
+		const p = s.engine.setCamera(true);
+		s.engine.leave();
+		expect(s.engine.phase).toBe('idle');
+		s.media.pending[0].grant();
+		await p;
+		await flush();
+		expect(live(s)).toEqual([]);
+		expect(s.engine.cam).toBeNull();
+		expectNoLeak(s);
+	});
+
+	it('turning the mic on while the prompt is open leaves no mic when the call is left', async () => {
+		const s = setup();
+		await joined(s, [peer('p1', 'u1')], { audio: false, video: false });
+		s.media.deferred = true;
+		const p = s.engine.setMic(true);
+		s.engine.leave();
+		s.media.pending[0].grant();
+		await p;
+		await flush();
+		expect(live(s)).toEqual([]);
+		expect(s.engine.mic).toBeNull();
+		expectNoLeak(s);
+	});
+
+	it('toggles while a capture is pending settle on the latest choice', async () => {
+		const s = setup();
+		await joined(s, [peer('p1', 'u1')], { audio: false, video: false });
+		s.media.deferred = true;
+		const clicks = [s.engine.setCamera(true), s.engine.setCamera(false), s.engine.setCamera(true)];
+		expect(s.media.pending).toHaveLength(1);
+		s.media.pending[0].grant();
+		await Promise.all(clicks);
+		await flush();
+		expect(live(s, 'video')).toHaveLength(1);
+		expect(s.engine.cam).toBe(live(s, 'video')[0]);
+		expect(s.engine.video).toBe(true);
+		expect(s.tx('p1', 'video').sender.track).toBe(s.engine.cam);
+		expectNoLeak(s);
+	});
+
+	it('a late answer from rtc.left, kick or destroy is released', async () => {
+		for (const end of ['left', 'destroy', 'closed'] as const) {
+			const s = setup();
+			await joined(s, [peer('p1', 'u1')], { audio: false, video: false });
+			s.media.deferred = true;
+			const p = [s.engine.setMic(true), s.engine.setCamera(true)];
+			if (end === 'left') s.engine.handle({ t: 'rtc.left', reason: 'forbidden' });
+			else if (end === 'destroy') s.engine.destroy();
+			else s.engine.connectionChanged('closed');
+			for (const x of [...s.media.pending]) x.grant();
+			await Promise.all(p);
+			await flush();
+			expect(live(s), end).toEqual([]);
+			expectNoLeak(s, end);
+		}
+	});
+
+	it('a prompt answered after leave and a new join belongs to neither call', async () => {
+		const s = setup();
+		s.media.deferred = true;
+		const first = s.engine.join({ audio: true, video: true });
+		s.engine.leave();
+		const second = s.engine.join({ audio: true, video: false });
+		expect(s.media.pending).toHaveLength(2);
+		s.media.pending[1].grant(); // the second prompt first
+		await flush();
+		s.media.pending[0].grant(); // then the stale one
+		await Promise.all([first, second]);
+		await flush();
+		expect(live(s, 'video')).toEqual([]);
+		expect(live(s, 'audio')).toHaveLength(1);
+		expect(s.engine.mic).toBe(live(s, 'audio')[0]);
+		expect(s.of('rtc.join')).toMatchObject([{ audio: true, video: false }]);
+		expectNoLeak(s);
+	});
+
+	it('switching the device stops the old track; a switch answered after leaving is released', async () => {
+		const s = setup();
+		await joined(s, [peer('p1', 'u1')], { audio: true, video: true });
+		const [mic, cam] = [s.engine.mic, s.engine.cam] as unknown as FakeTrack[];
+		await s.engine.selectDevice('camera', 'cam-1');
+		expect(cam.readyState).toBe('ended');
+		expect((s.engine.cam as unknown as FakeTrack).deviceId).toBe('cam-1');
+		s.media.deferred = true;
+		const p = s.engine.selectDevice('mic', 'mic-1');
+		s.engine.leave();
+		s.media.pending[0].grant();
+		await p;
+		await flush();
+		expect(mic.readyState).toBe('ended');
+		expect(live(s)).toEqual([]);
+		expectNoLeak(s);
+	});
+
+	it('any interleaving of join, toggles, switches, leave and late prompts leaks nothing', async () => {
+		// Small deterministic PRNG (mulberry32), so a failure can be replayed by its seed.
+		const rng = (seed: number) => () => {
+			seed = (seed + 0x6d2b79f5) | 0;
+			let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+			t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+		};
+		const ops = [
+			'join',
+			'mic',
+			'cam',
+			'switch',
+			'leave',
+			'joined',
+			'left',
+			'grant',
+			'grant',
+			'deny',
+			'unplug',
+			'reconnect',
+			'destroy'
+		] as const;
+		for (let seed = 1; seed <= 150; seed++) {
+			const r = rng(seed);
+			const pick = <T>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)];
+			const s = setup();
+			s.engine.handle(hello([peer('p1', 'u1')]));
+			s.media.deferred = true;
+			let answered = 0;
+			let self = 0;
+			const log: string[] = [];
+			for (let step = 0; step < 40; step++) {
+				const op = pick(ops);
+				if (op === 'destroy' && r() > 0.2) continue;
+				log.push(op);
+				switch (op) {
+					case 'join':
+						void s.engine.join({ audio: r() < 0.6, video: r() < 0.5 });
+						break;
+					case 'mic':
+						void s.engine.setMic(r() < 0.6);
+						break;
+					case 'cam':
+						void s.engine.setCamera(r() < 0.6);
+						break;
+					case 'switch': {
+						const kind = pick(['mic', 'camera'] as const);
+						void s.engine.selectDevice(kind, pick([null, kind === 'mic' ? 'mic-1' : 'cam-1']));
+						break;
+					}
+					case 'leave':
+						s.engine.leave();
+						break;
+					case 'joined': {
+						const joins = s.of('rtc.join');
+						if (answered < joins.length) {
+							answered++;
+							const me = `s${++self}`;
+							s.engine.handle({
+								t: 'rtc.joined',
+								self: me,
+								peers: [peer('p1', 'u1')],
+								iceServers: []
+							});
+							s.engine.handle({ t: 'rtc.peer', peer: peer(me, 'me') });
+						}
+						break;
+					}
+					case 'left':
+						s.engine.handle({ t: 'rtc.left', reason: pick(['forbidden', 'moved'] as const) });
+						break;
+					case 'grant':
+					case 'deny':
+						if (s.media.pending.length) {
+							const x = pick(s.media.pending);
+							if (op === 'grant') x.grant();
+							else x.deny(pick(['NotAllowedError', 'NotReadableError', 'NotFoundError']));
+						}
+						break;
+					case 'unplug': {
+						const t = pick([s.engine.mic, s.engine.cam]) as unknown as FakeTrack | null;
+						t?.unplug();
+						break;
+					}
+					case 'reconnect':
+						s.setConnected(false);
+						s.engine.connectionChanged('reconnecting');
+						s.setConnected(true);
+						s.engine.connectionChanged('open');
+						s.engine.handle(hello([peer('p1', 'u1')]));
+						answered = s.of('rtc.join').length - (s.engine.phase === 'joining' ? 1 : 0);
+						break;
+					case 'destroy':
+						s.engine.destroy();
+						break;
+				}
+				await flush();
+				expectNoLeak(s, `seed ${seed}: ${log.join(' ')}`);
+			}
+			// Every prompt still open is answered (late), in some order.
+			for (let i = 0; s.media.pending.length && i < 20; i++) {
+				const x = pick(s.media.pending);
+				if (r() < 0.8) x.grant();
+				else x.deny(pick(['NotAllowedError', 'NotFoundError']));
+				await flush();
+				expectNoLeak(s, `seed ${seed} (late): ${log.join(' ')}`);
+			}
+			s.engine.leave();
+			await flush();
+			expect(live(s), `seed ${seed}: ${log.join(' ')}`).toEqual([]);
+		}
+	});
+});
+
+/* -------------------------------------------------------------------------------------- */
+/* Join replies and call-control limits                                                   */
+/* -------------------------------------------------------------------------------------- */
+
+describe('join replies', () => {
+	it('join → leave → join within one round trip ends in the call', async () => {
+		const s = setup();
+		s.engine.handle(hello([peer('p1', 'u1')]));
+		await s.engine.join({ audio: false, video: false });
+		s.engine.leave();
+		await s.engine.join({ audio: false, video: false });
+		expect(s.of('rtc.join')).toHaveLength(2);
+		// The server answers in order: the first session starts and ends, then the second.
+		s.engine.handle({ t: 'rtc.joined', self: 'pA', peers: [peer('p1', 'u1')], iceServers: [] });
+		s.engine.handle({ t: 'rtc.peer', peer: peer('pA', 'me') });
+		expect(s.engine.phase).toBe('joining');
+		expect(s.engine.roster.has('pA')).toBe(false);
+		s.engine.handle({ t: 'rtc.peer.gone', peerId: 'pA' });
+		expect(s.engine.phase).toBe('joining');
+		s.engine.handle({ t: 'rtc.joined', self: 'pB', peers: [peer('p1', 'u1')], iceServers: [] });
+		s.engine.handle({ t: 'rtc.peer', peer: peer('pB', 'me') });
+		await flush();
+		expect(s.engine.phase).toBe('in');
+		expect(s.engine.selfId).toBe('pB');
+		expect([...s.engine.links.keys()]).toEqual(['p1']);
+		expect(s.of('rtc.leave')).toHaveLength(1);
+	});
+
+	it('a join answered after leaving is ended once, without a second leave', async () => {
+		const s = setup();
+		await s.engine.join({ audio: false, video: false });
+		s.engine.leave();
+		s.engine.handle({ t: 'rtc.joined', self: 'pA', peers: [], iceServers: [] });
+		expect(s.engine.phase).toBe('idle');
+		expect(s.of('rtc.leave')).toHaveLength(1);
+		// A join that was never followed by a leave (ended locally) is ended on the server.
+		const t = setup();
+		await t.engine.join({ audio: false, video: false });
+		t.engine.connectionChanged('closed');
+		t.engine.handle({ t: 'rtc.joined', self: 'pA', peers: [], iceServers: [] });
+		expect(t.of('rtc.leave')).toHaveLength(1);
+	});
+
+	it('errors and "full" of a superseded join do not end the current attempt', async () => {
+		const s = setup();
+		await s.engine.join({ audio: false, video: false });
+		const first = s.of('rtc.join')[0].id;
+		s.engine.leave();
+		await s.engine.join({ audio: false, video: false });
+		expect(s.engine.handle({ t: 'error', code: 'forbidden', message: 'x', re: first })).toBe(true);
+		expect(s.engine.phase).toBe('joining');
+		s.engine.handle({ t: 'rtc.left', reason: 'full' });
+		expect(s.engine.phase).toBe('idle');
+		expect(s.engine.error).toBe('full');
+	});
+
+	it('a rate-limited join returns to idle with a clear message', async () => {
+		const s = setup();
+		await s.engine.join({ audio: true, video: false });
+		const mic = s.engine.mic as unknown as FakeTrack;
+		const id = s.of('rtc.join')[0].id;
+		const handled = s.engine.handle({
+			t: 'error',
+			code: 'rate_limited',
+			message: 'Slow down a little.',
+			re: id
+		});
+		expect(handled).toBe(true);
+		expect(s.engine.phase).toBe('idle');
+		expect(s.engine.error).toBe('rate_limited');
+		expect(mic.readyState).toBe('ended');
+	});
+
+	it('refuses a join locally before the server would (6 per 10 s)', async () => {
+		let now = 1_000_000;
+		const s = setup({ now: () => now });
+		for (let i = 0; i < JOIN_LIMIT; i++) {
+			await s.engine.join({ audio: false, video: false });
+			s.engine.leave();
+			now += 1000;
+		}
+		await s.engine.join({ audio: false, video: false });
+		expect(s.engine.phase).toBe('idle');
+		expect(s.engine.error).toBe('rate_limited');
+		expect(s.of('rtc.join')).toHaveLength(JOIN_LIMIT);
+		now += 10_000;
+		await s.engine.join({ audio: false, video: false });
+		expect(s.engine.phase).toBe('joining');
+		// Per socket: ten call-control messages in 5 s, one always kept for the leave.
+		const t = setup({ now: () => now });
+		for (let i = 0; i < 5; i++) {
+			await t.engine.join({ audio: false, video: false });
+			t.engine.leave();
+		}
+		await t.engine.join({ audio: false, video: false });
+		expect(t.engine.error).toBe('rate_limited');
+		expect(s.engine.error).toBeNull();
+	});
+
+	it('coalesces rtc.state and stays within the call-control budget', async () => {
+		vi.useFakeTimers();
+		try {
+			const s = setup();
+			await joined(s, [peer('p1', 'u1')]);
+			for (let i = 0; i < 30; i++) await s.engine.setMic(i % 2 === 1);
+			const control = () => s.sent.filter((c) => c.t !== 'rtc.signal').length;
+			expect(control()).toBeLessThanOrEqual(CONTROL_LIMIT - 2);
+			expect(s.engine.audio).toBe(true);
+			await vi.advanceTimersByTimeAsync(5100);
+			// The latest state gets through once the window has room again.
+			expect(s.of('rtc.state').at(-1)).toMatchObject({ audio: true });
+			// Re-sending the same state is never needed.
+			const n = s.of('rtc.state').length;
+			await s.engine.setMic(true);
+			expect(s.of('rtc.state')).toHaveLength(n);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('a rate-limited rtc.state is said again; a rate-limited leave is retried', async () => {
+		vi.useFakeTimers();
+		try {
+			const s = setup();
+			await joined(s, [peer('p1', 'u1')]);
+			await s.engine.setMic(false);
+			const st = s.of('rtc.state').at(-1)!;
+			expect(s.engine.handle({ t: 'error', code: 'rate_limited', message: 'x', re: st.id })).toBe(
+				true
+			);
+			expect(s.notices.at(-1)).toBe(RATE_TEXT);
+			await vi.advanceTimersByTimeAsync(5100);
+			expect(s.of('rtc.state')).toHaveLength(2);
+			expect(s.of('rtc.state').at(-1)).toMatchObject({ audio: false });
+
+			s.engine.leave();
+			const lv = s.of('rtc.leave')[0];
+			expect(s.engine.handle({ t: 'error', code: 'rate_limited', message: 'x', re: lv.id })).toBe(
+				true
+			);
+			await vi.advanceTimersByTimeAsync(5100);
+			expect(s.of('rtc.leave')).toHaveLength(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe('connection problems', () => {
+	it('a configuration the browser rejects ends the call with an explanation', async () => {
+		class BadPeer {
+			constructor() {
+				throw Object.assign(new Error('bad ICE server'), { name: 'InvalidAccessError' });
+			}
+		}
+		const s = setup({ Peer: BadPeer as unknown as typeof RTCPeerConnection });
+		await joined(s, [peer('p1', 'u1')]);
+		expect(s.engine.phase).toBe('idle');
+		expect(s.engine.error).toBe('failed');
+		expect(s.engine.errorDetail).toBe(ICE_TEXT);
+		expect(s.notices.at(-1)).toBe(ICE_TEXT);
+		expect(s.of('rtc.leave')).toHaveLength(1);
+		expect(live(s)).toEqual([]);
+		// The same for a newcomer's offer.
+		const t = setup({ Peer: BadPeer as unknown as typeof RTCPeerConnection });
+		await joined(t, []);
+		t.engine.handle({ t: 'rtc.peer', peer: peer('p9', 'u9') });
+		t.engine.handle({
+			t: 'rtc.signal',
+			from: 'p9',
+			data: { description: { type: 'offer', sdp: 'o' } }
+		});
+		expect(t.engine.phase).toBe('idle');
+		expect(t.engine.errorDetail).toBe(ICE_TEXT);
+	});
+
+	it('a link that never connects counts as failed: one restart, then "Try again"', async () => {
+		vi.useFakeTimers();
+		try {
+			const s = setup();
+			await joined(s, [peer('p1', 'u1')]);
+			await answer(s, 'p1');
+			const pc = s.pcOf('p1');
+			// Candidates lost: ICE stays "checking" forever.
+			pc.setIce('checking');
+			await vi.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS - 100);
+			expect(s.engine.linkState('p1')).toBe('connecting');
+			expect(pc.restarts).toBe(0);
+			await vi.advanceTimersByTimeAsync(200);
+			await vi.advanceTimersByTimeAsync(60);
+			expect(pc.restarts).toBe(1);
+			expect(s.engine.linkState('p1')).toBe('connecting');
+			await vi.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS);
+			expect(s.engine.linkState('p1')).toBe('failed');
+			s.engine.retry('p1');
+			expect(s.engine.linkState('p1')).toBe('connecting');
+			// Connected in time: no timeout.
+			pc.setIce('connected');
+			await vi.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS * 2);
+			expect(s.engine.linkState('p1')).toBe('connected');
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

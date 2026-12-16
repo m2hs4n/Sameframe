@@ -150,6 +150,8 @@ export class YouTubeAdapter implements PlayerAdapter {
 	#captionsOn = false;
 	#captionTracks: YTCaptionTrack[] = [];
 	#pendingSeek: { to: number; at: number } | null = null;
+	/** The video currently loaded (cued) — the player's video data may still describe the last one. */
+	#videoId: string | null = null;
 
 	constructor(host: HTMLElement) {
 		this.#host = host;
@@ -162,6 +164,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 		this.#captionTracks = [];
 		this.#pendingSeek = null;
 		const videoId = media.ref ?? parseYouTubeId(media.url);
+		this.#videoId = videoId;
 		if (!videoId) {
 			this.#failed = true;
 			this.#events.emit('error', { kind: 'not_found', message: 'Not a valid YouTube link.' });
@@ -348,11 +351,16 @@ export class YouTubeAdapter implements PlayerAdapter {
 		return !Number.isFinite(d) || (d === 0 && this.#lastState === S.PLAYING);
 	}
 
-	/** The video's title as the player knows it (empty until the video data loaded). */
+	/**
+	 * The video's title as the player knows it: null until the video data of THIS video loaded.
+	 * After `cueVideoById` the embed keeps reporting the previous video's data for a while.
+	 */
 	title(): string | null {
 		const p = this.#player;
-		if (!p || !this.#ready) return null;
-		const t = p.getVideoData?.()?.title;
+		if (!p || !this.#ready || !this.#videoId) return null;
+		const d = p.getVideoData?.();
+		if (!d || d.video_id !== this.#videoId) return null;
+		const t = d.title;
 		return typeof t === 'string' && t.trim() ? t.trim() : null;
 	}
 

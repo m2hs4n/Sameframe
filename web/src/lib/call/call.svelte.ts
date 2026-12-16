@@ -1,7 +1,8 @@
 /**
  * Reactive face of the call engine for the room UI. The engine does the work; this mirrors
  * its state into runes after every change and owns the browser-only parts: remote audio
- * playback (independent of any tile), speaking detection and `pagehide`.
+ * playback (independent of any tile, retried after an autoplay refusal), speaking detection
+ * and `pagehide`.
  */
 import type { RtcPeer, ServerMessage } from '../api/types';
 import { RemoteAudio, sinkSupported } from './audio';
@@ -31,6 +32,14 @@ export class CallStore {
 
 	phase = $state<CallPhase>('idle');
 	error = $state<CallErrorKind | null>(null);
+	/** A more specific explanation of `error`, when there is one. */
+	errorDetail = $state<string | null>(null);
+	/** A microphone / camera capture is on its way (permission prompt open). */
+	pending = $state({ mic: false, camera: false });
+	/** What the toggles show in the call: asked for last (on while its prompt is open). */
+	wanted = $state({ mic: false, camera: false });
+	/** The browser refused to play someone's voice until the user interacts with the page. */
+	audioBlocked = $state(false);
 	/** The room's call roster (join order), us included. */
 	peers = $state.raw<RtcPeer[]>([]);
 	max = $state(8);
@@ -122,12 +131,18 @@ export class CallStore {
 		this.engine.leave();
 	}
 
+	/* Toggles flip what was asked for last, so a click while the prompt is open cancels it. */
 	toggleMic() {
-		void this.engine.setMic(!this.audio);
+		void this.engine.setMic(!this.engine.wants('mic'));
 	}
 
 	toggleCamera() {
-		void this.engine.setCamera(!this.video);
+		void this.engine.setCamera(!this.engine.wants('camera'));
+	}
+
+	/** "Tap to hear the call": retries playback from this gesture. */
+	resumeAudio() {
+		this.#audio?.resume();
 	}
 
 	retry(peerId: string) {
@@ -136,7 +151,9 @@ export class CallStore {
 
 	clearError() {
 		this.engine.error = null;
+		this.engine.errorDetail = null;
 		this.error = null;
+		this.errorDetail = null;
 	}
 
 	refreshDevices() {
@@ -166,6 +183,7 @@ export class CallStore {
 		this.engine.destroy();
 		this.#audio?.clear();
 		this.#audio = null;
+		this.audioBlocked = false;
 		this.#meter?.destroy();
 		this.#meter = null;
 	}
@@ -177,7 +195,7 @@ export class CallStore {
 	#ensureOutputs() {
 		if (!isBrowser) return;
 		if (!this.#audio) {
-			this.#audio = new RemoteAudio();
+			this.#audio = new RemoteAudio({ onBlocked: (b) => (this.audioBlocked = b) });
 			this.#audio.setSink(this.#prefs.device('speaker'));
 		}
 		if (!this.#meter && (globalThis.AudioContext || 'webkitAudioContext' in globalThis)) {
@@ -189,6 +207,17 @@ export class CallStore {
 		const e = this.engine;
 		this.phase = e.phase;
 		this.error = e.error;
+		this.errorDetail = e.errorDetail;
+		const pending = { mic: e.pending('mic'), camera: e.pending('camera') };
+		if (pending.mic !== this.pending.mic || pending.camera !== this.pending.camera)
+			this.pending = pending;
+		// Muted mic = off; a camera still on its way = on.
+		const wanted = {
+			mic: e.audio || (pending.mic && e.wants('mic')),
+			camera: e.video || (pending.camera && e.wants('camera'))
+		};
+		if (wanted.mic !== this.wanted.mic || wanted.camera !== this.wanted.camera)
+			this.wanted = wanted;
 		this.peers = [...e.roster.values()];
 		this.max = e.max;
 		this.selfPeerId = e.selfId;

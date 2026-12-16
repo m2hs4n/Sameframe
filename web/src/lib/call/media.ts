@@ -17,6 +17,8 @@ export type CallErrorKind =
 	| 'full'
 	/** The `call` permission is missing or was revoked. */
 	| 'forbidden'
+	/** The server refused call commands that came too fast (`error rate_limited`). */
+	| 'rate_limited'
 	| 'failed';
 
 /** Microphone: the browser's voice processing keeps the film out of the call. */
@@ -101,5 +103,6 @@ export const CALL_ERROR_TEXT: Record<CallErrorKind, string> = {
 	busy: 'Your microphone or camera is in use by another app. Close it and try again.',
 	full: 'The call is full.',
 	forbidden: 'Mic and camera are turned off for you in this room.',
+	rate_limited: 'Too many attempts. Wait a few seconds.',
 	failed: 'Couldn’t start the microphone or camera. Try again.'
 };

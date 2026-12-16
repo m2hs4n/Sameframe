@@ -19,6 +19,7 @@
 
 <script lang="ts">
 	import { Dialog, DropdownMenu } from 'bits-ui';
+	import { portalTarget } from './layer.svelte';
 	import Check from '@lucide/svelte/icons/check';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import type { Snippet } from 'svelte';
@@ -90,7 +91,7 @@
 		}
 	})}
 	<Dialog.Root bind:open>
-		<Dialog.Portal>
+		<Dialog.Portal to={portalTarget()}>
 			<Dialog.Overlay
 				class="fixed inset-0 z-40 bg-scrim data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in"
 			/>
@@ -150,7 +151,7 @@
 				{@render renderTrigger(props)}
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Portal>
+		<DropdownMenu.Portal to={portalTarget()}>
 			<DropdownMenu.Content
 				{align}
 				{side}

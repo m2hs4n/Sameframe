@@ -484,3 +484,97 @@ test('7. chat round-trip; kick and ban', async () => {
 	await b.reload();
 	await expect(b.getByTestId('room')).toBeVisible({ timeout: 15_000 });
 });
+
+/**
+ * The menu (or popover) is on top where it is: the topmost element at the centre of each of
+ * its items is part of it — not the player covering it.
+ */
+async function onTop(page: Page, selector: string) {
+	return page.evaluate((selector) => {
+		const panel = document.querySelector(selector);
+		if (!panel) return 'missing';
+		const r = panel.getBoundingClientRect();
+		if (r.width === 0 || r.height === 0) return 'empty';
+		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		if (!hit || !panel.contains(hit)) return `covered by ${hit?.tagName ?? 'nothing'}`;
+		const fs = document.fullscreenElement;
+		if (fs && !fs.contains(panel)) return 'outside the fullscreen element';
+		return 'ok';
+	}, selector);
+}
+
+/**
+ * Brings the control bar up: pointer moves over the player. Two points apart, since a move
+ * near where the bar last hid is ignored on purpose.
+ */
+async function showControls(page: Page) {
+	const player = page.getByTestId('player');
+	await player.hover({ position: { x: 40, y: 40 } });
+	await player.hover({ position: { x: 120, y: 90 } });
+	await expect(page.getByTestId('player-controls')).toHaveAttribute('data-visible', 'true');
+}
+
+/** Opens the speed menu from the player's control bar and picks `label`. */
+async function pickRate(page: Page, label: string, expectRate: number) {
+	const player = page.getByTestId('player');
+	await showControls(page);
+	await player.getByRole('button', { name: /^Playback speed/ }).click();
+	const menu = page.getByRole('menu');
+	await expect(menu).toBeVisible();
+	expect(await onTop(page, '[role="menu"]')).toBe('ok');
+	await menu.getByRole('menuitem', { name: label }).click();
+	await expect(menu).toHaveCount(0);
+	await expect.poll(async () => (await probe(page)).rate).toBe(expectRate);
+}
+
+test('8. the speed menu and the reaction picker open above the player in full screen', async ({
+	browser
+}) => {
+	// The CSS "fill the window" fallback (iPhone Safari): no Fullscreen API.
+	const ctx = await newE2EContext(browser, VIEWPORT);
+	await ctx.addInitScript(() => {
+		Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false });
+	});
+	await login(ctx.request, env.adminUser, env.adminPass);
+	const p = await ctx.newPage();
+	await openRoom(p);
+	await p.evaluate(
+		(url) =>
+			(
+				window as unknown as { __matineeRoom: { addUrl(u: string, m: string): boolean } }
+			).__matineeRoom.addUrl(url, 'now'),
+		`${env.media}/long.mp4`
+	);
+	await expect.poll(async () => (await probe(p)).paused).toBe(false);
+	const player = p.getByTestId('player');
+	await showControls(p);
+	await player.getByRole('button', { name: 'Full screen' }).click();
+	await expect(player).toHaveAttribute('data-fill', 'true');
+	await pickRate(p, '1.5×', 1.5);
+	// The reaction picker of the control bar (rendered in place), too.
+	await showControls(p);
+	await player.getByTestId('react-button').click();
+	await expect(p.getByTestId('reaction-row')).toBeVisible();
+	expect(await onTop(p, '[data-testid="reaction-row"]')).toBe('ok');
+	await player.getByTestId('react-button').click();
+	await expect(p.getByTestId('reaction-row')).toHaveCount(0);
+	// Esc closes the speed menu first; the next one leaves the fill mode.
+	await showControls(p);
+	await player.getByRole('button', { name: /^Playback speed/ }).click();
+	await expect(p.getByRole('menu')).toBeVisible();
+	await p.keyboard.press('Escape');
+	await expect(p.getByRole('menu')).toHaveCount(0);
+	await expect(player).toHaveAttribute('data-fill', 'true');
+	await p.keyboard.press('Escape');
+	await expect(player).not.toHaveAttribute('data-fill', 'true');
+	await ctx.close();
+
+	// Real fullscreen (Fullscreen API): only the player box is shown.
+	const fsPlayer = a.getByTestId('player');
+	await showControls(a);
+	await fsPlayer.getByRole('button', { name: 'Full screen' }).click();
+	await expect.poll(() => a.evaluate(() => !!document.fullscreenElement)).toBe(true);
+	await pickRate(a, 'Normal', 1);
+	await a.evaluate(() => document.exitFullscreen());
+	await expect.poll(() => a.evaluate(() => !!document.fullscreenElement)).toBe(false);
+});

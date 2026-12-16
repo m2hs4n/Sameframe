@@ -18,6 +18,8 @@ function fakeYouTube() {
 		duration: 600,
 		loaded: 0,
 		live: false,
+		/** What getVideoData() reports (the embed updates it some time after a cue). */
+		data: {} as { video_id?: string; title?: string },
 		rates: [2, 1, 0.5, 1.5, 0.25, 1.25, 0.75, 1.75],
 		rate: 1,
 		calls: [] as string[],
@@ -49,7 +51,7 @@ function fakeYouTube() {
 		getAvailablePlaybackRates: () => f.rates,
 		getVideoLoadedFraction: () => f.loaded,
 		getIframe: () => iframe as unknown as HTMLIFrameElement,
-		getVideoData: () => ({ isLive: f.live }),
+		getVideoData: () => ({ isLive: f.live, ...f.data }),
 		setVolume: () => {},
 		getVolume: () => 100,
 		mute: () => {},
@@ -204,6 +206,19 @@ describe('YouTubeAdapter', () => {
 		expect(set.at(-1)).toEqual({ languageCode: 'en' });
 		a.setCaptions(false);
 		expect(set.at(-1)).toEqual({});
+	});
+
+	it('reports a title only once the player’s video data is about the loaded video', async () => {
+		const a = await ready();
+		expect(a.title()).toBeNull(); // no video data yet
+		yt.f.data = { video_id: 'aqz-KE-bpKQ', title: '  First film ' };
+		expect(a.title()).toBe('First film');
+		// The next video is cued on the same player: the embed still describes the first one.
+		await a.load({ ...media('https://youtu.be/eRsGyueVLvQ'), id: 'm2' });
+		expect(yt.f.calls).toContain('cue');
+		expect(a.title()).toBeNull();
+		yt.f.data = { video_id: 'eRsGyueVLvQ', title: 'Second film' };
+		expect(a.title()).toBe('Second film');
 	});
 
 	it('keeps the error states', async () => {

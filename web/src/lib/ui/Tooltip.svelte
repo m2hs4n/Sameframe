@@ -4,6 +4,7 @@
 
 <script lang="ts">
 	import { Tooltip } from 'bits-ui';
+	import { portalTarget } from './layer.svelte';
 	import type { Snippet } from 'svelte';
 
 	type Props = {
@@ -30,7 +31,7 @@
 				{@render children(props)}
 			{/snippet}
 		</Tooltip.Trigger>
-		<Tooltip.Portal>
+		<Tooltip.Portal to={portalTarget()}>
 			<Tooltip.Content
 				{side}
 				sideOffset={6}

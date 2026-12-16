@@ -81,12 +81,20 @@
 			</ul>
 			{#if call.inCall}
 				<div class="pointer-events-auto flex shrink-0 flex-col gap-1.5">
-					<CallToggle kind="mic" onMedia round on={call.audio} onclick={() => call.toggleMic()} />
+					<CallToggle
+						kind="mic"
+						onMedia
+						round
+						on={call.wanted.mic}
+						busy={call.pending.mic}
+						onclick={() => call.toggleMic()}
+					/>
 					<CallToggle
 						kind="camera"
 						onMedia
 						round
-						on={call.video}
+						on={call.wanted.camera}
+						busy={call.pending.camera}
 						onclick={() => call.toggleCamera()}
 					/>
 				</div>

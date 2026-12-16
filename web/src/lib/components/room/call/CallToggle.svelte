@@ -14,22 +14,34 @@
 		/** Over the picture (bubbles): light on dark. */
 		onMedia?: boolean;
 		round?: boolean;
+		/** The browser's permission prompt is open: a click cancels. */
+		busy?: boolean;
 		onclick: () => void;
 	};
-	let { kind, on, preJoin = false, onMedia = false, round = false, onclick }: Props = $props();
+	let {
+		kind,
+		on,
+		preJoin = false,
+		onMedia = false,
+		round = false,
+		busy = false,
+		onclick
+	}: Props = $props();
 
 	const Icon = $derived(kind === 'mic' ? (on ? Mic : MicOff) : on ? Video : VideoOff);
 	const noun = $derived(kind === 'mic' ? 'microphone' : 'camera');
 	const tip = $derived(
-		preJoin
-			? `Join with the ${noun} ${on ? 'on' : 'off'}`
-			: kind === 'mic'
-				? on
-					? 'Mute microphone'
-					: 'Unmute microphone'
-				: on
-					? 'Turn camera off'
-					: 'Turn camera on'
+		busy
+			? `Waiting for ${noun} access…`
+			: preJoin
+				? `Join with the ${noun} ${on ? 'on' : 'off'}`
+				: kind === 'mic'
+					? on
+						? 'Mute microphone'
+						: 'Unmute microphone'
+					: on
+						? 'Turn camera off'
+						: 'Turn camera on'
 	);
 </script>
 
@@ -40,6 +52,7 @@
 			type="button"
 			class={[
 				'inline-flex size-[44px] shrink-0 items-center justify-center border transition-colors duration-150 sm:size-10',
+				busy && 'animate-pulse',
 				round ? 'rounded-full' : 'rounded-control',
 				onMedia
 					? on
@@ -51,6 +64,7 @@
 			]}
 			aria-label={kind === 'mic' ? 'Microphone' : 'Camera'}
 			aria-pressed={on}
+			aria-busy={busy || undefined}
 			data-testid="toggle-{kind}"
 			{onclick}
 		>

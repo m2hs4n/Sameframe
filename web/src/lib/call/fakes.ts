@@ -127,8 +127,15 @@ export class FakePeer {
 		return [...this.transceivers];
 	}
 
-	setLocalDescription(): Promise<void> {
+	setLocalDescription(d?: { type: 'rollback' }): Promise<void> {
 		if (this.closed) return Promise.reject(new Error('closed'));
+		if (d?.type === 'rollback') {
+			if (this.signalingState !== 'have-local-offer') return Promise.resolve();
+			this.rollbacks++;
+			this.localDescription = null;
+			this.#setSignaling('stable');
+			return Promise.resolve();
+		}
 		if (this.signalingState === 'have-remote-offer') {
 			this.localDescription = { type: 'answer', sdp: `answer-${this.n}-${++this.#descs}` };
 			this.#negotiated();
@@ -181,6 +188,11 @@ export class FakePeer {
 	restartIce() {
 		this.restarts++;
 		this.#needNegotiation();
+	}
+
+	/** Test helper: an offer we sent was answered (no `signal` round trip needed). */
+	answered() {
+		return this.setRemoteDescription({ type: 'answer', sdp: `answer-to-${this.n}` });
 	}
 
 	close() {
@@ -241,11 +253,38 @@ export class FakeMediaDevices {
 		{ kind: 'videoinput', deviceId: 'cam-1', label: 'Cam 1', groupId: 'g' },
 		{ kind: 'audiooutput', deviceId: 'spk-1', label: 'Speaker 1', groupId: 'g' }
 	];
+	/** Every track ever handed out. */
 	tracks: FakeTrack[] = [];
+	/**
+	 * When set, getUserMedia waits (like an open permission prompt) until the test settles it
+	 * with `grant(i)` / `deny(i)`; `pending` lists the unanswered requests in order.
+	 */
+	deferred = false;
+	pending: { c: MediaStreamConstraints; grant: () => void; deny: (name?: string) => void }[] = [];
 	#listeners = new Set<() => void>();
 
 	getUserMedia(c: MediaStreamConstraints): Promise<FakeMediaStream> {
 		this.calls.push(c);
+		if (this.deferred) {
+			return new Promise((resolve, reject) => {
+				const entry = {
+					c,
+					grant: () => {
+						this.pending = this.pending.filter((x) => x !== entry);
+						this.#answer(c).then(resolve, reject);
+					},
+					deny: (name = 'NotAllowedError') => {
+						this.pending = this.pending.filter((x) => x !== entry);
+						reject(Object.assign(new Error(name), { name }));
+					}
+				};
+				this.pending.push(entry);
+			});
+		}
+		return this.#answer(c);
+	}
+
+	#answer(c: MediaStreamConstraints): Promise<FakeMediaStream> {
 		const err = (name: string) => Promise.reject(Object.assign(new Error(name), { name }));
 		if (this.fail.any) return err(this.fail.any);
 		if (c.audio && this.fail.audio) return err(this.fail.audio);

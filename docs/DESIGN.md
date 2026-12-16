@@ -423,6 +423,12 @@ and next to the chat field. A reaction floats up over the right side of the pict
 - Where the browser cannot put the player in fullscreen (iPhone Safari), the fullscreen
   button fills the window instead (safe-area aware; Esc, back or the button exits).
 - Reactions appear only from the server's broadcast, show for 2 s, at most 16 at once.
+- Layers: page content ≤ `z-30`, scrims `z-40`, menus / sheets / popovers `z-50`, the
+  window-filling player `z-60`. Portaled panels mount into the player while it is
+  fullscreen or fills the window, so they are never hidden behind it. Esc closes an open
+  menu before it leaves the window-filling mode.
+- A mic / camera toggle shows a busy state while the browser prompt is open; clicking it
+  again cancels the request.
 
 ### 8.5 General
 

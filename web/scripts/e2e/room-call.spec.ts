@@ -51,10 +51,46 @@ function trackSockets(ctx: BrowserContext) {
 	});
 }
 
+/**
+ * Every camera / microphone track the page obtains (`window.__tracks`), and an optional delay
+ * before `getUserMedia` answers (`window.__gumDelayMs`) — like a permission prompt left open.
+ */
+function trackMedia(ctx: BrowserContext) {
+	return ctx.addInitScript(() => {
+		const w = window as unknown as { __tracks: MediaStreamTrack[]; __gumDelayMs?: number };
+		w.__tracks = [];
+		const md = navigator.mediaDevices;
+		if (!md?.getUserMedia) return;
+		const native = md.getUserMedia.bind(md);
+		md.getUserMedia = async (c?: MediaStreamConstraints) => {
+			const stream = await native(c);
+			w.__tracks.push(...stream.getTracks());
+			if (w.__gumDelayMs) await new Promise((r) => setTimeout(r, w.__gumDelayMs));
+			return stream;
+		};
+	});
+}
+
+/** Live local tracks of `p` by kind (every track ever obtained, not only the current ones). */
+const liveTracks = (p: Page) =>
+	p.evaluate(() => {
+		const all = (window as unknown as { __tracks: MediaStreamTrack[] }).__tracks;
+		const live = all.filter((t) => t.readyState === 'live');
+		return {
+			audio: live.filter((t) => t.kind === 'audio').length,
+			video: live.filter((t) => t.kind === 'video').length,
+			total: all.length
+		};
+	});
+
+const setGumDelay = (p: Page, ms: number) =>
+	p.evaluate((ms) => ((window as unknown as { __gumDelayMs: number }).__gumDelayMs = ms), ms);
+
 async function userContext(browser: Browser, user: string, pass: string) {
 	const ctx = await newE2EContext(browser, VIEWPORT);
 	await ctx.grantPermissions(['camera', 'microphone']);
 	await trackSockets(ctx);
+	await trackMedia(ctx);
 	await login(ctx.request, user, pass);
 	return ctx;
 }
@@ -359,4 +395,63 @@ test('11. a blocked camera / microphone says how to allow it', async ({ browser 
 	await expect(p.getByTestId('call-status')).toContainText('site settings');
 	expect(await phase(p)).toBe('idle');
 	await ctx.close();
+});
+
+test('12. double-clicking the camera while it starts, then off: no camera stays on', async () => {
+	await join(a, { audio: true, video: false });
+	await expect.poll(() => phase(a)).toBe('in');
+	const cam = a.getByTestId('call-bar').getByTestId('toggle-camera');
+	// The camera takes a while to start (an open permission prompt): two clicks meanwhile.
+	await setGumDelay(a, 1000);
+	await cam.dblclick();
+	await a.waitForTimeout(1500);
+	await setGumDelay(a, 0);
+	if ((await cam.getAttribute('aria-pressed')) === 'true') await cam.click();
+	await expect(cam).toHaveAttribute('aria-pressed', 'false');
+	await expect.poll(async () => (await liveTracks(a)).video).toBe(0);
+	await expect(tile(b, nameA)).toHaveAttribute('data-video', 'false');
+	// The microphone is still the one in use.
+	expect((await liveTracks(a)).audio).toBe(1);
+});
+
+test('13. leaving while the camera is starting leaves no device on', async () => {
+	const cam = a.getByTestId('call-bar').getByTestId('toggle-camera');
+	await setGumDelay(a, 1000);
+	await cam.click();
+	await a.getByTestId('leave-call').click();
+	await expect.poll(() => phase(a)).toBe('idle');
+	await a.waitForTimeout(1500);
+	await setGumDelay(a, 0);
+	expect(await liveTracks(a)).toMatchObject({ audio: 0, video: 0 });
+});
+
+test('14. join → leave → join in quick succession ends in the call', async () => {
+	await a.evaluate(() => {
+		type Call = {
+			setJoinWith(p: { audio: boolean; video: boolean }): void;
+			join(): Promise<void>;
+			leave(): void;
+		};
+		const call = (window as unknown as { __matineeRoom: { call: Call } }).__matineeRoom.call;
+		call.setJoinWith({ audio: false, video: false });
+		// All three go out before the server's first answer comes back.
+		void call.join();
+		call.leave();
+		void call.join();
+	});
+	await expect.poll(() => phase(a)).toBe('in');
+	const first = await links(a);
+	// It stays in: the answers to the superseded join don't end the new session.
+	await a.waitForTimeout(2000);
+	expect(await phase(a)).toBe('in');
+	expect((await links(a)).self).toBe(first.self);
+	await expect(tile(b, nameA)).toBeVisible();
+	await expect(tile(b, nameA)).toHaveAttribute('data-link', 'connected', { timeout: 20_000 });
+	await a.getByTestId('leave-call').click();
+	await expect.poll(() => phase(a)).toBe('idle');
+	await a.evaluate(() => {
+		type Call = { setJoinWith(p: { audio: boolean; video: boolean }): void };
+		const call = (window as unknown as { __matineeRoom: { call: Call } }).__matineeRoom.call;
+		call.setJoinWith({ audio: true, video: false });
+	});
 });

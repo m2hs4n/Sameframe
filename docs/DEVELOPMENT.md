@@ -93,6 +93,9 @@ make lint         # cargo fmt --check, cargo clippy --all-targets -D warnings,
   (`npm run test:e2e -- prod-walk`) visits every page and fails on any CSP violation,
   console error or failed request. The specs reach the room store through a hook that
   only exists when `window.__matineeE2E` is set before load.
+  Restart the server after every `npm run build`: it computes the CSP hash of the page's
+  inline script once at startup, so a rebuilt page is blocked until then. The call specs
+  run Chrome with fake camera and microphone devices.
 - `matinee-server --version` and `--help` print and exit; any other argument is an error.
 
 CI (`.github/workflows/ci.yml`) runs the unit and integration tests, lint, `svelte-check`,

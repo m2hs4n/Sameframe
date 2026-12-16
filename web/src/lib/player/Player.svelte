@@ -20,7 +20,7 @@
 	import VolumeX from '@lucide/svelte/icons/volume-x';
 	import WifiOff from '@lucide/svelte/icons/wifi-off';
 	import { library, type Media } from '#lib/api';
-	import { Button, Spinner } from '#lib/ui';
+	import { Button, Spinner, layer } from '#lib/ui';
 	import { session } from '#lib/session.svelte.ts';
 	import { YOUTUBE_PLACEHOLDER_TITLE, type RoomStore } from '#lib/room/room.svelte.ts';
 	import { SyncDriver, type AutoplayState } from '#lib/room/driver.ts';
@@ -61,6 +61,8 @@
 	const DOUBLE_MS = 300;
 
 	let box = $state<HTMLDivElement | null>(null);
+	/** The outer element (fills the window in the CSS fallback). */
+	let frame = $state<HTMLDivElement | null>(null);
 	let video = $state<HTMLVideoElement | null>(null);
 	let ytHost = $state<HTMLDivElement | null>(null);
 
@@ -92,6 +94,16 @@
 	 */
 	let pseudoFs = $state(false);
 	const fullscreen = $derived(nativeFs || pseudoFs);
+
+	// Menus, popovers, sheets and tooltips open inside the player while it covers the screen
+	// (see #lib/ui/layer): the frame when it fills the window, the box in real fullscreen.
+	$effect(() => {
+		const host = pseudoFs ? frame : nativeFs ? box : null;
+		layer.host = host;
+		return () => {
+			if (layer.host === host) layer.host = null;
+		};
+	});
 	let pip = $state(false);
 	const pipSupported =
 		typeof document !== 'undefined' &&
@@ -601,7 +613,13 @@
 	}
 
 	function onKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape' && pseudoFs && !document.querySelector('[role="dialog"]')) {
+		// Esc closes an open menu / popover first (it lives inside the player now).
+		if (
+			e.key === 'Escape' &&
+			pseudoFs &&
+			!e.defaultPrevented &&
+			!document.querySelector('[role="dialog"], [role="menu"]')
+		) {
 			e.preventDefault();
 			exitPseudoFs();
 			return;
@@ -685,6 +703,7 @@
 <svelte:window onkeydown={onKeydown} />
 
 <div
+	bind:this={frame}
 	class={[
 		'[container-type:size] flex flex-col items-center justify-center bg-player',
 		pseudoFs
@@ -699,6 +718,9 @@
 		bind:this={box}
 		class={[
 			'relative overflow-hidden bg-player outline-none select-none',
+			// In real fullscreen the box is the containing block of what is portaled into it
+			// (as the browser and the menu positioning both see it).
+			nativeFs && '[contain:layout]',
 			!controlsVisible && 'cursor-none'
 		]}
 		style:width="min(100cqw, calc(100cqh * 16 / 9))"

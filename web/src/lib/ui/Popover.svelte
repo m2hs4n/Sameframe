@@ -8,6 +8,7 @@
 	 * bottom sheet below `sm` (DESIGN §3); `sheet` forces the sheet at any width.
 	 */
 	import { Dialog, Popover } from 'bits-ui';
+	import { portalTarget } from './layer.svelte';
 	import type { Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 
@@ -57,7 +58,7 @@
 		}
 	})}
 	<Dialog.Root bind:open {onOpenChange}>
-		<Dialog.Portal>
+		<Dialog.Portal to={portalTarget()}>
 			<Dialog.Overlay
 				class="fixed inset-0 z-40 bg-scrim data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in"
 			/>
@@ -84,7 +85,7 @@
 				{@render trigger(props)}
 			{/snippet}
 		</Popover.Trigger>
-		<Popover.Portal>
+		<Popover.Portal to={portalTarget()}>
 			<Popover.Content
 				{side}
 				{align}

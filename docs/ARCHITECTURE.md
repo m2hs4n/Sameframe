@@ -533,6 +533,19 @@ they watch.
   itself with the same microphone / camera state; after a page reload it never does —
   joining always starts with a click. Turning the camera off stops the capture track (the
   camera light goes out); muting only disables the microphone track.
+- **Capture gate**: every camera or microphone track the browser hands over passes one
+  gate and is stopped on the spot unless the call attempt that asked for it is still
+  current, no newer request for that device kind exists, and the device is still wanted.
+  Replacing a track always stops the old one, and only one capture per kind is in flight;
+  clicks meanwhile only change the wanted state. The invariant (tested over randomized
+  interleavings): a live track is always *the* current track of an active call — the
+  camera light cannot outlive "off", a leave, a kick or a closed page.
+- **Robustness**: replies to `rtc.join` are matched to the join that caused them, so a
+  quick join → leave → join ends in the call; a link that has not connected after 15 s is
+  treated like a failed one; a refused `RTCPeerConnection` (bad ICE entry) ends the call
+  with a message for the admin; remote audio blocked by the browser's autoplay rules shows
+  "Tap to hear the call" and is retried on the next gesture; the client keeps its own
+  count of call-control messages so normal use never reaches the server's limits.
 - **Client state**: device choices, join defaults, call volume and per-person volume / mute
   live in `localStorage` (`matinee.call`); nothing about calls is stored on the server.
 - **Browsers** only expose camera and microphone to secure origins: calls need HTTPS (or

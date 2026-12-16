@@ -34,6 +34,7 @@ export { default as Tooltip } from './Tooltip.svelte';
 
 export { toast, type ToastOptions, type ToastTone } from './toast.svelte';
 export { clock } from './clock.svelte';
+export { layer, portalTarget } from './layer.svelte';
 export type { ButtonSize, ButtonVariant } from './Button.svelte';
 export type { BadgeTone } from './Badge.svelte';
 export type { AvatarSize } from './Avatar.svelte';

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Dialog } from 'bits-ui';
+	import { portalTarget } from './layer.svelte';
 	import X from '@lucide/svelte/icons/x';
 	import type { Snippet } from 'svelte';
 
@@ -44,7 +45,7 @@
 </script>
 
 <Dialog.Root bind:open {onOpenChange}>
-	<Dialog.Portal>
+	<Dialog.Portal to={portalTarget()}>
 		<Dialog.Overlay
 			class="fixed inset-0 z-40 bg-scrim data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in"
 		/>

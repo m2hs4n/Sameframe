@@ -186,9 +186,15 @@ Seeks rarely land exactly: decoders stall briefly after one. HTML5 hard seeks th
 aim 0.1 s ahead of `target`, and one second after a hard seek the engine applies a single
 "landing correction" if the player is still off, before handing back to rate nudging.
 
+Players without fine playback rates (YouTube) cannot be nudged, so a drift of 0.5 s or
+more that persists for 3 s of steady playback triggers one hard seek (subject to the same
+cooldown and loop guard). YouTube also keeps reporting the old time for a while after a
+seek; the adapter reports the pending target as "seeking" until the player catches up, so
+the engine does not seek again and a play command never carries a stale position.
+
 Measured with two browsers on one machine: median drift 4–7 ms, 90th percentile around
-0.1 s, back in sync about 0.3 s after a page reload. YouTube can only be corrected by
-seeking (no fine playback rates), so it stays within roughly ±0.5 s.
+0.1 s, back in sync about 0.3 s after a page reload. YouTube, corrected by seeking only, measured 8–21 ms between two viewers after settling
+and is bounded at about ±0.5 s.
 
 ### 5.4 Commands and user intent
 

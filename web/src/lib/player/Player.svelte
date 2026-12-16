@@ -1,25 +1,31 @@
 <script lang="ts">
 	/**
-	 * The room player (DESIGN §6.4): hosts the adapter chosen by `media.source`, runs the sync
-	 * driver, draws the HTML5 control bar and every overlay, and reports status / meta / ended.
-	 * One instance lives for the whole room visit; layout changes never remount it.
+	 * The room player (DESIGN §6.4, §8.1): hosts the adapter chosen by `media.source`, runs the
+	 * sync driver, draws the one control bar used for every source (YouTube included) and every
+	 * overlay, and reports status / meta / ended. One instance lives for the whole room visit;
+	 * layout changes never remount it.
+	 *
+	 * A click or tap on the picture is never a command: it only shows or hides the controls.
+	 * Commands come from the bar, the centre play button (while paused), keyboard shortcuts,
+	 * touch double-tap seeking and Media Session (ARCHITECTURE §5.4). The YouTube iframe sits
+	 * under a transparent shield, inert and out of the tab order, so it never sees input.
 	 */
 	import { onMount, untrack } from 'svelte';
 	import Download from '@lucide/svelte/icons/download';
 	import Lock from '@lucide/svelte/icons/lock';
 	import Music from '@lucide/svelte/icons/music';
+	import Pause from '@lucide/svelte/icons/pause';
 	import Play from '@lucide/svelte/icons/play';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import VolumeX from '@lucide/svelte/icons/volume-x';
 	import WifiOff from '@lucide/svelte/icons/wifi-off';
 	import { library, type Media } from '#lib/api';
 	import { Button, Spinner } from '#lib/ui';
-	import { formatDuration } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import type { RoomStore } from '#lib/room/room.svelte.ts';
 	import { SyncDriver, type AutoplayState } from '#lib/room/driver.ts';
 	import type { SyncDecision } from '#lib/room/sync.ts';
-	import type { PlayerAdapter, PlayerError, PlayerIntent } from './adapter';
+	import type { PlayerAdapter, PlayerError } from './adapter';
 	import { Html5Adapter } from './html5';
 	import { YouTubeAdapter } from './youtube';
 	import Controls from './Controls.svelte';
@@ -39,7 +45,8 @@
 	const HIDE_AFTER_MS = 2500;
 	const SPINNER_AFTER_MS = 400;
 	const CHIP_MS = 2000;
-	const STRIP_H = 32;
+	/** Two clicks / taps closer than this are a double-click / double-tap. */
+	const DOUBLE_MS = 300;
 
 	let box = $state<HTMLDivElement | null>(null);
 	let video = $state<HTMLVideoElement | null>(null);
@@ -61,6 +68,9 @@
 	let localBuffering = $state(false);
 	let showSpinner = $state(false);
 	let muted = $state(volumePref.muted);
+	let live = $state(false);
+	let rates = $state<number[] | null>(null);
+	let captions = $state<{ on: boolean } | null>(null);
 
 	let fullscreen = $state(false);
 	let pip = $state(false);
@@ -72,6 +82,8 @@
 	let controlsVisible = $state(true);
 	let controlsBusy = $state(false);
 	let hoverControls = $state(false);
+	/** Keyboard focus is inside the bar (the bar must not fade away under it). */
+	let keyboardInBar = $state(false);
 	let hideTimer: ReturnType<typeof setTimeout> | null = null;
 	let chip = $state<{ id: number; text: string; lock?: boolean } | null>(null);
 	let chipTimer: ReturnType<typeof setTimeout> | null = null;
@@ -118,7 +130,6 @@
 				const id = mediaId();
 				if (id) store.reportEnded(id);
 			}),
-			a.on('intent', onIntent),
 			a.on('volume', () => (muted = a.muted))
 		);
 		driver = new SyncDriver({
@@ -136,6 +147,9 @@
 		errorHint = null;
 		time = 0;
 		buffered = [];
+		live = false;
+		rates = null;
+		captions = null;
 		duration = m?.duration ?? null;
 		setMediaMetadata(m);
 		if (!m) {
@@ -183,6 +197,17 @@
 		});
 		const onFs = () => (fullscreen = document.fullscreenElement === box);
 		document.addEventListener('fullscreenchange', onFs);
+		// Focus moving into the YouTube iframe blurs the window: take it back, so shortcuts keep
+		// working and the embed never acts on keys (it is inert and unfocusable anyway).
+		const onWinBlur = () =>
+			setTimeout(() => {
+				if (
+					document.activeElement instanceof HTMLIFrameElement &&
+					ytHost?.contains(document.activeElement)
+				)
+					box?.focus({ preventScroll: true });
+			}, 0);
+		window.addEventListener('blur', onWinBlur);
 		const v = video!;
 		const onPipIn = () => (pip = true);
 		const onPipOut = () => (pip = false);
@@ -194,6 +219,7 @@
 			clearInterval(ui);
 			offSession();
 			document.removeEventListener('fullscreenchange', onFs);
+			window.removeEventListener('blur', onWinBlur);
 			v.removeEventListener('enterpictureinpicture', onPipIn);
 			v.removeEventListener('leavepictureinpicture', onPipOut);
 			detach();
@@ -201,6 +227,7 @@
 			html5?.destroy();
 			if (hideTimer) clearTimeout(hideTimer);
 			if (chipTimer) clearTimeout(chipTimer);
+			if (clickTimer) clearTimeout(clickTimer);
 		};
 	});
 
@@ -232,7 +259,12 @@
 		const s = a.snapshot();
 		time = s.currentTime;
 		if (s.duration != null) duration = s.duration;
-		if (a.kind === 'html5') buffered = a.buffered();
+		buffered = a.buffered();
+		live = a.live();
+		const r = a.rates();
+		if (r?.join() !== rates?.join()) rates = r;
+		const c = a.captions?.() ?? null;
+		if (c?.on !== captions?.on) captions = c;
 		const b = s.buffering || s.seeking || (!s.ready && !error);
 		if (b !== localBuffering) {
 			localBuffering = b;
@@ -303,18 +335,6 @@
 		return true;
 	}
 
-	function onIntent(i: PlayerIntent) {
-		if (!store.can('control')) {
-			// Snap back to the room state.
-			driver?.kick();
-			flash(lockReason ?? 'You can’t control playback in this room', true);
-			return;
-		}
-		if (i.type === 'play') store.play(i.position);
-		else if (i.type === 'pause') store.pause(i.position);
-		else store.seek(i.position);
-	}
-
 	/**
 	 * While autoplay is blocked (element paused, room playing) a play/pause gesture means "let me
 	 * in", not "pause the room": start local playback from the gesture and send nothing.
@@ -330,8 +350,10 @@
 		if (!media) return;
 		if (joinIfBlocked()) return poke();
 		if (!guard()) return;
+		// Pause where this viewer sees the picture; resume from the room's (paused) position,
+		// which every player is held at — a player's own clock may lag behind a fresh seek.
 		if (store.playback.playing) store.pause(currentPosition());
-		else store.play(currentPosition());
+		else store.play();
 		poke();
 	}
 
@@ -384,6 +406,11 @@
 		}
 	}
 
+	function setCaptions(on: boolean) {
+		adapter?.setCaptions?.(on);
+		captions = adapter?.captions?.() ?? null;
+	}
+
 	async function togglePip() {
 		if (!video) return;
 		try {
@@ -399,7 +426,13 @@
 	/* ---------------------------------------------------------------------------------- */
 
 	const keepVisible = $derived(
-		!store.playback.playing || controlsBusy || hoverControls || isAudio || !!error
+		!store.playback.playing ||
+			controlsBusy ||
+			hoverControls ||
+			keyboardInBar ||
+			isAudio ||
+			!!error ||
+			autoplay === 'blocked'
 	);
 
 	function poke() {
@@ -410,58 +443,97 @@
 		}, HIDE_AFTER_MS);
 	}
 
+	function hideControls() {
+		if (hideTimer) clearTimeout(hideTimer);
+		controlsVisible = false;
+	}
+
 	$effect(() => {
 		if (keepVisible) controlsVisible = true;
 		else untrack(poke);
 	});
 
-	let lastPointer: string = 'mouse';
-	let clickTimer: ReturnType<typeof setTimeout> | null = null;
-	let lastTap = { at: 0, x: 0 };
-
-	function onSurfacePointerDown(e: PointerEvent) {
-		lastPointer = e.pointerType;
+	/**
+	 * Single click / tap on the picture: show the controls, or hide them if they were showing
+	 * and playback is running. Never a command.
+	 */
+	function toggleControls() {
+		if (controlsVisible && !keepVisible) hideControls();
+		else poke();
 	}
 
-	function onSurfaceClick(e: MouseEvent) {
-		if (lastPointer === 'touch' || lastPointer === 'pen') return;
-		if (e.detail > 1) return;
+	let clickTimer: ReturnType<typeof setTimeout> | null = null;
+	let lastTap = { at: 0, x: 0 };
+	/** Where a click hid the bar: the small jitter of the same mouse must not bring it back. */
+	let hiddenAt: { x: number; y: number } | null = null;
+
+	function onBoxPointerMove(e: PointerEvent) {
+		if (e.pointerType !== 'mouse') return;
+		if (hiddenAt && Math.hypot(e.clientX - hiddenAt.x, e.clientY - hiddenAt.y) < 16) return;
+		hiddenAt = null;
+		poke();
+	}
+
+	/** Pointer type of the last press (click events are not PointerEvents everywhere). */
+	let lastPointer = 'mouse';
+	const pointerOf = (e: MouseEvent) => (e as PointerEvent).pointerType || lastPointer;
+
+	/** Mouse / pen on the shield. Touch is handled in onShieldPointerUp. */
+	function onShieldClick(e: MouseEvent) {
+		if (pointerOf(e) === 'touch') return;
+		// The second click of a double-click: the dblclick handler takes over.
+		if (e.detail > 1) {
+			if (clickTimer) clearTimeout(clickTimer);
+			clickTimer = null;
+			return;
+		}
+		const at = { x: e.clientX, y: e.clientY };
 		if (clickTimer) clearTimeout(clickTimer);
 		clickTimer = setTimeout(() => {
 			clickTimer = null;
-			togglePlay();
-		}, 220);
+			toggleControls();
+			hiddenAt = controlsVisible ? null : at;
+		}, DOUBLE_MS);
 	}
 
-	function onSurfaceDblClick() {
-		if (lastPointer === 'touch') return;
+	function onShieldDblClick(e: MouseEvent) {
+		if (pointerOf(e) === 'touch') return;
 		if (clickTimer) clearTimeout(clickTimer);
 		clickTimer = null;
 		void toggleFullscreen();
 	}
 
-	function onSurfacePointerUp(e: PointerEvent) {
+	function onShieldPointerUp(e: PointerEvent) {
 		if (e.pointerType !== 'touch') return;
 		const now = Date.now();
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		const x = (e.clientX - rect.left) / rect.width;
-		if (now - lastTap.at < 300 && Math.abs(x - lastTap.x) < 0.2) {
+		if (now - lastTap.at < DOUBLE_MS && Math.abs(x - lastTap.x) < 0.2) {
 			if (clickTimer) clearTimeout(clickTimer);
 			clickTimer = null;
 			lastTap = { at: 0, x: 0 };
 			if (x < 1 / 3) seekBy(-10);
 			else if (x > 2 / 3) seekBy(10);
+			else void toggleFullscreen();
 			return;
 		}
 		lastTap = { at: now, x };
 		if (clickTimer) clearTimeout(clickTimer);
 		clickTimer = setTimeout(() => {
 			clickTimer = null;
-			if (controlsVisible && !keepVisible) {
-				controlsVisible = false;
-				if (hideTimer) clearTimeout(hideTimer);
-			} else poke();
-		}, 300);
+			toggleControls();
+		}, DOUBLE_MS);
+	}
+
+	function onBarFocusIn(e: FocusEvent) {
+		const t = e.target as HTMLElement | null;
+		keyboardInBar = !!t?.matches?.(':focus-visible');
+		poke();
+	}
+
+	function onBarFocusOut(e: FocusEvent) {
+		const next = e.relatedTarget as Node | null;
+		if (!next || !(e.currentTarget as HTMLElement).contains(next)) keyboardInBar = false;
 	}
 
 	function isTyping(el: EventTarget | null): boolean {
@@ -531,12 +603,9 @@
 		}
 	}
 
-	const stateLabel = $derived(
-		!media
-			? ''
-			: store.playback.playing
-				? `Playing · ${formatDuration(time)}`
-				: `Paused · ${formatDuration(time)}`
+	/** The large centre button (or the "Paused" label without `control`). */
+	const showCentre = $derived(
+		!!media && !store.playback.playing && !error && autoplay !== 'blocked' && !showSpinner
 	);
 	const idleText = $derived(
 		store.can('queue')
@@ -566,12 +635,13 @@
 	<div
 		bind:this={box}
 		class={[
-			'relative overflow-hidden bg-player select-none',
-			!controlsVisible && isHtml5 && 'cursor-none'
+			'relative overflow-hidden bg-player outline-none select-none',
+			!controlsVisible && 'cursor-none'
 		]}
-		style:width="min(100cqw, calc((100cqh - {isYouTube ? STRIP_H : 0}px) * 16 / 9))"
+		style:width="min(100cqw, calc(100cqh * 16 / 9))"
 		style:aspect-ratio="16 / 9"
-		onpointermove={(e) => e.pointerType === 'mouse' && poke()}
+		tabindex="-1"
+		onpointermove={onBoxPointerMove}
 		role="presentation"
 	>
 		<!-- HTML5 element: video and audio both play through it. -->
@@ -582,13 +652,15 @@
 			playsinline
 			preload="auto"
 			disablepictureinpicture={isAudio}
+			tabindex="-1"
 		></video>
 
-		<!-- YouTube iframe host -->
+		<!-- YouTube iframe host: no controls of its own, inert, and under the shield below. -->
 		<div
 			bind:this={ytHost}
-			class={['absolute inset-0 [&>iframe]:size-full', !isYouTube && 'hidden']}
+			class={['pointer-events-none absolute inset-0 [&>iframe]:size-full', !isYouTube && 'hidden']}
 			data-testid="youtube"
+			inert
 		></div>
 
 		{#if !media}
@@ -622,16 +694,48 @@
 			</div>
 		{/if}
 
-		<!-- Click / tap surface (HTML5 only; YouTube keeps its own UI). -->
-		{#if isHtml5}
+		<!--
+			Shield: covers the whole picture for every source, so no click ever reaches the media
+			(or the YouTube iframe). A click only shows / hides the controls.
+		-->
+		{#if media}
 			<div
 				class="absolute inset-0"
 				role="presentation"
-				onpointerdown={onSurfacePointerDown}
-				onpointerup={onSurfacePointerUp}
-				onclick={onSurfaceClick}
-				ondblclick={onSurfaceDblClick}
+				data-testid="player-shield"
+				onpointerdown={(e) => (lastPointer = e.pointerType)}
+				onpointerup={onShieldPointerUp}
+				onclick={onShieldClick}
+				ondblclick={onShieldDblClick}
+				oncontextmenu={(e) => isYouTube && e.preventDefault()}
 			></div>
+		{/if}
+
+		<!-- Paused: the large centre play button, the only clickable target on the picture. -->
+		{#if showCentre}
+			{#if lockReason}
+				<div
+					class="pointer-events-none absolute inset-0 flex items-center justify-center"
+					data-testid="paused-label"
+				>
+					<span
+						class="inline-flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-sm font-medium text-white/85"
+					>
+						<Pause size={14} strokeWidth={2.25} aria-hidden="true" />
+						Paused
+					</span>
+				</div>
+			{:else}
+				<button
+					type="button"
+					class="absolute top-1/2 left-1/2 flex size-[clamp(56px,16cqh,84px)] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white shadow-float ring-1 ring-white/25 backdrop-blur-sm transition-[transform,background-color] duration-150 hover:scale-105 hover:bg-accent hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+					aria-label="Play"
+					data-testid="centre-play"
+					onclick={togglePlay}
+				>
+					<Play class="ml-[8%] size-[42%]" fill="currentColor" strokeWidth={0} aria-hidden="true" />
+				</button>
+			{/if}
 		{/if}
 
 		<!-- Reconnecting banner -->
@@ -648,12 +752,12 @@
 			</div>
 		{/if}
 
-		<!-- Autoplay fallbacks -->
+		<!-- Autoplay fallbacks (on top of everything else) -->
 		{#if media && autoplay === 'muted'}
 			<button
 				type="button"
 				class={[
-					'absolute left-3 z-10 inline-flex h-10 items-center gap-2 rounded-full bg-accent px-4 text-base font-semibold text-accent-ink shadow-float',
+					'absolute left-3 z-20 inline-flex h-10 items-center gap-2 rounded-full bg-accent px-4 text-base font-semibold text-accent-ink shadow-float',
 					reconnecting ? 'top-9' : 'top-3'
 				]}
 				onclick={unmute}
@@ -720,7 +824,7 @@
 				<div
 					class={[
 						'pointer-events-none absolute left-3 z-10 inline-flex max-w-[80%] animate-fade-in items-center gap-1.5 rounded-full bg-black/75 px-3 py-1.5 text-sm font-medium text-white transition-[bottom] duration-150',
-						isHtml5 && controlsVisible ? 'bottom-24' : 'bottom-3'
+						media && controlsVisible ? (live ? 'bottom-16' : 'bottom-24') : 'bottom-3'
 					]}
 					role="status"
 				>
@@ -730,8 +834,8 @@
 			{/key}
 		{/if}
 
-		<!-- HTML5 control bar -->
-		{#if isHtml5}
+		<!-- The control bar (every source) -->
+		{#if media}
 			<div
 				class={[
 					'absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/80 via-black/40 to-transparent transition-opacity duration-150',
@@ -739,9 +843,12 @@
 				]}
 				onpointerenter={(e) => e.pointerType === 'mouse' && (hoverControls = true)}
 				onpointerleave={() => (hoverControls = false)}
-				onfocusin={poke}
+				onfocusin={onBarFocusIn}
+				onfocusout={onBarFocusOut}
 				role="group"
 				aria-label="Player controls"
+				data-testid="player-controls"
+				data-visible={controlsVisible}
 			>
 				<Controls
 					playing={store.playback.playing}
@@ -754,7 +861,11 @@
 					{lockReason}
 					{fullscreen}
 					{pip}
-					pipSupported={pipSupported && !isAudio}
+					pipSupported={pipSupported && isHtml5 && !isAudio}
+					{live}
+					{rates}
+					{captions}
+					onCaptions={setCaptions}
 					onTogglePlay={togglePlay}
 					onSeek={(s) => {
 						if (guard()) store.seek(s);
@@ -771,26 +882,4 @@
 			</div>
 		{/if}
 	</div>
-
-	{#if isYouTube}
-		<div
-			class="flex w-full shrink-0 items-center justify-center gap-3 px-3 text-xs text-white/70"
-			style:height="{STRIP_H}px"
-			data-testid="youtube-strip"
-		>
-			<span class="inline-flex items-center gap-1.5 tabular">
-				<span
-					class={['size-1.5 rounded-full', store.playback.playing ? 'bg-media-ok' : 'bg-white/50']}
-					aria-hidden="true"
-				></span>
-				{stateLabel}
-			</span>
-			{#if lockReason}
-				<span class="inline-flex items-center gap-1 text-white/60">
-					<Lock size={12} strokeWidth={2} aria-hidden="true" />
-					Only people with player control can play, pause or seek
-				</span>
-			{/if}
-		</div>
-	{/if}
 </div>

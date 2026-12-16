@@ -364,7 +364,7 @@ not acknowledged individually — their effect arrives as a broadcast.
 // --- reports (any member) ---
 { t: "status", status: "ready" | "buffering" | "error" }   // max 4 per second
 { t: "ended",  mediaId: string }                           // current media finished locally
-{ t: "meta",   mediaId: string, duration: number }         // learned the duration
+{ t: "meta",   mediaId: string, duration?: number, title?: string }   // learned from the player
 
 // --- queue (needs perms.queue) ---
 // Exactly one of url / fileId. mode: "now" replaces the current media (old one is dropped),
@@ -643,6 +643,11 @@ now). The WebSocket frame cap is 64 KB (SDP blobs); `rtc.signal.data` is capped 
   relayed with its string contents untouched (key order may change). `react` counts
   towards the general message limit; `rtc.signal` does not. `peerId`s are 12 random
   URL-safe characters; "greater" means plain string comparison.
+- `meta.title` (≤ 200 chars) is accepted only for the current media, only when its source
+  is `youtube` and its stored title is still the placeholder `"YouTube video"` (the oEmbed
+  lookup failed); first report wins. It is broadcast like a duration update (`playback`,
+  cause `"media"`, unchanged `media.id`). YouTube thumbnails never depend on oEmbed: they
+  are `https://i.ytimg.com/vi/<id>/hqdefault.jpg`.
 - Call state lives in memory only; it is never persisted. `member.perms` accepts `call` in
   `overrides`, `room.update` accepts `defaultCall`.
 - ICE servers: `MATINEE_ICE_SERVERS` (JSON, default one public STUN server) plus, when

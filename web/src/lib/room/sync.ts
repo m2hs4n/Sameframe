@@ -12,6 +12,7 @@
  * | should be paused, player playing                   | pause, then seek to position if > 0.3 s|
  * | drift > hard threshold (1.0 s HTML5 / 1.5 s YT)    | hard seek to target                    |
  * | 0.05 s ≤ drift ≤ hard, adapter has fine rates      | nudge rate ±10 % proportional to drift |
+ * | 0.5 s ≤ drift ≤ hard for 3 s, no fine rates (YT)   | one hard seek (settle correction)      |
  * | drift < 0.05 s                                     | restore the room rate                  |
  * | player is buffering                                | nothing; correct once it resumes       |
  * | target < 0 (start lead-in)                         | hold paused at 0, wake when target = 0 |
@@ -54,6 +55,14 @@ export const LEAD_MEASURE_DELAY_MS = 1000;
  * threshold: it happens at most once per hard seek and counts towards the seek-loop guard.
  */
 export const LANDING_TOLERANCE = 0.2;
+/**
+ * Players without fine rates (YouTube) can only be corrected by seeking. Below the hard
+ * threshold they would otherwise keep any offset they start with (an embed that begins a
+ * second late stays a second behind for the whole video), so a steady drift beyond this
+ * tolerance, held for COARSE_SETTLE_MS of normal playback, gets one corrective hard seek.
+ */
+export const COARSE_TOLERANCE = 0.5;
+export const COARSE_SETTLE_MS = 3000;
 /** Rates closer than this are considered equal (avoids redundant setRate calls). */
 const RATE_EPSILON = 0.002;
 
@@ -100,6 +109,8 @@ export type EngineMemory = {
 	hardSeeks: number[];
 	/** Local ms until which the hard threshold is doubled. */
 	widenedUntil: number;
+	/** Local ms since a coarse-rate player has steadily been off by > COARSE_TOLERANCE. */
+	offSince: number | null;
 };
 
 export type SyncAction =
@@ -149,7 +160,8 @@ export function initialMemory(seekLead = 0): EngineMemory {
 		seekLead,
 		landingCorrected: false,
 		hardSeeks: [],
-		widenedUntil: 0
+		widenedUntil: 0,
+		offSince: null
 	};
 }
 
@@ -256,6 +268,7 @@ export function decide(input: SyncInput): SyncDecision {
 		const to = duration != null ? Math.min(target + mem.seekLead, duration) : target + mem.seekLead;
 		mem.lastHardSeekAt = now;
 		mem.resumedSinceSeek = false;
+		mem.offSince = null;
 		mem.measureLead = true;
 		mem.hardSeeks = [...mem.hardSeeks, now];
 		if (mem.hardSeeks.length > SEEK_LOOP_COUNT) mem.widenedUntil = now + WIDEN_FOR_MS;
@@ -276,6 +289,7 @@ export function decide(input: SyncInput): SyncDecision {
 	}
 
 	if (player.buffering || player.seeking) {
+		mem.offSince = null;
 		return out({ type: 'none' }, 'buffering', target, drift);
 	}
 
@@ -307,6 +321,18 @@ export function decide(input: SyncInput): SyncDecision {
 	if (abs > hard) {
 		if (!canHardSeek) return out({ type: 'none' }, 'correcting', target, drift);
 		return out({ type: 'seek', to: hardSeekTo(), rate: roomRate }, 'correcting', target, drift);
+	}
+
+	// Coarse-rate players: settle a persistent offset with one seek (see COARSE_TOLERANCE).
+	if (!capabilities.fineRate) {
+		if (abs >= COARSE_TOLERANCE * (widened ? 2 : 1)) {
+			mem.offSince ??= now;
+			if (now - mem.offSince >= COARSE_SETTLE_MS && canHardSeek) {
+				return out({ type: 'seek', to: hardSeekTo(), rate: roomRate }, 'correcting', target, drift);
+			}
+		} else {
+			mem.offSince = null;
+		}
 	}
 
 	if (abs >= FINE_THRESHOLD) {

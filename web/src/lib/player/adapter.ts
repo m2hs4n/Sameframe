@@ -3,8 +3,9 @@
  *
  * An adapter wraps one concrete player (HTML5 <video>/<audio>, the YouTube IFrame player, …)
  * behind a small imperative API that the sync driver controls. Adapters never decide what
- * the room does: they report state and, only where the native UI is the player's own (YouTube),
- * user intent detected by reconciliation.
+ * the room does and never report user intent: every source plays under Matinee's own control
+ * bar, whose buttons, the keyboard shortcuts and Media Session are the only sources of commands
+ * (ARCHITECTURE §5.4).
  */
 import type { Media } from '../api/types';
 import type { PlayerSnapshot, SyncCapabilities } from '../room/sync';
@@ -22,12 +23,6 @@ export type PlayerErrorKind =
 
 export type PlayerError = { kind: PlayerErrorKind; message: string };
 
-/** Intent detected from a native player UI (YouTube only). */
-export type PlayerIntent =
-	| { type: 'play'; position: number }
-	| { type: 'pause'; position: number }
-	| { type: 'seek'; position: number };
-
 export type AdapterEvents = {
 	/** Metadata known; the adapter accepts commands. */
 	ready: () => void;
@@ -38,8 +33,6 @@ export type AdapterEvents = {
 	/** Reached the end locally. */
 	ended: () => void;
 	error: (error: PlayerError) => void;
-	/** A user acted on the native UI (YouTube). The owner of the adapter decides what to do. */
-	intent: (intent: PlayerIntent) => void;
 	/** The media's own volume/mute changed (e.g. muted autoplay fallback). */
 	volume: () => void;
 };
@@ -63,8 +56,15 @@ export interface PlayerAdapter {
 	snapshot(): PlayerSnapshot;
 	readonly volume: number;
 	readonly muted: boolean;
-	/** Buffered ranges in seconds (HTML5); empty when unknown. */
+	/** Buffered ranges in seconds; empty when unknown. */
 	buffered(): [number, number][];
+	/** A live stream without a fixed end (no seek bar). */
+	live(): boolean;
+	/** The playback rates this player can apply, ascending; null = any rate. */
+	rates(): number[] | null;
+	/** Captions this viewer can switch on and off (local), or null when there are none. */
+	captions?(): { on: boolean } | null;
+	setCaptions?(on: boolean): void;
 
 	on<E extends keyof AdapterEvents>(event: E, fn: AdapterEvents[E]): () => void;
 	destroy(): void;

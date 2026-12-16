@@ -367,7 +367,10 @@ This section overrides §6 wherever they differ.
   clickable target on the picture); without `control` it is replaced by a quiet "Paused"
   label. Play/pause is otherwise the bar button and `Space` / `k`.
 - The bar auto-hides after 2.5 s while playing and the pointer is idle; it stays while
-  paused. Rate menu: for YouTube only the rates YouTube offers.
+  paused or while keyboard focus is inside it. Rate menu: for YouTube only the rates
+  YouTube offers. YouTube extras: a CC button when the video has captions (per viewer,
+  off by default), a "Live" badge instead of the seek bar for live streams, no
+  picture-in-picture.
 
 ### 8.2 People strip and call
 

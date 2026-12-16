@@ -204,7 +204,49 @@ test('2. pause, seek and play propagate both ways', async () => {
 	await assertInSync('after B played', 3);
 });
 
-test('2b. three quick seek presses all apply on both browsers', async () => {
+test('2a. clicking on the picture does not change the room state (both stay playing)', async () => {
+	await settled();
+	const shield = a.getByTestId('player-shield');
+	const bar = a.getByTestId('player-controls');
+	// A single click only toggles the controls; a second click a moment later toggles them back.
+	await shield.click({ position: { x: 300, y: 150 } });
+	await a.waitForTimeout(600);
+	const shownAfterOne = await bar.getAttribute('data-visible');
+	await shield.click({ position: { x: 300, y: 150 } });
+	await a.waitForTimeout(600);
+	expect(await bar.getAttribute('data-visible')).not.toBe(shownAfterOne);
+	// Also clicks on B's picture, and a real mouse click in the middle of A's video.
+	await b.getByTestId('player-shield').click();
+	const box = (await a.getByTestId('player').boundingBox())!;
+	await a.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+	await a.waitForTimeout(1200);
+	const s = await probeBoth(a, b);
+	expect(s.a.playing && s.b.playing, 'room still playing').toBe(true);
+	expect(s.a.paused || s.b.paused, 'no element paused').toBe(false);
+	expect(s.diff).toBeLessThan(0.3);
+});
+
+test('2b. the centre play button resumes for both', async () => {
+	await blur(a);
+	await a.keyboard.press('k');
+	await expect
+		.poll(async () => (await probe(b)).paused, { timeout: 1500, intervals: [100] })
+		.toBe(true);
+	// Paused: A (control) sees the centre button; it is the only target on the picture.
+	const centre = a.getByTestId('centre-play');
+	await expect(centre).toBeVisible();
+	await expect(a.getByTestId('player-controls')).toHaveAttribute('data-visible', 'true');
+	await centre.click();
+	await expect
+		.poll(async () => (await probe(b)).paused, { timeout: 1500, intervals: [100] })
+		.toBe(false);
+	await expect(centre).toBeHidden();
+	await settled();
+	await a.waitForTimeout(1000);
+	await assertInSync('after centre play', 3);
+});
+
+test('2c. three quick seek presses all apply on both browsers', async () => {
 	await blur(a);
 	await a.waitForTimeout(500);
 	const frames: string[] = [];
@@ -252,15 +294,24 @@ test('3. revoking control locks B; restoring it works again', async () => {
 		.getByRole('button', { name: /^(Play|Pause)$/ });
 	await expect(playBtn).toHaveAttribute('aria-disabled', 'true');
 
-	// B's attempt changes nothing for A.
+	// B's attempt changes nothing for A (keys, and a click on the picture).
 	await blur(b);
 	await b.keyboard.press('k');
 	await b.keyboard.press('l');
+	await b.getByTestId('player-shield').click();
 	await a.waitForTimeout(1500);
 	const s = await probeBoth(a, b);
 	expect(s.a.paused, 'A still playing').toBe(false);
 	expect(s.b.paused, 'B snapped back to playing').toBe(false);
 	expect(s.diff).toBeLessThan(0.3);
+
+	// Paused by A: B (no control) gets the quiet "Paused" label instead of the centre button.
+	await blur(a);
+	await a.keyboard.press('k');
+	await expect(b.getByTestId('paused-label')).toBeVisible({ timeout: 2000 });
+	await expect(b.getByTestId('centre-play')).toHaveCount(0);
+	await a.keyboard.press('k');
+	await settled();
 
 	await glyph.click();
 	await expect(glyph).toHaveAttribute('aria-pressed', 'true');

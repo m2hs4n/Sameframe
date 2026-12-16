@@ -176,6 +176,15 @@ export class Html5Adapter implements PlayerAdapter {
 		return out;
 	}
 
+	live(): boolean {
+		const el = this.#el;
+		return !!this.#media && el.readyState >= HAVE_METADATA && el.duration === Infinity;
+	}
+
+	rates(): null {
+		return null;
+	}
+
 	on: PlayerAdapter['on'] = (event, fn) => this.#events.on(event, fn);
 
 	/** Drops the current source but keeps the adapter usable (room went idle / switched to YouTube). */

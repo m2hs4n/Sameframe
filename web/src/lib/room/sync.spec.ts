@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Media, Playback } from '../api/types';
 import {
+	COARSE_SETTLE_MS,
+	COARSE_TOLERANCE,
 	decide,
 	END_EPSILON,
 	FINE_THRESHOLD,
@@ -182,6 +184,64 @@ describe('decide: coarse-rate adapters (YouTube)', () => {
 	it('still restores the room rate', () => {
 		const d = decide(input({ capabilities: YT, player: snap({ currentTime: 10.5, rate: 1.25 }) }));
 		expect(d.action).toEqual({ type: 'setRate', rate: 1 });
+	});
+	it('settles a steady offset beyond the tolerance with one seek after a while', () => {
+		// An embed that started 1.2 s late: below the hard threshold, but it would stay late.
+		const late = (now: number, memory: EngineMemory) =>
+			decide(
+				input({
+					capabilities: YT,
+					now,
+					serverNow: T0 + (now - 50_000),
+					player: snap({ currentTime: 8.8 + (now - 50_000) / 1000 }),
+					memory
+				})
+			);
+		let d = late(50_000, initialMemory());
+		expect(d.action).toEqual({ type: 'none' });
+		d = late(50_000 + COARSE_SETTLE_MS - 500, d.memory);
+		expect(d.action).toEqual({ type: 'none' });
+		d = late(50_000 + COARSE_SETTLE_MS, d.memory);
+		expect(d.action).toMatchObject({ type: 'seek', rate: 1 });
+		expect(d.state).toBe('correcting');
+	});
+	it('leaves drift within the tolerance alone, however long', () => {
+		let memory = initialMemory();
+		for (let i = 0; i <= 10; i++) {
+			const now = 50_000 + i * 1000;
+			const d = decide(
+				input({
+					capabilities: YT,
+					now,
+					serverNow: T0 + i * 1000,
+					player: snap({ currentTime: 10 + i - (COARSE_TOLERANCE - 0.1) }),
+					memory
+				})
+			);
+			expect(d.action).toEqual({ type: 'none' });
+			memory = d.memory;
+		}
+	});
+	it('restarts the settle timer after buffering', () => {
+		let d = decide(input({ capabilities: YT, player: snap({ currentTime: 9 }) }));
+		d = decide(
+			input({
+				capabilities: YT,
+				player: snap({ currentTime: 9, buffering: true }),
+				memory: d.memory
+			})
+		);
+		expect(d.memory.offSince).toBeNull();
+	});
+	it('does not apply to fine-rate players (they nudge instead)', () => {
+		const d = decide(
+			input({
+				now: 50_000 + COARSE_SETTLE_MS,
+				player: snap({ currentTime: 9.2 }),
+				memory: { ...initialMemory(), offSince: 50_000 }
+			})
+		);
+		expect(d.action.type).toBe('setRate');
 	});
 });
 

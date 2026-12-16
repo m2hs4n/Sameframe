@@ -47,6 +47,8 @@ function fakeAdapter() {
 		volume: 1,
 		muted: false,
 		buffered: () => [],
+		live: () => false,
+		rates: () => null,
 		on: () => () => {},
 		destroy: () => {}
 	};

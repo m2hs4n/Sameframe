@@ -6,3 +6,4 @@ pub mod probe;
 pub mod process;
 pub mod resolve;
 pub mod storage;
+pub mod subtitles;

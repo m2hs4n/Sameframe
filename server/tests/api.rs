@@ -186,7 +186,7 @@ async fn change_password_revokes_other_sessions() {
     let (s, b) = alice
         .post(
             "/api/auth/password",
-            json!({ "current": "password-123", "new": "short" }),
+            json!({ "current": "password-123", "new": "" }),
         )
         .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
@@ -240,7 +240,7 @@ async fn admin_user_management() {
     for bad in [
         json!({ "username": "b", "password": "password-123" }),
         json!({ "username": "bad name", "password": "password-123" }),
-        json!({ "username": "carol", "password": "short" }),
+        json!({ "username": "carol", "password": "" }),
         json!({ "username": "carol", "password": "password-123", "role": "root" }),
     ] {
         let (s, _) = admin.post("/api/admin/users", bad).await;
@@ -646,4 +646,146 @@ async fn serves_the_spa() {
         res.json::<serde_json::Value>().await.unwrap()["error"]["code"],
         "not_found"
     );
+}
+
+/// Signs up through a fresh invite; returns the response status and body.
+async fn register_with(
+    admin: &common::Client,
+    anon: &common::Client,
+    username: &str,
+    password: &str,
+) -> (StatusCode, serde_json::Value) {
+    let (s, v) = admin.post("/api/admin/invites", json!({})).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let code = v["invite"]["code"].as_str().unwrap().to_owned();
+    anon.post(
+        "/api/auth/register",
+        json!({ "code": code, "username": username, "password": password }),
+    )
+    .await
+}
+
+/// Every place a password is set: admin create, admin reset, invite sign-up, own change.
+async fn password_paths(app: &common::TestApp, password: &str, tag: &str) -> Vec<StatusCode> {
+    let admin = app.admin().await;
+    let mut out = Vec::new();
+    let (s, _) = admin
+        .post(
+            "/api/admin/users",
+            json!({ "username": format!("new-{tag}"), "password": password }),
+        )
+        .await;
+    out.push(s);
+    let (_, id) = app.user(&admin, &format!("reset-{tag}"), json!({})).await;
+    let (s, _) = admin
+        .patch(
+            &format!("/api/admin/users/{id}"),
+            json!({ "password": password }),
+        )
+        .await;
+    out.push(s);
+    let (s, _) = register_with(&admin, &app.client(), &format!("inv-{tag}"), password).await;
+    out.push(s);
+    let (me, _) = app.user(&admin, &format!("self-{tag}"), json!({})).await;
+    let (s, _) = me
+        .post(
+            "/api/auth/password",
+            json!({ "current": "password-123", "new": password }),
+        )
+        .await;
+    out.push(s);
+    out
+}
+
+#[tokio::test]
+async fn password_minimum_is_configurable() {
+    // Default: any non-empty password, even "1234" or "a".
+    let app = common::spawn().await;
+    let (s, v) = app.client().get("/api/meta").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["passwordMinLength"], 1);
+    assert!(v["version"].is_string());
+    let created = [
+        StatusCode::CREATED,
+        StatusCode::OK,
+        StatusCode::OK,
+        StatusCode::NO_CONTENT,
+    ];
+    assert_eq!(password_paths(&app, "1234", "a").await, created);
+    assert_eq!(password_paths(&app, "a", "b").await, created);
+    let mut c = app.client();
+    c.login("new-a", "1234").await;
+    c.login("inv-b", "a").await;
+    c.login("self-b", "a").await;
+    let empty = vec![StatusCode::BAD_REQUEST; 4];
+    assert_eq!(password_paths(&app, "", "c").await, empty);
+
+    // MATINEE_PASSWORD_MIN_LENGTH=10: nine characters are refused everywhere, with the
+    // minimum in the message.
+    let app = common::spawn_with_env(&[("MATINEE_PASSWORD_MIN_LENGTH", "10")]).await;
+    assert_eq!(
+        app.client().get("/api/meta").await.1["passwordMinLength"],
+        10
+    );
+    assert_eq!(
+        password_paths(&app, "123456789", "d").await,
+        vec![StatusCode::BAD_REQUEST; 4]
+    );
+    let admin = app.admin().await;
+    let (_, v) = admin
+        .post(
+            "/api/admin/users",
+            json!({ "username": "shorty", "password": "123456789" }),
+        )
+        .await;
+    let msg = v["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("10"), "{msg}");
+    let (_, v) = register_with(&admin, &app.client(), "shorty", "123456789").await;
+    assert!(v["error"]["message"].as_str().unwrap().contains("10"));
+    assert_eq!(password_paths(&app, "1234567890", "e").await, created);
+}
+
+#[tokio::test]
+async fn admin_bootstrap_password_follows_the_minimum() {
+    let config = |dir: &std::path::Path, min: Option<&str>, pw: &str| {
+        let data = dir.to_str().unwrap().to_owned();
+        let (min, pw) = (min.map(str::to_owned), pw.to_owned());
+        matinee_server::config::Config::from_lookup(move |k| match k {
+            "MATINEE_DATA_DIR" => Some(data.clone()),
+            "MATINEE_STATIC_DIR" => Some(format!("{data}/web")),
+            "MATINEE_ADMIN_PASSWORD" => Some(pw.clone()),
+            "MATINEE_PASSWORD_MIN_LENGTH" => min.clone(),
+            _ => None,
+        })
+        .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let e = matinee_server::build(config(dir.path(), Some("10"), "123456789"))
+        .await
+        .err()
+        .expect("a short admin password is refused");
+    let e = format!("{e:#}");
+    assert!(
+        e.contains("MATINEE_ADMIN_PASSWORD") && e.contains("10"),
+        "{e}"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let (router, state) = matinee_server::build(config(dir.path(), None, "1234"))
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(matinee_server::serve(listener, router, state, async move {
+        let _ = stopped.await;
+    }));
+    let mut c = common::Client {
+        http: reqwest::Client::new(),
+        base: format!("http://{addr}"),
+        addr,
+        cookie: None,
+    };
+    c.login("admin", "1234").await;
+    let _ = stop.send(());
 }

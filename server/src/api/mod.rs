@@ -8,9 +8,10 @@ pub mod library;
 pub mod media;
 pub mod rooms;
 pub mod stream;
+pub mod subtitles;
 pub mod uploads;
 
-use axum::extract::FromRequest;
+use axum::extract::{FromRequest, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -26,12 +27,14 @@ pub struct Body<T>(pub T);
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/health", get(health))
+        .route("/meta", get(meta))
         .merge(auth::router())
         .merge(admin::router())
         .merge(rooms::router())
         .merge(media::router())
         .merge(library::router())
         .merge(stream::router())
+        .merge(subtitles::router())
         .merge(uploads::router())
         .merge(downloads::router())
         .merge(events::router())
@@ -40,6 +43,14 @@ pub fn router() -> Router<AppState> {
 
 async fn health() -> Json<Value> {
     Json(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }))
+}
+
+/// Public facts the sign-in and account screens need before anyone is signed in.
+async fn meta(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "passwordMinLength": state.config.password_min_length,
+    }))
 }
 
 pub async fn not_found() -> ApiError {

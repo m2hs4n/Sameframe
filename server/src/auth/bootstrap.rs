@@ -20,7 +20,7 @@ pub async fn ensure_admin(db: &SqlitePool, config: &Config) -> anyhow::Result<()
         .map_err(|e| anyhow::anyhow!("MATINEE_ADMIN_USERNAME: {}", e.message))?;
     let (pw, generated) = match &config.admin_password {
         Some(p) => {
-            validate_password(p)
+            validate_password(p, config.password_min_length)
                 .map_err(|e| anyhow::anyhow!("MATINEE_ADMIN_PASSWORD: {}", e.message))?;
             (p.clone(), false)
         }

@@ -96,7 +96,7 @@ pub fn parse_range(header: &str, len: u64) -> ByteRange {
 }
 
 /// `If-None-Match` contains `etag` (weak comparison) or `*`.
-fn none_match(headers: &HeaderMap, etag: &str) -> bool {
+pub(super) fn none_match(headers: &HeaderMap, etag: &str) -> bool {
     headers
         .get_all(IF_NONE_MATCH)
         .iter()

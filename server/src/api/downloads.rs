@@ -130,6 +130,8 @@ struct CreateReq {
     start_at: Option<i64>,
     #[serde(default)]
     hold: bool,
+    /// Fetch the subtitles the site offers (default true).
+    subtitles: Option<bool>,
 }
 
 async fn create(
@@ -171,6 +173,7 @@ async fn create(
         status,
         start_at,
         created_by: &auth.user.id,
+        subtitles: req.subtitles.unwrap_or(true),
     };
     db::downloads::insert(&state.db, &new, now).await?;
     let res = reply(&state, &id).await?;

@@ -75,6 +75,41 @@ pub fn ts(dir: &Path) -> PathBuf {
     out
 }
 
+/// H.264 + AAC in Matroska with two SubRip streams: Persian (`per`, no title) and English
+/// (`eng`, titled "English (SDH)").
+pub fn mkv_with_subtitles(dir: &Path) -> PathBuf {
+    let fa = dir.join("in.fa.srt");
+    let en = dir.join("in.en.srt");
+    std::fs::write(&fa, "1\n00:00:00,200 --> 00:00:01,000\nسلام دنیا\n\n").unwrap();
+    std::fs::write(
+        &en,
+        "1\n00:00:00,200 --> 00:00:01,000\nHello <i>world</i>\n\n2\n00:00:01,000 --> 00:00:01,800\nBye\n\n",
+    )
+    .unwrap();
+    let out = dir.join("subbed.mkv");
+    let mut args: Vec<&str> = AV_INPUT[..AV_INPUT.len() - 7].to_vec();
+    let (fa, en) = (fa.to_str().unwrap(), en.to_str().unwrap());
+    args.extend([
+        "-i", fa, "-i", en, "-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "3:s",
+    ]);
+    // `-shortest` would end the file with the shortest subtitle stream.
+    args.extend([
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-t", "2",
+    ]);
+    args.extend([
+        "-c:s",
+        "srt",
+        "-metadata:s:s:0",
+        "language=per",
+        "-metadata:s:s:1",
+        "language=eng",
+        "-metadata:s:s:1",
+        "title=English (SDH)",
+    ]);
+    ffmpeg(&args, &out);
+    out
+}
+
 /// Audio only (AAC in M4A).
 pub fn m4a(dir: &Path) -> PathBuf {
     let out = dir.join("sample.m4a");
@@ -108,19 +143,22 @@ pub fn top_level_atoms(bytes: &[u8]) -> Vec<String> {
 /// Writes a fake `yt-dlp` into `dir` that understands just what Matinee passes it.
 ///
 /// URL keywords: `unsupported` fails; `audio` probes as audio-only; `notvideo` probes as a
-/// video but "downloads" an audio file; `slow` reports progress for a minute.
+/// video but "downloads" an audio file; `slow` reports progress for a minute; `subs` writes
+/// a Persian (`fa.vtt`), an English (`en-US.srt`) and an unusable (`xx.ttml`) subtitle when asked to (`--write-subs`);
+/// `failsubs` fails whenever subtitles are asked for.
 pub fn fake_ytdlp(dir: &Path, video: &Path, audio: &Path) -> PathBuf {
     let script = format!(
         r#"#!/bin/sh
 VIDEO='{video}'
 AUDIO='{audio}'
-url=""; out=""; dump=0
+url=""; out=""; subout=""; subs=0; dump=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) echo "2099.01.01"; exit 0;;
     --dump-single-json) dump=1;;
-    -o) shift; out="$1";;
-    -f|--progress-template|--merge-output-format|--max-filesize) shift;;
+    --write-subs) subs=1;;
+    -o) shift; case "$1" in subtitle:*) subout="${{1#subtitle:}}";; *) out="$1";; esac;;
+    -f|--progress-template|--merge-output-format|--max-filesize|--sub-langs|--sub-format|--convert-subs) shift;;
     --) shift; url="$1";;
   esac
   shift
@@ -139,6 +177,16 @@ esac
 echo "MATINEE_PROGRESS|500|1000|NA|1000|1|v"
 sleep 0.6
 echo "MATINEE_PROGRESS|1000|1000|NA|1000|0|v"
+if [ "$subs" = 1 ]; then
+  case "$url" in
+    *failsubs*) echo "ERROR: Unable to download video subtitles for 'fa': HTTP Error 404" >&2; exit 1;;
+    *subs*)
+      mkdir -p "$(dirname "$subout")"
+      printf 'WEBVTT\n\n00:00:00.200 --> 00:00:01.000\n\330\263\331\204\330\247\331\205\n' > "$(printf '%s' "$subout" | sed 's/%(ext)s/fa.vtt/')"
+      printf '1\r\n00:00:00,200 --> 00:00:01,000\r\nHello\r\n' > "$(printf '%s' "$subout" | sed 's/%(ext)s/en-US.srt/')"
+      printf 'not subtitles' > "$(printf '%s' "$subout" | sed 's/%(ext)s/xx.ttml/')";;
+  esac
+fi
 dest=$(printf '%s' "$out" | sed 's/%(ext)s/mp4/')
 case "$url" in
   *notvideo*) cp "$AUDIO" "$dest";;

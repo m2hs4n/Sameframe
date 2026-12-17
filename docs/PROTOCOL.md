@@ -294,6 +294,15 @@ carrying the updated `Media.subtitles`. Subtitle choice is client-side only: the
 WebSocket message for it. `POST /downloads` accepts `subtitles?: boolean` (default `true`):
 fetch the subtitles the site offers (not auto-generated ones) with the video.
 
+Decisions: `Subtitle.url` is `/api/subtitles/{id}.vtt?v=<content hash>`; the response has an
+ETag and is `immutable` when `?v=` matches, `no-cache` otherwise. `detectedEncoding` uses
+Encoding Standard names (`"UTF-8"`, `"windows-1256"`, `"UTF-16LE"`). `PUT …/encoding` on a
+track that was not uploaded → `400`. No cues → `422` code `no_cues`; ffmpeg missing or
+server shutting down → `503` code `unavailable`. `PATCH` with `language: null` clears the
+language; tags are case-normalised. Default labels are English language names. Tracks can
+be added while the file is still `processing`. `DownloadJob` gains `subtitles: boolean`;
+when a download with subtitles fails, it is retried once without them.
+
 ### 2.7 Uploads (resumable)
 
 | Method | Path | Body | Result |

@@ -26,7 +26,8 @@ Read by the `matinee-server` binary (`server/src/config.rs`).
 | `MATINEE_PUBLIC_URL` | *(unset)* | *(unset)* | The URL users open, e.g. `https://watch.example.com`. Only the origin is used (path ignored). See below. |
 | `MATINEE_TRUST_PROXY` | `false` | `false` | Trust `X-Forwarded-For` (client IP for login rate limiting) and `X-Forwarded-Host` (origin check). Enable only behind a reverse proxy that sets them. |
 | `MATINEE_ADMIN_USERNAME` | `admin` | `admin` | Username of the first admin, created when **no admin exists**. 3–32 chars `[a-zA-Z0-9_.-]`. |
-| `MATINEE_ADMIN_PASSWORD` | *(generated)* | *(generated)* | Password for that first admin (8–200 chars). If unset, a random 20-character password is generated and printed **once** in the log. Ignored once an admin exists. |
+| `MATINEE_ADMIN_PASSWORD` | *(generated)* | *(generated)* | Password for that first admin (length per `MATINEE_PASSWORD_MIN_LENGTH`, at most 200 chars). If unset, a random 20-character password is generated and printed **once** in the log. Ignored once an admin exists. |
+| `MATINEE_PASSWORD_MIN_LENGTH` | `1` | `1` | Shortest password accepted anywhere a password is set (1–64). The default accepts any non-empty password; raise it (for example to `10`) when the server is reachable from the internet. |
 | `MATINEE_SESSION_DAYS` | `30` | `30` | Session lifetime in days (sliding; clamped to 1–3650). |
 | `MATINEE_MAX_UPLOAD_MB` | `20480` | `20480` | Maximum size of one uploaded file, MiB. Uploads are also refused when the disk lacks the space. |
 | `MATINEE_MAX_DOWNLOAD_MB` | `20480` | `20480` | Maximum size of one server-side download, MiB (passed to yt-dlp as `--max-filesize`). |

@@ -55,6 +55,8 @@ pub struct RawStream {
     pub duration: Option<String>,
     #[serde(default)]
     pub disposition: HashMap<String, i64>,
+    #[serde(default)]
+    pub tags: HashMap<String, String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -146,6 +148,17 @@ pub struct AudioStream {
     pub codec: String,
 }
 
+/// A subtitle stream (any codec; only text ones are extracted).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubtitleStream {
+    pub index: u32,
+    pub codec: String,
+    /// The `language` tag (ISO 639-2, e.g. `per`, `eng`), if any.
+    pub language: Option<String>,
+    /// The `title` tag, if any.
+    pub title: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Analysis {
     pub container: Container,
@@ -156,6 +169,7 @@ pub struct Analysis {
     pub cover: Option<u32>,
     pub duration: Option<f64>,
     pub plan: Plan,
+    pub subtitles: Vec<SubtitleStream>,
 }
 
 const IMAGE_CODECS: &[&str] = &["png", "mjpeg", "bmp", "gif", "webp", "tiff"];
@@ -281,6 +295,25 @@ impl Analysis {
             _ => Plan::Transcode,
         };
 
+        let tag = |s: &RawStream, key: &str| {
+            s.tags
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                .map(|(_, v)| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+        let subtitles = p
+            .streams
+            .iter()
+            .filter(|s| is_type(s, "subtitle"))
+            .map(|s| SubtitleStream {
+                index: s.index,
+                codec: codec(s),
+                language: tag(s, "language"),
+                title: tag(s, "title"),
+            })
+            .collect();
+
         Some(Self {
             container,
             video,
@@ -288,6 +321,7 @@ impl Analysis {
             cover,
             duration,
             plan,
+            subtitles,
         })
     }
 
@@ -533,6 +567,48 @@ mod tests {
               "disposition": { "attached_pic": 1 } }
         ]});
         assert!(analyze(image).is_none());
+    }
+
+    #[test]
+    fn lists_subtitle_streams() {
+        let a = analyze(json!({
+            "format": { "format_name": "matroska,webm", "duration": "2.0" },
+            "streams": [
+                { "index": 0, "codec_type": "video", "codec_name": "h264", "pix_fmt": "yuv420p" },
+                { "index": 1, "codec_type": "audio", "codec_name": "aac" },
+                { "index": 2, "codec_type": "subtitle", "codec_name": "subrip",
+                  "tags": { "language": "per" } },
+                { "index": 3, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
+                  "tags": { "LANGUAGE": "eng", "title": " Signs " } },
+                { "index": 4, "codec_type": "subtitle", "codec_name": "ass",
+                  "tags": { "title": "" } }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            a.subtitles,
+            [
+                SubtitleStream {
+                    index: 2,
+                    codec: "subrip".into(),
+                    language: Some("per".into()),
+                    title: None
+                },
+                SubtitleStream {
+                    index: 3,
+                    codec: "hdmv_pgs_subtitle".into(),
+                    language: Some("eng".into()),
+                    title: Some("Signs".into())
+                },
+                SubtitleStream {
+                    index: 4,
+                    codec: "ass".into(),
+                    language: None,
+                    title: None
+                },
+            ]
+        );
+        assert_eq!(a.plan, Plan::Remux);
     }
 
     #[test]

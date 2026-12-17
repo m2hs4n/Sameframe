@@ -6,6 +6,7 @@ pub mod folders;
 pub mod invites;
 pub mod rooms;
 pub mod sessions;
+pub mod subtitles;
 pub mod uploads;
 pub mod users;
 

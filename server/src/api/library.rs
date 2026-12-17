@@ -18,7 +18,7 @@ use crate::db::folders::FolderRow;
 use crate::db::users::UserRow;
 use crate::error::{ApiError, ApiResult};
 use crate::media::process::{self, Job};
-use crate::media::{names, storage};
+use crate::media::{names, storage, subtitles};
 use crate::room::protocol::present;
 use crate::state::AppState;
 use crate::util;
@@ -43,7 +43,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Owner (creator), `canManageLibrary` or admin.
-fn may_manage(user: &UserRow, owner: Option<&str>) -> bool {
+pub(super) fn may_manage(user: &UserRow, owner: Option<&str>) -> bool {
     user.caps().manage_library || owner == Some(user.id.as_str())
 }
 
@@ -57,7 +57,7 @@ async fn load_folder(state: &AppState, id: &str) -> ApiResult<FolderRow> {
         .ok_or_else(|| ApiError::not_found("This folder does not exist."))
 }
 
-async fn load_file(state: &AppState, id: &str) -> ApiResult<FileRow> {
+pub(super) async fn load_file(state: &AppState, id: &str) -> ApiResult<FileRow> {
     db::files::get(&state.db, id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such file."))
@@ -104,7 +104,7 @@ async fn list(
         db::files::in_folder(&state.db, fid),
     )?;
     let api = |rows: &[FolderRow]| rows.iter().map(FolderRow::to_api).collect::<Vec<_>>();
-    let files: Vec<_> = files.iter().map(FileRow::to_api).collect();
+    let files = db::files::api_many(&state.db, &files).await?;
     Ok(Json(json!({
         "folder": folder.as_ref().map(FolderRow::to_api),
         "breadcrumbs": api(&crumbs),
@@ -134,11 +134,8 @@ async fn search(
         Some(k @ ("video" | "audio")) => Some(k),
         Some(_) => return Err(ApiError::bad_request("Kind must be video or audio.")),
     };
-    let files: Vec<_> = db::files::search(&state.db, query, kind, SEARCH_LIMIT)
-        .await?
-        .iter()
-        .map(FileRow::to_api)
-        .collect();
+    let rows = db::files::search(&state.db, query, kind, SEARCH_LIMIT).await?;
+    let files = db::files::api_many(&state.db, &rows).await?;
     Ok(Json(json!({ "files": files })))
 }
 
@@ -265,7 +262,10 @@ async fn delete_folder(
     }
     // Collect the blobs first: the rows disappear with the cascade.
     let doomed = db::folders::files_in_subtree(&state.db, &id).await?;
+    let ids: Vec<&str> = doomed.iter().map(|f| f.id.as_str()).collect();
+    let tracks = db::subtitles::blobs_of_files(&state.db, &ids).await?;
     db::folders::delete(&state.db, &id).await?;
+    subtitles::remove_blobs(&state, &tracks).await;
     for f in &doomed {
         storage::remove_file_data(&state.config, &f.id, &f.storage_path).await;
         state.events.file_removed(&f.id, f.folder_id.as_deref());
@@ -280,7 +280,7 @@ async fn show_file(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let file = load_file(&state, &id).await?;
-    Ok(Json(json!({ "file": file.to_api() })))
+    Ok(Json(json!({ "file": file.api(&state.db).await? })))
 }
 
 #[derive(Deserialize)]
@@ -291,7 +291,7 @@ struct UpdateFile {
     folder_id: Option<Option<String>>,
 }
 
-fn require_file_rights(auth: &AuthUser, file: &FileRow) -> ApiResult<()> {
+pub(super) fn require_file_rights(auth: &AuthUser, file: &FileRow) -> ApiResult<()> {
     if may_manage(&auth.user, file.owner_id.as_deref()) {
         Ok(())
     } else {
@@ -328,8 +328,9 @@ async fn update_file(
             .events
             .file_removed(&file.id, file.folder_id.as_deref());
     }
-    state.events.file(&updated.to_api());
-    Ok(Json(json!({ "file": updated.to_api() })))
+    let api = updated.api(&state.db).await?;
+    state.events.file(&api);
+    Ok(Json(json!({ "file": api })))
 }
 
 async fn delete_file(
@@ -339,9 +340,11 @@ async fn delete_file(
 ) -> ApiResult<StatusCode> {
     let file = load_file(&state, &id).await?;
     require_file_rights(&auth, &file)?;
+    let tracks = db::subtitles::blobs_of_files(&state.db, &[id.as_str()]).await?;
     db::files::delete(&state.db, &id).await?;
     // Rooms that queued this file keep their entries; players report the missing media.
     storage::remove_file_data(&state.config, &file.id, &file.storage_path).await;
+    subtitles::remove_blobs(&state, &tracks).await;
     state
         .events
         .file_removed(&file.id, file.folder_id.as_deref());
@@ -365,7 +368,8 @@ async fn convert(
     }
     // Announce `processing` before the job can possibly announce its result.
     let file = load_file(&state, &id).await?;
-    state.events.file(&file.to_api());
+    let api = file.api(&state.db).await?;
+    state.events.file(&api);
     process::enqueue(&state, id, Job::Convert);
-    Ok((StatusCode::ACCEPTED, Json(json!({ "file": file.to_api() }))))
+    Ok((StatusCode::ACCEPTED, Json(json!({ "file": api }))))
 }

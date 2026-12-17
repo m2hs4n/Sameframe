@@ -17,6 +17,7 @@ use crate::exec::{self, ExecError};
 use crate::media::names;
 use crate::media::probe::{self, Analysis, Container, Plan, ProbeError};
 use crate::media::storage;
+use crate::media::subtitles::{self, SubError};
 use crate::state::AppState;
 use crate::util;
 
@@ -262,7 +263,7 @@ async fn finish(state: &AppState, row: &FileRow, p: Processed) -> Result<(), Sto
 
 async fn publish(state: &AppState, id: &str) -> Result<(), Stop> {
     if let Some(f) = db::files::get(&state.db, id).await? {
-        state.events.file(&f.to_api());
+        state.events.file(&f.api(&state.db).await?);
     }
     Ok(())
 }
@@ -330,6 +331,15 @@ async fn ingest(state: &AppState, row: &FileRow) -> Result<(), Stop> {
             }
             Err(e) => tracing::warn!(file = %row.id, error = %e, "could not rename blob"),
         }
+    }
+
+    // Text subtitle streams become tracks now, from the original: the remux and any later
+    // conversion keep only the audio and video streams.
+    match subtitles::extract_embedded(state, &row.id, &src, &a.subtitles).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(file = %row.id, tracks = n, "extracted embedded subtitles"),
+        Err(SubError::Cancelled) => return Err(Stop::Shutdown),
+        Err(e) => tracing::warn!(file = %row.id, error = ?e, "subtitle extraction failed"),
     }
 
     if a.plan == Plan::Remux {

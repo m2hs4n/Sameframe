@@ -28,6 +28,8 @@ pub struct DownloadRow {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    /// Fetch the site's subtitles with the video.
+    pub subtitles: bool,
     pub creator_name: Option<String>,
     pub creator_color: Option<String>,
 }
@@ -53,6 +55,7 @@ pub struct DownloadJob {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    pub subtitles: bool,
 }
 
 impl DownloadRow {
@@ -75,6 +78,7 @@ impl DownloadRow {
             created_at: self.created_at,
             started_at: self.started_at,
             finished_at: self.finished_at,
+            subtitles: self.subtitles,
         }
     }
 
@@ -120,12 +124,14 @@ pub struct NewDownload<'a> {
     pub status: &'a str,
     pub start_at: Option<i64>,
     pub created_by: &'a str,
+    pub subtitles: bool,
 }
 
 pub async fn insert(db: &SqlitePool, d: &NewDownload<'_>, now: i64) -> sqlx::Result<()> {
     sqlx::query(
-        "INSERT INTO downloads (id, url, folder_id, quality, status, start_at, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO downloads (id, url, folder_id, quality, status, start_at, created_by,
+             created_at, subtitles)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(d.id)
     .bind(d.url)
@@ -135,6 +141,7 @@ pub async fn insert(db: &SqlitePool, d: &NewDownload<'_>, now: i64) -> sqlx::Res
     .bind(d.start_at)
     .bind(d.created_by)
     .bind(now)
+    .bind(d.subtitles)
     .execute(db)
     .await
     .map(|_| ())

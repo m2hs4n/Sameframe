@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use tokio_util::task::TaskTracker;
 
 use super::actor::{self, ActorMsg, SessionFilter};
-use super::protocol::{Media, MediaKind, Playback, RoomSettingsPatch};
+use super::protocol::{Media, MediaKind, MediaSource, Playback, RoomSettingsPatch, Subtitle};
 use super::state::{RoomInit, UserBrief};
 use crate::db;
 use crate::ice::IceConfig;
@@ -192,6 +192,18 @@ impl Registry {
         }
     }
 
+    /// A library file's subtitle tracks changed: rooms playing or queueing it update.
+    pub async fn file_subtitles_changed(&self, file_id: String, subtitles: Vec<Subtitle>) {
+        for h in self.all_live() {
+            let _ =
+                h.tx.send(ActorMsg::FileSubtitles {
+                    file_id: file_id.clone(),
+                    subtitles: subtitles.clone(),
+                })
+                .await;
+        }
+    }
+
     /// Closes a user's sockets in every room, e.g. when their sessions are revoked.
     pub async fn end_sessions(&self, user_id: &str, filter: SessionFilter, reason: KickReason) {
         for h in self.all_live() {
@@ -227,9 +239,9 @@ async fn load(db: &SqlitePool, id: &str, call_max: usize) -> anyhow::Result<Opti
         return Ok(None);
     };
     let roster = db::rooms::roster(db, id).await?;
-    let queue = db::rooms::queue(db, id).await?;
+    let mut queue = db::rooms::queue(db, id).await?;
     let now = util::now_ms();
-    let playback = match row.playback_snapshot() {
+    let mut playback = match row.playback_snapshot() {
         Some(p) => Playback {
             playing: false,
             at: now,
@@ -237,6 +249,8 @@ async fn load(db: &SqlitePool, id: &str, call_max: usize) -> anyhow::Result<Opti
         },
         None => Playback::idle(now),
     };
+    // Library files may have gained or lost subtitle tracks since the snapshot.
+    refresh_subtitles(db, playback.media.iter_mut().chain(queue.iter_mut())).await?;
     Ok(Some(RoomInit {
         settings: row.settings(),
         id: row.id,
@@ -249,4 +263,25 @@ async fn load(db: &SqlitePool, id: &str, call_max: usize) -> anyhow::Result<Opti
         call_max,
         new_peer_id: || util::random_id(12),
     }))
+}
+
+/// Replaces the subtitle lists of library-file media with the database's current ones.
+async fn refresh_subtitles(
+    db: &SqlitePool,
+    media: impl Iterator<Item = &mut Media>,
+) -> sqlx::Result<()> {
+    let files: Vec<&mut Media> = media
+        .filter(|m| m.source == MediaSource::File && m.ref_.is_some())
+        .collect();
+    if files.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<String> = files.iter().filter_map(|m| m.ref_.clone()).collect();
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let by_file = db::subtitles::for_files(db, &refs).await?;
+    for m in files {
+        let id = m.ref_.as_deref().unwrap_or_default();
+        m.subtitles = by_file.get(id).cloned().unwrap_or_default();
+    }
+    Ok(())
 }

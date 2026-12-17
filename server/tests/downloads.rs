@@ -512,6 +512,7 @@ async fn refuses_downloads_below_the_free_space_floor() {
         status: "held",
         start_at: None,
         created_by: &me,
+        subtitles: true,
     };
     matinee_server::db::downloads::insert(&db, &job, 1)
         .await
@@ -521,4 +522,77 @@ async fn refuses_downloads_below_the_free_space_floor() {
     assert_eq!(s, StatusCode::OK, "{v}");
     let d = wait_status(&admin, "job1", "failed").await;
     assert_eq!(d["error"], "The server is running out of disk space.");
+}
+
+#[tokio::test]
+async fn downloads_fetch_subtitles_as_tracks() {
+    if !media_tests_enabled("downloads_fetch_subtitles_as_tracks") {
+        return;
+    }
+    let Setup {
+        app: _app,
+        user,
+        _fixtures,
+        ..
+    } = setup(&[]).await;
+
+    // The site's subtitles become `download` tracks; files that cannot be read are skipped.
+    let job = create(
+        &user,
+        json!({ "url": "https://v.example/subs", "folderId": null }),
+    )
+    .await;
+    assert_eq!(job["subtitles"], true);
+    let done = wait_status(&user, job["id"].as_str().unwrap(), "completed").await;
+    let file = user
+        .get(&format!("/api/files/{}", done["fileId"].as_str().unwrap()))
+        .await
+        .1["file"]
+        .clone();
+    let subs = file["subtitles"].as_array().unwrap();
+    assert_eq!(subs.len(), 2, "{file}");
+    assert_eq!(
+        (&subs[0]["language"], &subs[0]["label"], &subs[0]["origin"]),
+        (&json!("en-US"), &json!("English"), &json!("download"))
+    );
+    assert_eq!(subs[1]["language"], "fa");
+    let (s, _, body) = user
+        .raw(
+            reqwest::Method::GET,
+            subs[1]["url"].as_str().unwrap(),
+            &[],
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(String::from_utf8(body).unwrap().contains("سلام"));
+
+    // A subtitle failure never fails the download: it is fetched again without them.
+    let job = create(
+        &user,
+        json!({ "url": "https://v.example/failsubs", "folderId": null }),
+    )
+    .await;
+    let done = wait_status(&user, job["id"].as_str().unwrap(), "completed").await;
+    let file = user
+        .get(&format!("/api/files/{}", done["fileId"].as_str().unwrap()))
+        .await
+        .1["file"]
+        .clone();
+    assert_eq!(file["subtitles"], json!([]));
+
+    // Opted out: none are asked for.
+    let job = create(
+        &user,
+        json!({ "url": "https://v.example/subs", "folderId": null, "subtitles": false }),
+    )
+    .await;
+    assert_eq!(job["subtitles"], false);
+    let done = wait_status(&user, job["id"].as_str().unwrap(), "completed").await;
+    let file = user
+        .get(&format!("/api/files/{}", done["fileId"].as_str().unwrap()))
+        .await
+        .1["file"]
+        .clone();
+    assert_eq!(file["subtitles"], json!([]));
 }

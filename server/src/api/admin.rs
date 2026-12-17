@@ -68,7 +68,7 @@ async fn create_user(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let username = req.username.trim();
     validate_username(username)?;
-    validate_password(&req.password)?;
+    validate_password(&req.password, state.config.password_min_length)?;
     let display_name = match req.display_name.as_deref() {
         Some(d) if !d.trim().is_empty() => validate_display_name(d)?,
         _ => username.to_owned(),
@@ -159,7 +159,7 @@ async fn update_user(
     }
     let password_hash = match req.password {
         Some(p) => {
-            validate_password(&p)?;
+            validate_password(&p, state.config.password_min_length)?;
             Some(password::hash(p).await?)
         }
         None => None,

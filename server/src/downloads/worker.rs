@@ -20,7 +20,7 @@ use crate::db::files::READY;
 use crate::exec;
 use crate::media::probe::{self, Analysis};
 use crate::media::process::{self, Job};
-use crate::media::{names, storage};
+use crate::media::{names, storage, subtitles};
 use crate::state::AppState;
 use crate::util;
 
@@ -240,45 +240,19 @@ async fn job(
         publish(state, id).await;
     }
 
-    // 2. Download, pushing progress at most every PROGRESS_INTERVAL.
-    let _ = tokio::fs::remove_dir_all(dir).await;
-    tokio::fs::create_dir_all(dir)
-        .await
-        .map_err(|e| Outcome::Failed(format!("Could not create a work directory: {e}")))?;
-    let args = ytdlp::download_args(
-        &row.url,
-        &row.quality,
-        cfg.max_download_mb,
-        dir,
-        &cache_dir(state),
-    );
-    let (tx, mut rx) = watch::channel(Progress::default());
-    let download = ytdlp::download(&cfg.ytdlp_bin, args, info.requested.clone(), token, &tx);
-    tokio::pin!(download);
-    let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
-    let mut disk_check = tokio::time::interval(DISK_CHECK_INTERVAL);
-    let result = loop {
-        tokio::select! {
-            r = &mut download => break r,
-            _ = disk_check.tick() => {
-                // Dropping `download` kills yt-dlp; the work directory is removed after.
-                if disk_full(state) {
-                    return Err(Outcome::Failed(format!(
-                        "{} The download was stopped.",
-                        storage::DISK_FULL
-                    )));
-                }
-            }
-            _ = tick.tick() => {
-                if rx.has_changed().unwrap_or(false) {
-                    let p = *rx.borrow_and_update();
-                    if db::downloads::set_progress(&state.db, id, p.fraction, p.speed, p.eta).await? {
-                        publish(state, id).await;
-                    }
-                }
-            }
-        }
-    };
+    // 2. Download. Subtitles are best effort: if the run that fetches them fails, the
+    //    video is fetched again without them (yt-dlp writes subtitles before the video, so
+    //    little is lost).
+    let subs_dir = dir.join("subs");
+    let subs = row.subtitles.then_some(subs_dir.as_path());
+    let mut result = transfer(state, id, token, &row, &info.requested, dir, subs).await?;
+    if subs.is_some() && matches!(result, Err(YtError::Failed(_))) {
+        tracing::info!(
+            download = id,
+            "download with subtitles failed; retrying without them"
+        );
+        result = transfer(state, id, token, &row, &info.requested, dir, None).await?;
+    }
     result?;
 
     // 3. ffprobe has the final word: it must be a video.
@@ -345,7 +319,7 @@ async fn job(
     }
     publish(state, id).await;
     if let Some(f) = db::files::get(&state.db, &file_id).await? {
-        state.events.file(&f.to_api());
+        state.events.file(&f.api(&state.db).await?);
     }
     // The transfer slot is free; processing has its own concurrency limit.
     state.downloads.finish(id);
@@ -354,6 +328,17 @@ async fn job(
     let file = db::files::get(&state.db, &file_id).await?;
     match file {
         Some(f) if f.status == READY => {
+            // The fetched subtitles become tracks; a failure here never fails the job.
+            if subs.is_some() {
+                let added =
+                    subtitles::import_dir(state, &file_id, &subs_dir, row.created_by.as_deref())
+                        .await;
+                if added > 0
+                    && let Err(e) = subtitles::changed(state, &file_id).await
+                {
+                    tracing::warn!(download = id, error = %e, "could not announce subtitles");
+                }
+            }
             if db::downloads::complete(&state.db, id, util::now_ms()).await? {
                 publish(state, id).await;
             }
@@ -365,6 +350,59 @@ async fn job(
             f.error.unwrap_or_else(|| "Processing failed.".into()),
         )),
         None => Err(Outcome::Failed("The file was deleted.".into())),
+    }
+}
+
+/// One yt-dlp run into a fresh `dir`, pushing progress at most every PROGRESS_INTERVAL.
+/// The outer error ends the job; the inner one is yt-dlp's own.
+async fn transfer(
+    state: &AppState,
+    id: &str,
+    token: &CancellationToken,
+    row: &db::downloads::DownloadRow,
+    requested: &[(String, Option<f64>)],
+    dir: &Path,
+    subs: Option<&Path>,
+) -> Result<Result<(), YtError>, Outcome> {
+    let cfg = &state.config;
+    let _ = tokio::fs::remove_dir_all(dir).await;
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(|e| Outcome::Failed(format!("Could not create a work directory: {e}")))?;
+    let args = ytdlp::download_args(
+        &row.url,
+        &row.quality,
+        cfg.max_download_mb,
+        dir,
+        &cache_dir(state),
+        subs,
+    );
+    let (tx, mut rx) = watch::channel(Progress::default());
+    let download = ytdlp::download(&cfg.ytdlp_bin, args, requested.to_vec(), token, &tx);
+    tokio::pin!(download);
+    let mut tick = tokio::time::interval(PROGRESS_INTERVAL);
+    let mut disk_check = tokio::time::interval(DISK_CHECK_INTERVAL);
+    loop {
+        tokio::select! {
+            r = &mut download => return Ok(r),
+            _ = disk_check.tick() => {
+                // Dropping `download` kills yt-dlp; the work directory is removed after.
+                if disk_full(state) {
+                    return Err(Outcome::Failed(format!(
+                        "{} The download was stopped.",
+                        storage::DISK_FULL
+                    )));
+                }
+            }
+            _ = tick.tick() => {
+                if rx.has_changed().unwrap_or(false) {
+                    let p = *rx.borrow_and_update();
+                    if db::downloads::set_progress(&state.db, id, p.fraction, p.speed, p.eta).await? {
+                        publish(state, id).await;
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -15,7 +15,7 @@ use super::protocol::{
     AssignableRole, CallInfo, ChatKind, ChatMessage, ClientCmd, ErrorCode, KickReason, Media,
     MediaSource, Member, MemberStatus, PermOverrides, Perms, Playback, PlaybackCause, QueueMode,
     RoomBrief, RoomRole, RoomSettings, RoomSettingsPatch, RtcLeftReason, RtcPeer, SelfInfo,
-    ServerMsg, SignalData, UserRef,
+    ServerMsg, SignalData, Subtitle, UserRef,
 };
 use crate::media::resolve::YOUTUBE_PLACEHOLDER_TITLE;
 
@@ -868,6 +868,33 @@ impl RoomState {
             i += 1;
             keep
         });
+        fx
+    }
+
+    /// A library file's subtitle tracks changed (through REST or a download). The current
+    /// media and queued entries of that file take the new list; clients get a `playback`
+    /// (cause `media`) and/or `queue` broadcast.
+    pub fn file_subtitles_changed(&mut self, file_id: &str, subtitles: &[Subtitle]) -> Vec<Effect> {
+        let stale = |m: &Media| {
+            m.source == MediaSource::File
+                && m.ref_.as_deref() == Some(file_id)
+                && m.subtitles != subtitles
+        };
+        let mut fx = Vec::new();
+        if let Some(m) = self.playback.media.as_mut().filter(|m| stale(m)) {
+            m.subtitles = subtitles.to_vec();
+            self.bump_seq(SeqOrigin::Neutral);
+            fx.push(self.playback_msg(None, PlaybackCause::Media));
+        }
+        let mut queue_changed = false;
+        for m in self.queue.iter_mut().filter(|m| stale(m)) {
+            m.subtitles = subtitles.to_vec();
+            queue_changed = true;
+        }
+        if queue_changed {
+            fx.push(self.queue_msg());
+            fx.push(self.persist_queue());
+        }
         fx
     }
 

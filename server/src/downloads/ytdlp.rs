@@ -231,13 +231,16 @@ pub fn format_selector(quality: &str) -> String {
     alts.join("/")
 }
 
-/// Arguments for the actual download into `dir` (files named `media.<ext>`).
+/// Arguments for the actual download into `dir` (files named `media.<ext>`). With
+/// `subs_dir`, the subtitles the site offers (not auto-generated ones, not live chat) are
+/// written there as `sub.<lang>.<ext>`, converted to WebVTT where yt-dlp can.
 pub fn download_args(
     url: &str,
     quality: &str,
     max_mb: u64,
     dir: &Path,
     cache_dir: &Path,
+    subs_dir: Option<&Path>,
 ) -> Vec<OsString> {
     let mut out_template = dir.as_os_str().to_owned();
     out_template.push("/media.%(ext)s");
@@ -264,6 +267,25 @@ pub fn download_args(
     .map(OsString::from)
     .collect();
     args.push(out_template);
+    if let Some(subs) = subs_dir {
+        for a in [
+            "--write-subs",
+            "--no-write-auto-subs",
+            "--sub-langs",
+            "all,-live_chat",
+            "--sub-format",
+            "vtt/srt/ass/best",
+            "--convert-subs",
+            "vtt",
+            "-o",
+        ] {
+            args.push(a.into());
+        }
+        let mut template = OsString::from("subtitle:");
+        template.push(subs.as_os_str());
+        template.push("/sub.%(ext)s");
+        args.push(template);
+    }
     args.push(cache_dir_arg(cache_dir));
     args.push("--".into());
     args.push(url.into());
@@ -539,15 +561,41 @@ mod tests {
             100,
             Path::new("/data/tmp/dl-1"),
             Path::new("/data/cache/yt-dlp"),
+            None,
         );
         let args: Vec<String> = args.into_iter().map(|a| a.into_string().unwrap()).collect();
         let pos = |a: &str| args.iter().position(|x| x == a).unwrap();
         assert_eq!(args[pos("-o") + 1], "/data/tmp/dl-1/media.%(ext)s");
+        assert!(!args.iter().any(|a| a.contains("sub")));
         assert_eq!(args[pos("--max-filesize") + 1], "100M");
         assert_eq!(args[pos("--merge-output-format") + 1], "mp4");
         assert!(args.contains(&"--no-playlist".to_owned()));
         assert!(args.contains(&"--cache-dir=/data/cache/yt-dlp".to_owned()));
         assert_eq!(&args[args.len() - 2..], ["--", "https://x.example/v"]);
+
+        let with_subs: Vec<String> = download_args(
+            "https://x.example/v",
+            "1080",
+            100,
+            Path::new("/data/tmp/dl-1"),
+            Path::new("/data/cache/yt-dlp"),
+            Some(Path::new("/data/tmp/dl-1/subs")),
+        )
+        .into_iter()
+        .map(|a| a.into_string().unwrap())
+        .collect();
+        let pos = |a: &str| with_subs.iter().position(|x| x == a).unwrap();
+        assert!(with_subs.contains(&"--write-subs".to_owned()));
+        assert!(with_subs.contains(&"--no-write-auto-subs".to_owned()));
+        assert!(!with_subs.contains(&"--write-auto-subs".to_owned()));
+        assert_eq!(with_subs[pos("--sub-langs") + 1], "all,-live_chat");
+        assert_eq!(with_subs[pos("--convert-subs") + 1], "vtt");
+        assert!(with_subs.contains(&"subtitle:/data/tmp/dl-1/subs/sub.%(ext)s".to_owned()));
+        // The URL stays last, after `--`.
+        assert_eq!(
+            &with_subs[with_subs.len() - 2..],
+            ["--", "https://x.example/v"]
+        );
 
         let probe = probe_args(
             "https://x.example/v",

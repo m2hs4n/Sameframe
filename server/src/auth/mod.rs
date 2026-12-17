@@ -23,11 +23,22 @@ pub fn validate_username(u: &str) -> Result<(), ApiError> {
     }
 }
 
-pub fn validate_password(p: &str) -> Result<(), ApiError> {
-    if (8..=200).contains(&p.chars().count()) {
+/// Longest password accepted, in characters.
+pub const PASSWORD_MAX_LENGTH: usize = 200;
+
+/// `min`–200 characters (`min` is `MATINEE_PASSWORD_MIN_LENGTH`); never empty.
+pub fn validate_password(p: &str, min: usize) -> Result<(), ApiError> {
+    let min = min.max(1);
+    if (min..=PASSWORD_MAX_LENGTH).contains(&p.chars().count()) {
         Ok(())
+    } else if min == 1 {
+        Err(ApiError::bad_request(format!(
+            "Passwords must be 1–{PASSWORD_MAX_LENGTH} characters."
+        )))
     } else {
-        Err(ApiError::bad_request("Passwords must be 8–200 characters."))
+        Err(ApiError::bad_request(format!(
+            "Passwords must be at least {min} characters (at most {PASSWORD_MAX_LENGTH})."
+        )))
     }
 }
 
@@ -64,8 +75,19 @@ mod tests {
         assert!(validate_username("ab").is_err());
         assert!(validate_username("has space").is_err());
         assert!(validate_username(&"x".repeat(33)).is_err());
-        assert!(validate_password("1234567").is_err());
-        assert!(validate_password("12345678").is_ok());
+        assert!(validate_password("1234", 1).is_ok());
+        assert!(validate_password("a", 1).is_ok());
+        assert!(validate_password("é", 1).is_ok());
+        assert!(validate_password("", 1).is_err());
+        assert!(validate_password("", 0).is_err());
+        assert!(validate_password(&"x".repeat(200), 1).is_ok());
+        assert!(validate_password(&"x".repeat(201), 1).is_err());
+        let e = validate_password("123456789", 10).unwrap_err();
+        assert!(e.message.contains("10"), "{}", e.message);
+        assert!(validate_password("1234567890", 10).is_ok());
+        // Characters, not bytes.
+        assert!(validate_password(&"ä".repeat(10), 10).is_ok());
+        assert!(validate_password(&"ä".repeat(9), 10).is_err());
         assert_eq!(validate_display_name("  Sam ").unwrap(), "Sam");
         assert!(validate_display_name("   ").is_err());
         assert_eq!(validate_color("#FFaa00").unwrap(), "#ffaa00");

@@ -360,6 +360,8 @@ failing.
 
 ## Security checklist
 
+- [ ] `MATINEE_PASSWORD_MIN_LENGTH` is raised (the default `1` accepts any password, which
+      is meant for private use among friends; login attempts are rate limited either way).
 - [ ] HTTPS in front of Matinee, with `MATINEE_PUBLIC_URL=https://…` set (enables
       `Secure` cookies and exact origin matching).
 - [ ] The container port is not reachable from the internet except through the proxy

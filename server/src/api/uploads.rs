@@ -345,9 +345,10 @@ async fn complete(
     let file = db::files::get(&state.db, &file_id)
         .await?
         .ok_or_else(ApiError::internal)?;
-    state.events.file(&file.to_api());
+    let api = file.api(&state.db).await?;
+    state.events.file(&api);
     process::enqueue(&state, file_id, Job::Ingest);
-    Ok(Json(json!({ "file": file.to_api() })))
+    Ok(Json(json!({ "file": api })))
 }
 
 async fn cancel(

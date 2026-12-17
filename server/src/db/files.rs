@@ -4,7 +4,7 @@ use serde::Serialize;
 use sqlx::{FromRow, SqlitePool};
 
 use super::folders::user_ref;
-use crate::room::protocol::UserRef;
+use crate::room::protocol::{Subtitle, UserRef};
 
 /// A file joined with its owner's display data.
 #[derive(Debug, Clone, FromRow)]
@@ -57,6 +57,7 @@ pub struct LibraryFile {
     pub owner: Option<UserRef>,
     pub source: String,
     pub source_url: Option<String>,
+    pub subtitles: Vec<Subtitle>,
     pub created_at: i64,
 }
 
@@ -70,7 +71,9 @@ impl FileRow {
             .map(|v| format!("/api/files/{}/thumb?v={v}", self.id))
     }
 
-    pub fn to_api(&self) -> LibraryFile {
+    /// The wire form with the given tracks. Use [`FileRow::api`] / [`api_many`], which
+    /// load them.
+    fn to_api_with(&self, subtitles: Vec<Subtitle>) -> LibraryFile {
         LibraryFile {
             id: self.id.clone(),
             folder_id: self.folder_id.clone(),
@@ -91,9 +94,26 @@ impl FileRow {
             owner: user_ref(&self.owner_id, &self.owner_name, &self.owner_color),
             source: self.source.clone(),
             source_url: self.source_url.clone(),
+            subtitles,
             created_at: self.created_at,
         }
     }
+
+    /// The `LibraryFile` wire form, with its subtitle tracks.
+    pub async fn api(&self, db: &SqlitePool) -> sqlx::Result<LibraryFile> {
+        let subtitles = super::subtitles::for_file(db, &self.id).await?;
+        Ok(self.to_api_with(subtitles))
+    }
+}
+
+/// Wire forms of many files; their tracks are loaded in one query (per 500 files).
+pub async fn api_many(db: &SqlitePool, rows: &[FileRow]) -> sqlx::Result<Vec<LibraryFile>> {
+    let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    let mut subs = super::subtitles::for_files(db, &ids).await?;
+    Ok(rows
+        .iter()
+        .map(|r| r.to_api_with(subs.remove(&r.id).unwrap_or_default()))
+        .collect())
 }
 
 const SELECT: &str = "SELECT f.*, u.display_name AS owner_name, u.avatar_color AS owner_color

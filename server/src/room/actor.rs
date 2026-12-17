@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::protocol::{
     CLOSE_GOING_AWAY, ClientFrame, ErrorCode, KickReason, Media, MediaSource, PermOverrides,
-    QueueMode, RoomSettings, RoomSettingsPatch, ServerMsg, UserRef,
+    QueueMode, RoomSettings, RoomSettingsPatch, ServerMsg, Subtitle, UserRef,
 };
 use super::registry::{LiveInfo, NowPlaying, Registry};
 use super::state::{
@@ -131,6 +131,11 @@ pub enum ActorMsg {
         settings: Option<RoomSettingsPatch>,
     },
     UserUpdated(UserBrief),
+    /// A library file's subtitle tracks changed.
+    FileSubtitles {
+        file_id: String,
+        subtitles: Vec<Subtitle>,
+    },
     EndSessions {
         user_id: String,
         filter: SessionFilter,
@@ -391,6 +396,10 @@ impl Actor {
                 let fx = self.state.user_updated(user);
                 self.apply(now, fx);
             }
+            ActorMsg::FileSubtitles { file_id, subtitles } => {
+                let fx = self.state.file_subtitles_changed(&file_id, &subtitles);
+                self.apply(now, fx);
+            }
             ActorMsg::EndSessions {
                 user_id,
                 filter,
@@ -614,6 +623,7 @@ async fn resolve_media(
                 duration: m.duration,
                 added_by,
                 added_at,
+                subtitles: Vec::new(),
             })
         }
         MediaRequest::File(file_id) => {
@@ -637,6 +647,7 @@ async fn resolve_media(
                 duration: file.duration,
                 added_by,
                 added_at,
+                subtitles: file.subtitles,
             })
         }
     }
@@ -711,6 +722,7 @@ mod tests {
                 avatar_color: "#ffffff".into(),
             },
             added_at: 1,
+            subtitles: Vec::new(),
         }
     }
 

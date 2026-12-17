@@ -10,6 +10,9 @@ use crate::ice::IceConfig;
 /// `MATINEE_CALL_MAX` bounds: a mesh call needs two people and grows quadratically.
 pub const CALL_MAX_RANGE: (u64, u64) = (2, 16);
 
+/// `MATINEE_PASSWORD_MIN_LENGTH` bounds (characters). The maximum password length is fixed.
+pub const PASSWORD_MIN_RANGE: (u64, u64) = (1, 64);
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub bind: SocketAddr,
@@ -19,6 +22,9 @@ pub struct Config {
     pub public_origin: Option<String>,
     pub admin_username: String,
     pub admin_password: Option<String>,
+    /// `MATINEE_PASSWORD_MIN_LENGTH`: shortest password accepted, in characters (1–64,
+    /// default 1: any non-empty password).
+    pub password_min_length: usize,
     pub session_days: i64,
     pub max_upload_mb: u64,
     pub max_download_mb: u64,
@@ -75,6 +81,16 @@ impl Config {
             Some(u) => Some(parse_origin(&u)?),
             None => None,
         };
+        let (pw_lo, pw_hi) = PASSWORD_MIN_RANGE;
+        let password_min_length = match var("MATINEE_PASSWORD_MIN_LENGTH") {
+            None => pw_lo,
+            Some(v) => match v.parse::<u64>() {
+                Ok(n) if (pw_lo..=pw_hi).contains(&n) => n,
+                _ => bail!(
+                    "MATINEE_PASSWORD_MIN_LENGTH must be a number from {pw_lo} to {pw_hi}, got {v:?}"
+                ),
+            },
+        } as usize;
         let session_days = parse_num("MATINEE_SESSION_DAYS", 30)?.clamp(1, 3650) as i64;
         let (call_min, call_max) = CALL_MAX_RANGE;
         let call_max = parse_num("MATINEE_CALL_MAX", 8)?.clamp(call_min, call_max) as usize;
@@ -97,6 +113,7 @@ impl Config {
             public_origin,
             admin_username: var("MATINEE_ADMIN_USERNAME").unwrap_or_else(|| "admin".into()),
             admin_password: get("MATINEE_ADMIN_PASSWORD").filter(|p| !p.is_empty()),
+            password_min_length,
             session_days,
             max_upload_mb: parse_num("MATINEE_MAX_UPLOAD_MB", 20480)?,
             max_download_mb: parse_num("MATINEE_MAX_DOWNLOAD_MB", 20480)?,
@@ -243,6 +260,26 @@ mod tests {
         )])
         .unwrap();
         assert_eq!(c.ice.servers[0].credential.as_deref(), Some("p"));
+    }
+
+    #[test]
+    fn password_min_length() {
+        assert_eq!(cfg(&[]).unwrap().password_min_length, 1);
+        let c = cfg(&[("MATINEE_PASSWORD_MIN_LENGTH", " 10 ")]).unwrap();
+        assert_eq!(c.password_min_length, 10);
+        assert_eq!(
+            cfg(&[("MATINEE_PASSWORD_MIN_LENGTH", "64")])
+                .unwrap()
+                .password_min_length,
+            64
+        );
+        for bad in ["0", "65", "-1", "eight", "1.5"] {
+            let e = cfg(&[("MATINEE_PASSWORD_MIN_LENGTH", bad)]).unwrap_err();
+            assert!(
+                format!("{e:#}").contains("MATINEE_PASSWORD_MIN_LENGTH"),
+                "{bad}: {e:#}"
+            );
+        }
     }
 
     #[test]

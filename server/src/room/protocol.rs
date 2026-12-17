@@ -47,6 +47,24 @@ pub struct Media {
     pub duration: Option<f64>,
     pub added_by: UserRef,
     pub added_at: i64,
+    /// `source: "file"`: the library file's subtitle tracks; otherwise empty. Absent in
+    /// snapshots written before subtitles existed.
+    #[serde(default)]
+    pub subtitles: Vec<Subtitle>,
+}
+
+/// `Subtitle` — one WebVTT track of a library file (PROTOCOL §1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Subtitle {
+    pub id: String,
+    pub file_id: String,
+    pub label: String,
+    pub language: Option<String>,
+    pub origin: String,
+    /// `/api/subtitles/{id}.vtt?v=…`
+    pub url: String,
+    pub created_at: i64,
 }
 
 /// Authoritative playback state. `position` is valid at server time `at` (epoch ms).

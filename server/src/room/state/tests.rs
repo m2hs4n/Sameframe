@@ -36,6 +36,7 @@ fn media(id: &str, duration: Option<f64>) -> Media {
         duration,
         added_by: user("owner", false).to_ref(),
         added_at: T0,
+        subtitles: Vec::new(),
     }
 }
 
@@ -2580,4 +2581,58 @@ fn meta_title_drops_invisible_format_characters() {
         r.playback().media.as_ref().unwrap().title,
         YOUTUBE_PLACEHOLDER_TITLE
     );
+}
+
+#[test]
+fn file_subtitle_changes_update_current_and_queued_media() {
+    let mut r = room();
+    let file = |id: &str| Media {
+        source: MediaSource::File,
+        ref_: Some("f1".into()),
+        url: "/api/files/f1/stream".into(),
+        ..media(id, Some(60.0))
+    };
+    start(&mut r, T0, file("cur"));
+    r.queue_resolved(T0, OWNER, None, QueueMode::Last, Ok(file("q1")));
+    r.queue_resolved(T0, OWNER, None, QueueMode::Last, Ok(media("other", None)));
+    let seq = r.playback().seq;
+    let track = Subtitle {
+        id: "s1".into(),
+        file_id: "f1".into(),
+        label: "Persian".into(),
+        language: Some("fa".into()),
+        origin: "upload".into(),
+        url: "/api/subtitles/s1.vtt?v=1".into(),
+        created_at: T0,
+    };
+
+    // Another file: nothing happens.
+    assert!(
+        r.file_subtitles_changed("f2", std::slice::from_ref(&track))
+            .is_empty()
+    );
+
+    let fx = r.file_subtitles_changed("f1", std::slice::from_ref(&track));
+    let pb = playbacks(&fx);
+    assert_eq!(pb.len(), 1);
+    assert_eq!(pb[0].2, PlaybackCause::Media);
+    assert_eq!(
+        pb[0].0.media.as_ref().unwrap().subtitles,
+        std::slice::from_ref(&track)
+    );
+    assert!(r.playback().seq > seq);
+    assert!(has_queue_msg(&fx) && has_persist_queue(&fx));
+    assert_eq!(r.queue()[0].subtitles, std::slice::from_ref(&track));
+    assert!(r.queue()[1].subtitles.is_empty());
+
+    // Same list again: no broadcast.
+    assert!(
+        r.file_subtitles_changed("f1", std::slice::from_ref(&track))
+            .is_empty()
+    );
+    // Removal.
+    let fx = r.file_subtitles_changed("f1", &[]);
+    assert_eq!(playbacks(&fx).len(), 1);
+    assert!(r.playback().media.as_ref().unwrap().subtitles.is_empty());
+    assert!(r.queue()[0].subtitles.is_empty());
 }

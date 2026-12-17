@@ -589,7 +589,9 @@ viewer chooses a track (or none) for themself; the choice is never synchronised.
   then statistical detection (`chardetng` + `encoding_rs`); the uploader can override the
   detected encoding when the preview looks wrong.
 - **Conversion** uses ffmpeg with the same hardening as media ingest (file protocol only,
-  demuxer whitelist, time and size limits). ASS styling is dropped; timing and text stay.
+  only the `srt`, `webvtt` and `ass` demuxers with the format forced from the extension,
+  time and size limits), followed by Matinee's own validation that keeps nothing but cue
+  timing and text. ASS styling is dropped.
 - **Playback**: HTML5 sources only (YouTube has its own). Tracks are `<track>` elements
   fed from `/api/subtitles/:id.vtt`, access checked like the film's stream. The viewer's
   language preference is remembered and applied to the next film automatically.

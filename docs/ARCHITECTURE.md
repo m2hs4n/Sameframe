@@ -220,14 +220,32 @@ element* is what makes or breaks this kind of app. Rules:
   comes from those controls, keyboard shortcuts, and Media Session handlers — never from
   raw `<video>` events. A tab going to the background or a phone locking therefore never
   pauses the room.
-- **YouTube** is driven the same way. The embed runs without its own controls and under a
-  transparent shield, so the iframe never receives pointer input; Matinee's control bar,
-  shortcuts and Media Session are the only sources of intent for every kind of media. (An
-  earlier design kept YouTube's native controls and guessed intent from player state
-  changes; in practice the sync engine and that guesswork raced each other — a click on
-  pause was immediately undone — so it was removed.) The price: YouTube's own quality and
-  caption menus are not reachable; quality is YouTube's automatic choice per viewer.
-- **A click on the picture is not a command.** It only reveals the controls. Play/pause is
+- **YouTube** has two modes, chosen per viewer and remembered in the browser
+  (`matinee.youtube.mode`); switching re-creates that viewer's embed only.
+  - **YouTube's own player** (default). Native controls, so every viewer has YouTube's
+    quality, subtitle, audio-track and speed menus. Intent is read from the player, by one
+    *arbiter* that sits between the embed and the sync engine and is the only thing that
+    talks to either:
+    - It records everything Matinee itself asks of the player (play, pause, seek, rate)
+      as *expected* transitions. A state change that matches an expectation is ours.
+    - An unexpected `PAUSED` opens a short decision window (≈ 350 ms) during which **the
+      sync engine may not touch this player** — the earlier design lacked exactly this and
+      the engine undid a user's pause before it was recognised. If the player comes back
+      playing at a position more than 1 s away, it was a drag on the seek bar → *seek*;
+      if it is still paused, → *pause*.
+    - An unexpected `PLAYING` while the room is paused → *play*; an unexpected jump of
+      more than 1 s in the reported position → *seek*; an unexpected rate change → *rate*.
+    - With `control`, the intent is sent as a normal command and applied optimistically,
+      so the engine's target already agrees with the player. Without `control`, the player
+      is put back to the room state and a quiet notice explains why.
+    - Never intent: buffering, the first seconds after load, anything while a seek of
+      ours is pending, `ENDED`, ads, and a hidden tab's own throttling.
+  - **Matinee controls**. The embed runs without controls under a transparent shield;
+    only Matinee's control bar issues commands. For viewers who do not want a click on the
+    picture to pause the room, and for keyboard-only use. Quality is YouTube's automatic
+    choice; captions are available through Matinee's own button.
+- **A click on the picture is not a command** (HTML5 media, and YouTube in *Matinee
+  controls* mode; YouTube's own player decides what a click does). It only reveals the controls. Play/pause is
   the button, `Space`/`k`, or the large centre button shown while paused — an accidental
   click must not pause a whole room.
 - **Unconfirmed optimism**: an optimistic local change that no broadcast or error confirms
@@ -485,6 +503,7 @@ the Docker image's values; the bare binary defaults to `./data` and `./public`.
 | `MATINEE_PUBLIC_URL` | *(unset)* | e.g. `https://watch.example.com`; enables `Secure` cookies and strict origin checks |
 | `MATINEE_ADMIN_USERNAME` | `admin` | first-run admin |
 | `MATINEE_ADMIN_PASSWORD` | *(generated)* | first-run admin password |
+| `MATINEE_PASSWORD_MIN_LENGTH` | `1` | shortest password accepted (1–64); raise it on public installs |
 | `MATINEE_SESSION_DAYS` | `30` | session lifetime |
 | `MATINEE_MAX_UPLOAD_MB` | `20480` | per-file upload cap |
 | `MATINEE_MAX_DOWNLOAD_MB` | `20480` | per-download cap |
@@ -550,6 +569,33 @@ they watch.
   live in `localStorage` (`matinee.call`); nothing about calls is stored on the server.
 - **Browsers** only expose camera and microphone to secure origins: calls need HTTPS (or
   `localhost`). On plain-http LAN addresses the UI explains this instead of failing.
+
+## 16. Subtitles
+
+Every library file can carry subtitle tracks. They are stored with the film, and each
+viewer chooses a track (or none) for themself; the choice is never synchronised.
+
+- **Sources**: (1) text subtitle streams inside an uploaded or downloaded file (SubRip,
+  ASS/SSA, `mov_text`, WebVTT) are extracted during ingest; bitmap formats (PGS, VobSub)
+  cannot be shown by browsers and are skipped; (2) subtitle files uploaded later
+  (`.srt`, `.vtt`, `.ass`, `.ssa`, up to 5 MB) by the file's owner, anyone with
+  `canManageLibrary`, or an admin; (3) for server-side downloads, subtitles the site
+  offers are fetched with the video when the download is created with that option.
+- **Storage**: every track is converted once to WebVTT (UTF-8) and stored next to the
+  media blobs; the database keeps label, language and origin. At most 32 tracks per file.
+  Deleting the file deletes its tracks.
+- **Text encoding**: subtitle files in the wild are often not UTF-8 (Windows-1256 for
+  Persian and Arabic, Windows-1252, GBK …). Uploads are decoded by BOM, then strict UTF-8,
+  then statistical detection (`chardetng` + `encoding_rs`); the uploader can override the
+  detected encoding when the preview looks wrong.
+- **Conversion** uses ffmpeg with the same hardening as media ingest (file protocol only,
+  demuxer whitelist, time and size limits). ASS styling is dropped; timing and text stay.
+- **Playback**: HTML5 sources only (YouTube has its own). Tracks are `<track>` elements
+  fed from `/api/subtitles/:id.vtt`, access checked like the film's stream. The viewer's
+  language preference is remembered and applied to the next film automatically.
+- **Per-viewer extras** (browser only, nothing stored on the server): text size, a timing
+  offset of ±10 s for badly timed files, and "Open a subtitle file from this device" for
+  any HTML5 source, including direct links.
 
 ## 14. Testing strategy
 

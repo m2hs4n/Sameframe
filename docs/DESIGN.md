@@ -434,3 +434,56 @@ and next to the chat field. A reaction floats up over the right side of the pict
 
 Take the freedom to improve any room interaction that feels clumsy once it is real, as
 long as the principles in §1 hold; explain such changes in the hand-over.
+
+---
+
+## 9. Revision 3
+
+Overrides earlier sections where they differ.
+
+### 9.1 YouTube: two players, the viewer chooses
+
+- **YouTube's own player is the default.** The embed shows YouTube's controls; Matinee's
+  overlay bar, centre button and shield are not rendered. Viewers get YouTube's quality,
+  subtitles, audio track and speed menus.
+- A slim **player strip** sits directly under the picture for YouTube in this mode (it is
+  part of the "Now playing" row on desktop): sync status, reactions button, Matinee's
+  fullscreen (keeps call bubbles and reactions visible; YouTube's own fullscreen button
+  also works but shows the bare video), and the mode switch.
+- **Mode switch**: a small menu button labelled with the current mode — "YouTube controls"
+  / "Matinee controls" — with one line of explanation each ("Quality and subtitles from
+  YouTube. A click on the video pauses for everyone." / "Matinee's bar. Clicks on the
+  video do nothing."). The choice is per viewer and remembered.
+- Without `control`: YouTube's controls stay visible (quality and subtitles must remain
+  usable), but play, pause and seek are put back at once and a quiet notice appears, at
+  most once every few seconds: "Only people with control can play, pause or seek."
+- Keyboard shortcuts keep working whenever focus is outside the YouTube frame.
+
+### 9.2 Subtitles
+
+- **CC button** in the control bar for HTML5 sources (hidden for audio). It opens a menu
+  (bottom sheet on phones):
+  - "Off", then the film's tracks ("English", "فارسی", …; language name in its own
+    language, origin as a small hint when two labels collide). The current one is checked.
+  - "Open a file from this device…" — for this viewer only, not saved.
+  - "Add to this film…" when the viewer may edit the file — saved for everyone.
+  - "Options": text size (S / M / L / XL), background (none / dim / solid), timing offset
+    (−10 s … +10 s in 0.1 s steps, with "reset").
+- `c` toggles subtitles on/off (last used track). The button shows a filled state when a
+  track is on. The remembered language is applied silently to the next film.
+- Subtitles are drawn by Matinee (not the browser's default cue box): bottom-centred above
+  the control bar, moving up while the bar is visible, `dir="auto"` per line so Persian,
+  Arabic and Hebrew read correctly, at most ~80 % of the picture width, readable shadow.
+- **Library**: the file's detail panel gets a "Subtitles" section: list (label, language,
+  origin, delete, rename), "Add subtitle file" (multi-select and drag-and-drop; language
+  guessed from the file name, e.g. `Film.fa.srt`), and after an upload a short preview of
+  the first lines with an "Encoding" picker when the text looks wrong (common choices
+  first: UTF-8, Windows-1256 Arabic/Persian, Windows-1252, Windows-1251, GBK, Shift_JIS,
+  EUC-KR). A file row shows a small "CC" badge with the track count.
+- New download dialog: checkbox "Also fetch subtitles" (on by default).
+
+### 9.3 Passwords
+
+Password fields accept whatever the server's minimum allows (default: anything non-empty).
+Below 8 characters the field shows a neutral hint, never an error: "Short passwords are
+easy to guess." No strength meter, no composition rules.

@@ -77,6 +77,7 @@ type Media = {
   duration: number | null;      // seconds if known
   addedBy: UserRef;
   addedAt: number;
+  subtitles: Subtitle[];        // source "file": the file's tracks; otherwise []
 };
 
 type Playback = {
@@ -141,6 +142,17 @@ type LibraryFile = {
   owner: UserRef | null;
   source: "upload" | "download";
   sourceUrl: string | null;
+  subtitles: Subtitle[];        // ready tracks, ordered by language then label
+  createdAt: number;
+};
+
+type Subtitle = {
+  id: string;
+  fileId: string;
+  label: string;                // 1–80 chars, e.g. "English", "فارسی (SDH)"
+  language: string | null;      // BCP 47 tag ("en", "fa", "pt-BR") or null if unknown
+  origin: "embedded" | "upload" | "download";
+  url: string;                  // "/api/subtitles/{id}.vtt?v=…"
   createdAt: number;
 };
 
@@ -175,6 +187,7 @@ type DownloadJob = {
 | Method | Path | Result |
 |---|---|---|
 | GET | `/health` | `{ "status": "ok", "version": "x.y.z" }` |
+| GET | `/meta` | `{ version, passwordMinLength: number }` — public, no session needed |
 
 ### 2.2 Auth
 
@@ -189,7 +202,8 @@ type DownloadJob = {
 | POST | `/auth/register` | `{ code, username, password, displayName? }` | `{ user: User }` + cookie (public; needs a valid invite) |
 
 Validation: `username` 3–32 chars `[a-zA-Z0-9_.-]`, unique case-insensitively; `password`
-8–200 chars; `displayName` 1–40 chars (defaults to username); `avatarColor` `#rrggbb`.
+`MATINEE_PASSWORD_MIN_LENGTH`–200 chars (default minimum 1: any non-empty password; the
+same rule applies everywhere a password is set, including `MATINEE_ADMIN_PASSWORD`); `displayName` 1–40 chars (defaults to username); `avatarColor` `#rrggbb`.
 
 ### 2.3 Admin (role `admin` only → `403` otherwise)
 
@@ -259,6 +273,26 @@ Non-http(s) → `400`.
 | GET | `/files/:id/download` | – | same bytes with `Content-Disposition: attachment` |
 
 Names: 1–200 chars, no `/`, `\`, or control characters.
+
+#### Subtitles
+
+| Method | Path | Body / query | Result |
+|---|---|---|---|
+| GET | `/files/:id/subtitles` | – | `{ subtitles: Subtitle[] }` |
+| POST | `/files/:id/subtitles` | raw file bytes; `?filename=` (required, decides the format), `?label=`, `?language=`, `?encoding=` (optional override, an Encoding Standard label such as `windows-1256`) | `{ subtitle, detectedEncoding, preview: string[] }` `201` (`preview`: the first 5 cue texts). Owner, `canManageLibrary`, admin. |
+| PATCH | `/subtitles/:id` | `{ label?, language? }` | `{ subtitle }`. Same rights. |
+| PUT | `/subtitles/:id/encoding` | `{ encoding }` | `{ subtitle, preview }` — re-decodes the kept original with another encoding (uploads only). Same rights. |
+| DELETE | `/subtitles/:id` | – | `204`. Same rights. |
+| GET | `/subtitles/:id.vtt` | – | `text/vtt; charset=utf-8`, cacheable (`?v=` changes when the content does). Any signed-in user, like `/files/:id/stream`. |
+
+Rules: accepted extensions `.srt`, `.vtt`, `.ass`, `.ssa`; body ≤ 5 MB (`413`); a file that
+yields no cues → `422`; more than 32 tracks on one file → `409`; unknown `encoding` label →
+`400`. Default `label` is the language's name when a language is known, else the file name
+without extension. A change to a file's tracks emits the library event for that file and,
+for rooms where that file is the current media or queued, a `playback` / `queue` broadcast
+carrying the updated `Media.subtitles`. Subtitle choice is client-side only: there is no
+WebSocket message for it. `POST /downloads` accepts `subtitles?: boolean` (default `true`):
+fetch the subtitles the site offers (not auto-generated ones) with the video.
 
 ### 2.7 Uploads (resumable)
 

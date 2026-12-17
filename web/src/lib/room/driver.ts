@@ -73,6 +73,15 @@ export class SyncDriver {
 		this.#offs = [];
 	}
 
+	/**
+	 * Check the player's offset on its next steady tick and correct it with one seek if it is
+	 * off (after a refused or deduplicated intent from YouTube's own controls).
+	 */
+	recheck() {
+		this.#memory = { ...this.#memory, startCheck: true };
+		this.kick();
+	}
+
 	/** New media: forget seek history. */
 	resetMemory() {
 		this.#memory = this.#fresh();
@@ -134,6 +143,8 @@ export class SyncDriver {
 
 	#tick() {
 		if (this.#stopped) return;
+		// YouTube's arbiter is deciding what the viewer did: don't race it (it kicks when done).
+		if (this.#o.adapter.held?.()) return;
 		const d = this.#decide();
 		// Autoplay blocked: the element stays paused until the viewer taps "Join playback".
 		// Don't hard-seek it every tick meanwhile; userActivate() seeks once.

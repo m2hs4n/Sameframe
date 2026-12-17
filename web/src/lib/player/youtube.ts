@@ -1,18 +1,23 @@
 /**
- * YouTube adapter (IFrame Player API). The embed runs WITHOUT its own controls under a
- * transparent shield (Player.svelte), so it never receives pointer or keyboard input: like the
- * HTML5 adapter it is a plain player driven by the sync engine, and user intent only ever comes
- * from Matinee's control bar, shortcuts and Media Session (ARCHITECTURE §5.4). The API script is
- * loaded lazily, once, the first time a room plays a YouTube video.
+ * YouTube adapter (IFrame Player API), in one of two modes chosen per viewer (ARCHITECTURE §5.4):
+ *
+ * - `native` — YouTube's own controls (quality, subtitles, speed menus). Every command to the
+ *   player and every reading of user intent goes through the arbiter (`arbiter.ts`).
+ * - `matinee` — no YouTube controls, under a transparent shield (Player.svelte): a plain player
+ *   driven by the sync engine; intent only comes from Matinee's control bar, shortcuts and Media
+ *   Session. The arbiter only relays commands.
+ *
+ * The API script is loaded lazily, once, the first time a room plays a YouTube video.
  */
 import type { Media } from '../api/types';
 import { HARD_THRESHOLD_YOUTUBE, type PlayerSnapshot, type SyncCapabilities } from '../room/sync';
-import { localNow } from '../room/clock';
 import { Emitter, type PlayResult, type PlayerAdapter, type PlayerError } from './adapter';
+import { YouTubeArbiter, type YTState, type YouTubeIntent } from './arbiter';
+import type { YouTubeMode } from './youtube-mode.svelte';
 
 /* ---- Minimal typings for the parts of the IFrame API we use. ---------------------------- */
 
-type YTPlayerState = -1 | 0 | 1 | 2 | 3 | 5;
+type YTPlayerState = YTState;
 
 export type YTCaptionTrack = { languageCode: string; displayName?: string; kind?: string };
 
@@ -101,17 +106,14 @@ const S = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 
 /** How often the adapter looks for state the IFrame API reports without an event. */
 const POLL_MS = 500;
 /**
- * After `seekTo` the API keeps reporting the old time until the embed has loaded the new
- * position (seconds while paused). Until then the snapshot reports the seek target as `seeking`,
- * so the sync engine neither re-seeks every tick (which keeps the embed from ever loading) nor
- * mistakes the stale time for drift.
+ * With YouTube's own controls the arbiter samples faster: a seek while paused reports no state
+ * change at all, only the time moves.
  */
-const SEEK_SETTLE_MS = 8000;
-const SEEK_LANDED = 0.5;
+const POLL_NATIVE_MS = 100;
 
 /**
- * Player parameters: no YouTube UI at all (Matinee draws the controls), no keyboard handling,
- * no fullscreen button, no annotations, related videos from the same channel only.
+ * Player parameters for `matinee` mode: no YouTube UI at all (Matinee draws the controls), no
+ * keyboard handling, no fullscreen button, no annotations, related videos from the same channel.
  */
 export const PLAYER_VARS = {
 	controls: 0,
@@ -125,6 +127,22 @@ export const PLAYER_VARS = {
 	enablejsapi: 1
 } as const;
 
+/** `native` mode: YouTube's own controls, keys and fullscreen button. */
+export const NATIVE_PLAYER_VARS = {
+	...PLAYER_VARS,
+	controls: 1,
+	disablekb: 0,
+	fs: 1
+} as const;
+
+export type YouTubeAdapterOptions = {
+	mode?: YouTubeMode;
+	/** The room's (optimistic) play state, for reading intent. */
+	roomPlaying?: () => boolean;
+	/** Sends a user action read from YouTube's controls; false when not allowed. */
+	onIntent?: (intent: YouTubeIntent) => boolean;
+};
+
 export class YouTubeAdapter implements PlayerAdapter {
 	readonly kind = 'youtube' as const;
 	readonly capabilities: SyncCapabilities = {
@@ -132,14 +150,14 @@ export class YouTubeAdapter implements PlayerAdapter {
 		hardThreshold: HARD_THRESHOLD_YOUTUBE
 	};
 
+	readonly mode: YouTubeMode;
 	#host: HTMLElement;
 	#player: YTPlayer | null = null;
+	#arbiter: YouTubeArbiter;
 	#ready = false;
 	#events = new Emitter();
 	#poll: ReturnType<typeof setInterval> | null = null;
 	#destroyed = false;
-	/** What we last asked for (YouTube reports BUFFERING both while playing and seeking paused). */
-	#wantPlaying = false;
 	#lastState: YTPlayerState = S.UNSTARTED;
 	#duration: number | null = null;
 	#volume = 1;
@@ -149,20 +167,26 @@ export class YouTubeAdapter implements PlayerAdapter {
 	/** The viewer's captions choice (local, survives video changes). */
 	#captionsOn = false;
 	#captionTracks: YTCaptionTrack[] = [];
-	#pendingSeek: { to: number; at: number } | null = null;
 	/** The video currently loaded (cued) — the player's video data may still describe the last one. */
 	#videoId: string | null = null;
 
-	constructor(host: HTMLElement) {
+	constructor(host: HTMLElement, o: YouTubeAdapterOptions = {}) {
 		this.#host = host;
+		this.mode = o.mode ?? 'matinee';
+		this.#arbiter = new YouTubeArbiter({
+			detect: this.mode === 'native',
+			roomPlaying: o.roomPlaying ?? (() => false),
+			onIntent: o.onIntent,
+			onRelease: () => this.#events.emit('change'),
+			hidden: () => typeof document !== 'undefined' && document.hidden
+		});
 	}
 
 	async load(media: Media): Promise<void> {
 		this.#duration = null;
-		this.#wantPlaying = false;
 		this.#failed = false;
 		this.#captionTracks = [];
-		this.#pendingSeek = null;
+		this.#arbiter.reset();
 		const videoId = media.ref ?? parseYouTubeId(media.url);
 		this.#videoId = videoId;
 		if (!videoId) {
@@ -188,11 +212,15 @@ export class YouTubeAdapter implements PlayerAdapter {
 			videoId,
 			width: '100%',
 			height: '100%',
-			playerVars: { ...PLAYER_VARS, origin: location.origin },
+			playerVars: {
+				...(this.mode === 'native' ? NATIVE_PLAYER_VARS : PLAYER_VARS),
+				origin: location.origin
+			},
 			events: {
 				onReady: () => {
 					if (this.#destroyed) return;
 					this.#ready = true;
+					this.#arbiter.attach(this.#player);
 					this.#lockIframe();
 					this.#applyVolume();
 					this.#startPolling();
@@ -201,6 +229,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 				},
 				onStateChange: (e) => {
 					this.#lastState = e.data;
+					this.#arbiter.sample();
 					if (e.data === S.ENDED) this.#events.emit('ended');
 					if (e.data === S.PLAYING) {
 						this.#checkDuration();
@@ -213,7 +242,10 @@ export class YouTubeAdapter implements PlayerAdapter {
 					this.#failed = true;
 					this.#events.emit('error', mapYouTubeError(e.data));
 				},
-				onPlaybackRateChange: () => this.#events.emit('change'),
+				onPlaybackRateChange: () => {
+					this.#arbiter.sample();
+					this.#events.emit('change');
+				},
 				// The captions module loads (or unloads) per video.
 				onApiChange: () => this.#refreshCaptions()
 			}
@@ -224,13 +256,12 @@ export class YouTubeAdapter implements PlayerAdapter {
 	play(): Promise<PlayResult> {
 		const p = this.#player;
 		if (!p || !this.#ready || this.#failed) return Promise.resolve('failed');
-		this.#wantPlaying = true;
-		p.playVideo();
+		if (!this.#arbiter.play()) return Promise.resolve('failed');
 		// The IFrame API has no promise; an autoplay refusal leaves the player paused.
 		return new Promise((resolve) => {
 			const started = Date.now();
 			const check = () => {
-				if (this.#destroyed || !this.#wantPlaying || this.#failed) return resolve('failed');
+				if (this.#destroyed || !this.#arbiter.wantPlaying || this.#failed) return resolve('failed');
 				const s = p.getPlayerState();
 				if (s === S.PLAYING) return resolve('ok');
 				if (Date.now() - started > 2500) {
@@ -247,41 +278,29 @@ export class YouTubeAdapter implements PlayerAdapter {
 	}
 
 	pause() {
-		this.#wantPlaying = false;
-		const p = this.#player;
-		if (!p || !this.#ready) return;
-		const s = p.getPlayerState();
-		if (s === S.PAUSED || s === S.CUED || s === S.UNSTARTED || s === S.ENDED) return;
-		p.pauseVideo();
+		if (!this.#player || !this.#ready) return;
+		this.#arbiter.pause();
 	}
 
+	/**
+	 * After `seekTo` the API keeps reporting the old time until the embed has loaded the new
+	 * position. Until then the snapshot reports the seek target as `seeking` (arbiter
+	 * `pendingSeek`), so the sync engine neither re-seeks every tick (which keeps the embed from
+	 * ever loading) nor mistakes the stale time for drift.
+	 */
 	seek(seconds: number) {
 		if (!this.#player || !this.#ready) return;
-		const to = Math.max(0, seconds);
-		const pending = this.#seekInFlight();
-		// The same seek again (the engine re-checking before the embed caught up): let it land.
-		if (pending && Math.abs(pending.to - to) < 0.3) return;
-		this.#pendingSeek = { to, at: localNow() };
-		this.#player.seekTo(to, true);
-	}
-
-	/** The last seek, while the API still reports a time away from it. */
-	#seekInFlight(): { to: number; at: number } | null {
-		const ps = this.#pendingSeek;
-		if (!ps) return null;
-		const t = this.#player?.getCurrentTime() ?? 0;
-		if (Math.abs(t - ps.to) <= SEEK_LANDED || localNow() - ps.at > SEEK_SETTLE_MS) {
-			this.#pendingSeek = null;
-			return null;
-		}
-		return ps;
+		this.#arbiter.seek(seconds);
 	}
 
 	setRate(rate: number) {
-		const p = this.#player;
-		if (!p || !this.#ready) return;
-		const nearest = nearestRate(this.rates() ?? [1], rate);
-		if (p.getPlaybackRate() !== nearest) p.setPlaybackRate(nearest);
+		if (!this.#player || !this.#ready) return;
+		this.#arbiter.setRate(nearestRate(this.rates() ?? [1], rate));
+	}
+
+	/** The engine must leave the player alone right now (the arbiter is deciding). */
+	held(): boolean {
+		return !!this.#player && this.#ready && this.#arbiter.held();
 	}
 
 	setVolume(volume: number) {
@@ -320,12 +339,13 @@ export class YouTubeAdapter implements PlayerAdapter {
 		}
 		const s = p.getPlayerState();
 		const d = this.live() ? 0 : p.getDuration();
-		const seeking = this.#seekInFlight();
+		const seeking = this.#arbiter.pendingSeek();
+		const want = this.#arbiter.wantPlaying;
 		return {
 			ready: true,
 			currentTime: seeking ? seeking.to : p.getCurrentTime() || 0,
-			paused: !(s === S.PLAYING || (s === S.BUFFERING && this.#wantPlaying)),
-			buffering: s === S.BUFFERING && this.#wantPlaying,
+			paused: !(s === S.PLAYING || (s === S.BUFFERING && want)),
+			buffering: s === S.BUFFERING && want,
 			seeking: !!seeking,
 			ended: s === S.ENDED,
 			duration: d > 0 && Number.isFinite(d) ? d : null,
@@ -371,11 +391,14 @@ export class YouTubeAdapter implements PlayerAdapter {
 		return r && r.length ? [...r].sort((a, b) => a - b) : null;
 	}
 
+	/** Matinee's captions toggle (`matinee` mode; YouTube's own menu has them in `native`). */
 	captions(): { on: boolean } | null {
+		if (this.mode === 'native') return null;
 		return this.#captionTracks.length ? { on: this.#captionsOn } : null;
 	}
 
 	setCaptions(on: boolean) {
+		if (this.mode === 'native') return;
 		this.#captionsOn = on;
 		this.#applyCaptions();
 		this.#events.emit('change');
@@ -386,6 +409,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 	destroy() {
 		this.#destroyed = true;
 		if (this.#poll) clearInterval(this.#poll);
+		this.#arbiter.destroy();
 		this.#events.clear();
 		try {
 			this.#player?.destroy();
@@ -396,7 +420,10 @@ export class YouTubeAdapter implements PlayerAdapter {
 		this.#host.replaceChildren();
 	}
 
-	/** Keeps the iframe out of the tab order (the shield already keeps the pointer out). */
+	/**
+	 * `matinee` mode: keeps the iframe out of the tab order (the shield already keeps the pointer
+	 * out). `native` mode: the frame is a normal, focusable part of the page.
+	 */
 	#lockIframe() {
 		let f: HTMLIFrameElement | null = null;
 		try {
@@ -406,9 +433,10 @@ export class YouTubeAdapter implements PlayerAdapter {
 		}
 		f ??= this.#host.querySelector('iframe');
 		if (!f) return;
+		f.title = 'YouTube video';
+		if (this.mode === 'native') return;
 		f.tabIndex = -1;
 		f.setAttribute('aria-hidden', 'true');
-		f.title = 'YouTube video';
 	}
 
 	#applyVolume() {
@@ -427,7 +455,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 	 */
 	#refreshCaptions() {
 		const p = this.#player;
-		if (!p || !this.#ready) return;
+		if (!p || !this.#ready || this.mode === 'native') return;
 		let loaded = false;
 		let tracks: YTCaptionTrack[] = [];
 		try {
@@ -476,16 +504,20 @@ export class YouTubeAdapter implements PlayerAdapter {
 
 	#startPolling() {
 		if (this.#poll) clearInterval(this.#poll);
-		this.#poll = setInterval(() => {
-			const p = this.#player;
-			if (!p || !this.#ready) return;
-			const s = p.getPlayerState();
-			if (s !== this.#lastState) {
-				this.#lastState = s;
-				this.#events.emit('change');
-			}
-			if (this.#duration == null) this.#checkDuration();
-		}, POLL_MS);
+		this.#poll = setInterval(
+			() => {
+				const p = this.#player;
+				if (!p || !this.#ready) return;
+				if (this.mode === 'native') this.#arbiter.sample();
+				const s = p.getPlayerState();
+				if (s !== this.#lastState) {
+					this.#lastState = s;
+					this.#events.emit('change');
+				}
+				if (this.#duration == null) this.#checkDuration();
+			},
+			this.mode === 'native' ? POLL_NATIVE_MS : POLL_MS
+		);
 	}
 }
 

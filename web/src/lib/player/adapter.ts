@@ -2,10 +2,10 @@
  * Player adapter interface — the extension point for media sources (ARCHITECTURE §7).
  *
  * An adapter wraps one concrete player (HTML5 <video>/<audio>, the YouTube IFrame player, …)
- * behind a small imperative API that the sync driver controls. Adapters never decide what
- * the room does and never report user intent: every source plays under Matinee's own control
- * bar, whose buttons, the keyboard shortcuts and Media Session are the only sources of commands
- * (ARCHITECTURE §5.4).
+ * behind a small imperative API that the sync driver controls. Adapters never decide what the
+ * room does. HTML5 media plays under Matinee's own control bar, whose buttons, the keyboard
+ * shortcuts and Media Session are the only sources of commands; YouTube with its own controls
+ * reports intent through its arbiter instead (ARCHITECTURE §5.4).
  */
 import type { Media } from '../api/types';
 import type { PlayerSnapshot, SyncCapabilities } from '../room/sync';
@@ -67,6 +67,11 @@ export interface PlayerAdapter {
 	/** Captions this viewer can switch on and off (local), or null when there are none. */
 	captions?(): { on: boolean } | null;
 	setCaptions?(on: boolean): void;
+	/**
+	 * The engine must not touch the player right now (YouTube's arbiter is deciding what the
+	 * viewer just did). The driver skips its tick meanwhile; the adapter emits `change` after.
+	 */
+	held?(): boolean;
 
 	on<E extends keyof AdapterEvents>(event: E, fn: AdapterEvents[E]): () => void;
 	destroy(): void;

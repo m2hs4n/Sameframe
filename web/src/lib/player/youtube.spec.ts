@@ -134,6 +134,45 @@ describe('YouTubeAdapter', () => {
 		expect(yt.f.calls).toEqual(['play']);
 	});
 
+	it('native mode: YouTube’s controls, a focusable frame, intent read by the arbiter', async () => {
+		vi.useRealTimers();
+		vi.useFakeTimers({
+			toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance']
+		});
+		const intents: unknown[] = [];
+		let playing = true;
+		const a = new YouTubeAdapter(host(), {
+			mode: 'native',
+			roomPlaying: () => playing,
+			onIntent: (i) => {
+				intents.push(i);
+				playing = i.type !== 'pause';
+				return true;
+			}
+		});
+		await a.load(media());
+		yt.fire('onReady');
+		expect(yt.f.opts?.playerVars).toMatchObject({ controls: 1, disablekb: 0, fs: 1 });
+		expect(yt.iframe.tabIndex).toBe(0);
+		expect(yt.iframe.setAttribute).not.toHaveBeenCalled();
+		// Captions come from YouTube's own menu: no Matinee toggle, no forcing them off.
+		expect(a.captions()).toBeNull();
+		// Our play, then the viewer clicks pause on the picture.
+		void a.play();
+		yt.fire('onStateChange', 1);
+		vi.advanceTimersByTime(800);
+		yt.f.state = 2;
+		yt.fire('onStateChange', 2);
+		expect(a.held()).toBe(true);
+		a.pause();
+		void a.play();
+		expect(yt.f.calls).toEqual(['play']);
+		vi.advanceTimersByTime(400);
+		expect(intents).toEqual([{ type: 'pause', position: 0 }]);
+		expect(a.held()).toBe(false);
+		a.destroy();
+	});
+
 	it('reports a seek in flight until the API catches up, and does not repeat it', async () => {
 		const a = await ready();
 		// The embed takes its time: getCurrentTime() still reports the old position.

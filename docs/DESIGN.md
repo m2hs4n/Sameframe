@@ -458,6 +458,12 @@ Overrides earlier sections where they differ.
   usable), but play, pause and seek are put back at once and a quiet notice appears, at
   most once every few seconds: "Only people with control can play, pause or seek."
 - Keyboard shortcuts keep working whenever focus is outside the YouTube frame.
+- As built: the strip is 40 px at the bottom edge of the player area (desktop: directly
+  above the "Now playing" row; phone: directly under the picture) and shows the status in
+  words ("In sync", "Paused · in sync", "Syncing…", "Buffering…"), a "View only" lock
+  without `control`, reactions, fullscreen (picture plus strip) and the mode menu. In
+  Matinee's bar the mode switch is a sliders button. The no-control notice sits top-left
+  under YouTube's title, two lines at most.
 
 ### 9.2 Subtitles
 

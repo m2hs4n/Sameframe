@@ -238,8 +238,21 @@ element* is what makes or breaks this kind of app. Rules:
     - With `control`, the intent is sent as a normal command and applied optimistically,
       so the engine's target already agrees with the player. Without `control`, the player
       is put back to the room state and a quiet notice explains why.
-    - Never intent: buffering, the first seconds after load, anything while a seek of
-      ours is pending, `ENDED`, ads, and a hidden tab's own throttling.
+    - Never intent: buffering (a quality change only rebuffers), `ENDED`, anything while
+      a command of ours is pending, a hidden tab and the first second after it shows
+      again, and anything before the player has sat 500 ms in the room's state after a
+      load. Ads are not detected.
+    - As built: the window is 350 ms (the longest `PAUSED` YouTube reports before a
+      seek's `BUFFERING` was 58 ms). A seek made while the room plays is sent when the
+      embed plays again, from where it plays (1.5 s at the latest) — sending it at once
+      made the seeker's own embed chase the room. A seek while paused changes no state at
+      all, only the reported time, so this mode polls the player every 100 ms. After an
+      accepted play or pause the engine waits up to 1 s for the room to show it. The
+      arbiter reads only states, times and rates, never YouTube's buttons, so it does not
+      depend on which of YouTube's interfaces a browser is served.
+    - Measured (two viewers, real clicks inside the frame): a pause reaches the other
+      viewer in 0.45–0.67 s; after a click on the seek bar both are in sync in 1.3–1.8 s
+      with exactly one seek each; a viewer without control is put back in 0.1–0.6 s.
   - **Matinee controls**. The embed runs without controls under a transparent shield;
     only Matinee's control bar issues commands. For viewers who do not want a click on the
     picture to pause the room, and for keyboard-only use. Quality is YouTube's automatic

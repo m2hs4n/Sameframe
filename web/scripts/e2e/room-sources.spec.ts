@@ -1,6 +1,6 @@
 /**
- * Live third-party sources (needs internet): YouTube embed and a public HLS stream, two
- * viewers. Opt-in: `E2E_LIVE=1 npm run test:e2e -- room-sources`.
+ * Live third-party sources (needs internet): YouTube embed (in "Matinee controls" mode) and a
+ * public HLS stream, two viewers. Opt-in: `E2E_LIVE=1 npm run test:e2e -- room-sources`.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { blur, createRoom, ensureUser, env, login, newE2EContext, probeBoth } from './helpers';
@@ -38,6 +38,16 @@ test.beforeAll(async ({ browser }) => {
 	await ensureUser(ctxA.request);
 	ctxB = await newE2EContext(browser, { width: 1280, height: 800 });
 	await login(ctxB.request, env.userName, env.userPass);
+	// These tests cover YouTube in "Matinee controls" mode (shield + Matinee's bar);
+	// room-youtube-native.spec.ts covers YouTube's own controls.
+	for (const ctx of [ctxA, ctxB])
+		await ctx.addInitScript(() => {
+			try {
+				localStorage.setItem('matinee.youtube.mode', 'matinee');
+			} catch {
+				/* storage unavailable */
+			}
+		});
 	const id = await createRoom(ctxA.request, 'E2E live sources');
 	a = await ctxA.newPage();
 	b = await ctxB.newPage();

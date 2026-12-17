@@ -1,18 +1,24 @@
 <script lang="ts">
 	/**
-	 * The room player (DESIGN §6.4, §8.1): hosts the adapter chosen by `media.source`, runs the
-	 * sync driver, draws the one control bar used for every source (YouTube included) and every
-	 * overlay, and reports status / meta / ended. One instance lives for the whole room visit;
-	 * layout changes never remount it.
+	 * The room player (DESIGN §6.4, §8.1, §9.1): hosts the adapter chosen by `media.source`, runs
+	 * the sync driver, draws the control bar and every overlay, and reports status / meta / ended.
+	 * One instance lives for the whole room visit; layout changes never remount it.
 	 *
-	 * A click or tap on the picture is never a command: it only shows or hides the controls.
-	 * Commands come from the bar, the centre play button (while paused), keyboard shortcuts,
-	 * touch double-tap seeking and Media Session (ARCHITECTURE §5.4). The YouTube iframe sits
-	 * under a transparent shield, inert and out of the tab order, so it never sees input.
+	 * HTML5 media, and YouTube in "Matinee controls" mode: a click or tap on the picture is never
+	 * a command, it only shows or hides the controls. Commands come from the bar, the centre play
+	 * button (while paused), keyboard shortcuts, touch double-tap seeking and Media Session
+	 * (ARCHITECTURE §5.4). The YouTube iframe then sits under a transparent shield, inert and out
+	 * of the tab order.
+	 *
+	 * YouTube in "YouTube controls" mode (the default): the embed shows its own controls, the
+	 * arbiter (`arbiter.ts`) reads what the viewer does there, and a slim strip under the picture
+	 * holds the sync status, reactions, fullscreen and the mode switch.
 	 */
 	import { onMount, untrack, type Snippet } from 'svelte';
 	import Download from '@lucide/svelte/icons/download';
 	import Lock from '@lucide/svelte/icons/lock';
+	import Maximize from '@lucide/svelte/icons/maximize';
+	import Minimize from '@lucide/svelte/icons/minimize';
 	import Music from '@lucide/svelte/icons/music';
 	import Pause from '@lucide/svelte/icons/pause';
 	import Play from '@lucide/svelte/icons/play';
@@ -28,7 +34,10 @@
 	import type { PlayerAdapter, PlayerError } from './adapter';
 	import { Html5Adapter } from './html5';
 	import { YouTubeAdapter } from './youtube';
+	import type { YouTubeIntent } from './arbiter';
+	import { youtubeMode } from './youtube-mode.svelte';
 	import Controls from './Controls.svelte';
+	import YouTubeModeMenu from './YouTubeModeMenu.svelte';
 	import { bindMediaSession, setMediaMetadata, setMediaPlaybackState } from './media-session';
 	import { volumePref } from './volume.svelte';
 
@@ -59,6 +68,11 @@
 	const CHIP_MS = 2000;
 	/** Two clicks / taps closer than this are a double-click / double-tap. */
 	const DOUBLE_MS = 300;
+	/** The player strip under a YouTube embed with its own controls. */
+	const STRIP_H = 40;
+	const NO_CONTROL = 'Only people with control can play, pause or seek.';
+	/** The no-control notice for YouTube's own controls shows at most this often. */
+	const NO_CONTROL_EVERY_MS = 4000;
 
 	let box = $state<HTMLDivElement | null>(null);
 	/** The outer element (fills the window in the CSS fallback). */
@@ -98,7 +112,7 @@
 	// Menus, popovers, sheets and tooltips open inside the player while it covers the screen
 	// (see #lib/ui/layer): the frame when it fills the window, the box in real fullscreen.
 	$effect(() => {
-		const host = pseudoFs ? frame : nativeFs ? box : null;
+		const host = pseudoFs ? frame : nativeFs ? fsTarget() : null;
 		layer.host = host;
 		return () => {
 			if (layer.host === host) layer.host = null;
@@ -121,6 +135,9 @@
 
 	const media = $derived(store.playback.media);
 	const isYouTube = $derived(media?.source === 'youtube');
+	/** YouTube with its own controls: no shield, no Matinee bar, the strip below the picture. */
+	const ytNative = $derived(isYouTube && youtubeMode.mode === 'native');
+	let modeMenuOpen = $state(false);
 	const isHtml5 = $derived(!!media && !isYouTube);
 	const isAudio = $derived(isHtml5 && media?.kind === 'audio');
 	const lockReason = $derived(store.lockReason('control'));
@@ -191,10 +208,22 @@
 			return;
 		}
 		const want = m.source === 'youtube' ? 'youtube' : 'html5';
-		if (!adapter || adapter.kind !== want) {
+		const ytMode = youtubeMode.mode;
+		if (
+			!adapter ||
+			adapter.kind !== want ||
+			(adapter instanceof YouTubeAdapter && adapter.mode !== ytMode)
+		) {
 			if (adapter?.kind === 'youtube') adapter.destroy();
 			else html5?.unload();
-			if (want === 'youtube') attach(new YouTubeAdapter(ytHost!));
+			if (want === 'youtube')
+				attach(
+					new YouTubeAdapter(ytHost!, {
+						mode: ytMode,
+						roomPlaying: () => store.playback.playing,
+						onIntent
+					})
+				);
 			else attach(html5!);
 		}
 		driver?.resetMemory();
@@ -207,6 +236,17 @@
 		void mediaId;
 		if (!mounted) return;
 		untrack(() => void switchTo(store.playback.media));
+	});
+
+	// Switching the YouTube player re-creates this viewer's embed only; the sync engine brings
+	// the new one to the room position.
+	$effect(() => {
+		const m = youtubeMode.mode;
+		if (!mounted) return;
+		untrack(() => {
+			if (adapter instanceof YouTubeAdapter && adapter.mode !== m)
+				void switchTo(store.playback.media);
+		});
 	});
 
 	onMount(() => {
@@ -226,17 +266,22 @@
 			seekBy: (d) => store.seekBy(d),
 			next: () => store.skip()
 		});
-		const onFs = () => (nativeFs = !!box && document.fullscreenElement === box);
+		const onFs = () => {
+			const el = fsTarget();
+			nativeFs = !!el && document.fullscreenElement === el;
+		};
 		const onPop = () => {
 			if (pseudoFs) exitPseudoFs(true);
 		};
 		window.addEventListener('popstate', onPop);
 		document.addEventListener('fullscreenchange', onFs);
-		// Focus moving into the YouTube iframe blurs the window: take it back, so shortcuts keep
-		// working and the embed never acts on keys (it is inert and unfocusable anyway).
+		// Focus moving into the shielded YouTube iframe blurs the window: take it back, so shortcuts
+		// keep working and the embed never acts on keys (it is inert and unfocusable anyway). With
+		// YouTube's own controls the frame keeps focus: YouTube handles keys there.
 		const onWinBlur = () =>
 			setTimeout(() => {
 				if (
+					!ytNative &&
 					document.activeElement instanceof HTMLIFrameElement &&
 					ytHost?.contains(document.activeElement)
 				)
@@ -376,6 +421,46 @@
 		return true;
 	}
 
+	let noControlAt = -Infinity;
+
+	/**
+	 * What the viewer did in YouTube's own controls (the arbiter read it). With `control` it is a
+	 * normal room command, applied optimistically so the engine's target already agrees with the
+	 * player. Without, the player is put back to the room state and a quiet notice explains why.
+	 */
+	function onIntent(i: YouTubeIntent): boolean {
+		if (!store.playback.media || autoplay === 'blocked') {
+			driver?.recheck();
+			return false;
+		}
+		if (!store.can('control')) {
+			const now = Date.now();
+			if (now - noControlAt >= NO_CONTROL_EVERY_MS) {
+				noControlAt = now;
+				flash(NO_CONTROL, true);
+			}
+			driver?.recheck();
+			return false;
+		}
+		switch (i.type) {
+			case 'play':
+				store.play(i.position);
+				break;
+			case 'pause':
+				store.pause(i.position);
+				break;
+			case 'seek':
+				store.seek(i.position);
+				break;
+			case 'rate':
+				store.setRate(i.rate);
+				break;
+		}
+		// An intent the server deduplicates or refuses is reverted: converge on the room state.
+		driver?.recheck();
+		return true;
+	}
+
 	/**
 	 * While autoplay is blocked (element paused, room playing) a play/pause gesture means "let me
 	 * in", not "pause the room": start local playback from the gesture and send nothing.
@@ -431,16 +516,22 @@
 		muted = true;
 	}
 
+	/** What goes full screen: the picture, or with YouTube's controls the picture and its strip. */
+	function fsTarget(): HTMLElement | null {
+		return ytNative ? frame : box;
+	}
+
 	async function toggleFullscreen() {
-		if (!box) return;
+		const el = fsTarget();
+		if (!el) return;
 		if (pseudoFs) return exitPseudoFs();
 		if (document.fullscreenElement) {
 			await document.exitFullscreen().catch(() => {});
 			return;
 		}
-		if (document.fullscreenEnabled && typeof box.requestFullscreen === 'function') {
+		if (document.fullscreenEnabled && typeof el.requestFullscreen === 'function') {
 			try {
-				await box.requestFullscreen({ navigationUI: 'hide' });
+				await el.requestFullscreen({ navigationUI: 'hide' });
 				return;
 			} catch {
 				/* refused: fill the window instead */
@@ -494,6 +585,7 @@
 		!store.playback.playing ||
 			controlsBusy ||
 			holdControls ||
+			modeMenuOpen ||
 			hoverControls ||
 			keyboardInBar ||
 			isAudio ||
@@ -682,8 +774,28 @@
 
 	/** The large centre button (or the "Paused" label without `control`). */
 	const showCentre = $derived(
-		!!media && !store.playback.playing && !error && autoplay !== 'blocked' && !showSpinner
+		!!media &&
+			!ytNative &&
+			!store.playback.playing &&
+			!error &&
+			autoplay !== 'blocked' &&
+			!showSpinner
 	);
+
+	/** The strip's sync status. */
+	const syncStatus = $derived.by((): { label: string; tone: 'ok' | 'busy' | 'idle' } => {
+		const st = store.sync.state;
+		if (error) return { label: 'Can’t play', tone: 'idle' };
+		if (autoplay === 'blocked') return { label: 'Not joined', tone: 'idle' };
+		if (st === 'buffering') return { label: 'Buffering…', tone: 'busy' };
+		if (st === 'correcting') return { label: 'Syncing…', tone: 'busy' };
+		if (st === 'holding') return { label: 'Starting…', tone: 'busy' };
+		if (st === 'ended') return { label: 'Ended', tone: 'idle' };
+		if (st === 'idle') return { label: 'Loading…', tone: 'busy' };
+		return store.playback.playing
+			? { label: 'In sync', tone: 'ok' }
+			: { label: 'Paused · in sync', tone: 'idle' };
+	});
 	const idleText = $derived(
 		store.can('queue')
 			? 'Paste a link below or pick something from the library.'
@@ -705,7 +817,7 @@
 <div
 	bind:this={frame}
 	class={[
-		'[container-type:size] flex flex-col items-center justify-center bg-player',
+		'[container-type:size] flex flex-col bg-player',
 		pseudoFs
 			? 'fixed inset-0 z-[60] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]'
 			: 'relative size-full',
@@ -714,260 +826,351 @@
 	data-testid="player"
 	data-fill={pseudoFs || undefined}
 >
-	<div
-		bind:this={box}
-		class={[
-			'relative overflow-hidden bg-player outline-none select-none',
-			// In real fullscreen the box is the containing block of what is portaled into it
-			// (as the browser and the menu positioning both see it).
-			nativeFs && '[contain:layout]',
-			!controlsVisible && 'cursor-none'
-		]}
-		style:width="min(100cqw, calc(100cqh * 16 / 9))"
-		style:aspect-ratio="16 / 9"
-		tabindex="-1"
-		onpointermove={onBoxPointerMove}
-		role="presentation"
-	>
-		<!-- HTML5 element: video and audio both play through it. -->
-		<video
-			bind:this={video}
-			class={['absolute inset-0 size-full object-contain', (!isHtml5 || isAudio) && 'invisible']}
-			data-testid="video"
-			playsinline
-			preload="auto"
-			disablepictureinpicture={isAudio}
-			tabindex="-1"
-		></video>
-
-		<!-- YouTube iframe host: no controls of its own, inert, and under the shield below. -->
+	<!-- The picture area; with YouTube's controls the strip sits below it, at the bottom edge. -->
+	<div class="[container-type:size] flex min-h-0 w-full flex-1 items-center justify-center">
 		<div
-			bind:this={ytHost}
-			class={['pointer-events-none absolute inset-0 [&>iframe]:size-full', !isYouTube && 'hidden']}
-			data-testid="youtube"
-			inert
-		></div>
+			bind:this={box}
+			class={[
+				'relative overflow-hidden bg-player outline-none select-none',
+				// In real fullscreen the box is the containing block of what is portaled into it
+				// (as the browser and the menu positioning both see it).
+				nativeFs && !ytNative && '[contain:layout]',
+				!controlsVisible && !ytNative && 'cursor-none'
+			]}
+			style:width="min(100cqw, calc(100cqh * 16 / 9))"
+			style:aspect-ratio="16 / 9"
+			tabindex="-1"
+			onpointermove={onBoxPointerMove}
+			role="presentation"
+		>
+			<!-- HTML5 element: video and audio both play through it. -->
+			<video
+				bind:this={video}
+				class={['absolute inset-0 size-full object-contain', (!isHtml5 || isAudio) && 'invisible']}
+				data-testid="video"
+				playsinline
+				preload="auto"
+				disablepictureinpicture={isAudio}
+				tabindex="-1"
+			></video>
 
-		{#if !media}
-			<div class="absolute inset-0 flex flex-col items-center justify-center gap-1 p-6 text-center">
-				<p class="text-md font-medium text-white">Nothing playing</p>
-				<p class="max-w-xs text-sm text-balance text-white/60">{idleText}</p>
-			</div>
-		{:else if isAudio}
+			<!--
+			YouTube iframe host. Matinee controls: no controls of its own, inert, and under the shield
+			below. YouTube controls: a normal, focusable frame.
+		-->
 			<div
-				class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 pb-16"
-			>
-				<div
-					class="flex aspect-square h-[min(42cqh,180px)] items-center justify-center overflow-hidden rounded-card bg-surface text-faint"
-				>
-					{#if thumb && !thumbFailed}
-						<img
-							src={thumb}
-							alt=""
-							class="size-full object-cover"
-							referrerpolicy="no-referrer"
-							onerror={() => (thumbFailed = true)}
-						/>
-					{:else}
-						<Music size={56} strokeWidth={1.25} aria-hidden="true" />
-					{/if}
-				</div>
-				<div class="max-w-[80%] text-center">
-					<p class="truncate text-md font-medium text-white">{media.title}</p>
-					<p class="truncate text-sm text-white/60">Added by {media.addedBy.name}</p>
-				</div>
-			</div>
-		{/if}
+				bind:this={ytHost}
+				class={[
+					'absolute inset-0 [&>iframe]:size-full',
+					!ytNative && 'pointer-events-none',
+					!isYouTube && 'hidden'
+				]}
+				data-testid="youtube"
+				data-mode={isYouTube ? youtubeMode.mode : undefined}
+				inert={!ytNative}
+			></div>
 
-		<!--
+			{#if !media}
+				<div
+					class="absolute inset-0 flex flex-col items-center justify-center gap-1 p-6 text-center"
+				>
+					<p class="text-md font-medium text-white">Nothing playing</p>
+					<p class="max-w-xs text-sm text-balance text-white/60">{idleText}</p>
+				</div>
+			{:else if isAudio}
+				<div
+					class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 pb-16"
+				>
+					<div
+						class="flex aspect-square h-[min(42cqh,180px)] items-center justify-center overflow-hidden rounded-card bg-surface text-faint"
+					>
+						{#if thumb && !thumbFailed}
+							<img
+								src={thumb}
+								alt=""
+								class="size-full object-cover"
+								referrerpolicy="no-referrer"
+								onerror={() => (thumbFailed = true)}
+							/>
+						{:else}
+							<Music size={56} strokeWidth={1.25} aria-hidden="true" />
+						{/if}
+					</div>
+					<div class="max-w-[80%] text-center">
+						<p class="truncate text-md font-medium text-white">{media.title}</p>
+						<p class="truncate text-sm text-white/60">Added by {media.addedBy.name}</p>
+					</div>
+				</div>
+			{/if}
+
+			<!--
 			Shield: covers the whole picture for every source, so no click ever reaches the media
 			(or the YouTube iframe). A click only shows / hides the controls.
 		-->
-		{#if media}
-			<div
-				class="absolute inset-0"
-				role="presentation"
-				data-testid="player-shield"
-				onpointerdown={(e) => (lastPointer = e.pointerType)}
-				onpointerup={onShieldPointerUp}
-				onclick={onShieldClick}
-				ondblclick={onShieldDblClick}
-				oncontextmenu={(e) => isYouTube && e.preventDefault()}
-			></div>
-		{/if}
-
-		<!-- Paused: the large centre play button, the only clickable target on the picture. -->
-		{#if showCentre}
-			{#if lockReason}
+			{#if media && !ytNative}
 				<div
-					class="pointer-events-none absolute inset-0 flex items-center justify-center"
-					data-testid="paused-label"
-				>
-					<span
-						class="inline-flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-sm font-medium text-white/85"
-					>
-						<Pause size={14} strokeWidth={2.25} aria-hidden="true" />
-						Paused
-					</span>
-				</div>
-			{:else}
-				<button
-					type="button"
-					class="absolute top-1/2 left-1/2 flex size-[clamp(56px,16cqh,84px)] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white shadow-float ring-1 ring-white/25 backdrop-blur-sm transition-[transform,background-color] duration-150 hover:scale-105 hover:bg-accent hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-					aria-label="Play"
-					data-testid="centre-play"
-					onclick={togglePlay}
-				>
-					<Play class="ml-[8%] size-[42%]" fill="currentColor" strokeWidth={0} aria-hidden="true" />
-				</button>
+					class="absolute inset-0"
+					role="presentation"
+					data-testid="player-shield"
+					onpointerdown={(e) => (lastPointer = e.pointerType)}
+					onpointerup={onShieldPointerUp}
+					onclick={onShieldClick}
+					ondblclick={onShieldDblClick}
+					oncontextmenu={(e) => isYouTube && e.preventDefault()}
+				></div>
 			{/if}
-		{/if}
 
-		<!-- Reconnecting banner -->
-		{#if reconnecting}
-			<div
-				class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-danger/85 px-3 py-1 text-xs font-medium text-white"
-				role="status"
-			>
-				<WifiOff size={14} strokeWidth={2} aria-hidden="true" />
-				Reconnecting… playback continues
-				<button type="button" class="underline underline-offset-2" onclick={() => store.retryNow()}>
-					Retry now
-				</button>
-			</div>
-		{/if}
-
-		<!-- Autoplay fallbacks (on top of everything else) -->
-		{#if media && autoplay === 'muted'}
-			<button
-				type="button"
-				class={[
-					'absolute left-3 z-20 inline-flex h-10 items-center gap-2 rounded-full bg-accent px-4 text-base font-semibold text-accent-ink shadow-float',
-					reconnecting ? 'top-9' : 'top-3'
-				]}
-				onclick={unmute}
-			>
-				<VolumeX size={18} strokeWidth={2} aria-hidden="true" />
-				Tap to unmute
-			</button>
-		{:else if media && autoplay === 'blocked'}
-			<!-- Above the control bar (z-20): its buttons would act on the room, not join it. -->
-			<div class="absolute inset-0 z-20 flex items-center justify-center bg-black/50">
-				<Button
-					variant="primary"
-					icon={Play}
-					onclick={() => {
-						muted = false;
-						void driver?.userActivate();
-					}}
-				>
-					Join playback
-				</Button>
-			</div>
-		{/if}
-
-		<!-- Buffering -->
-		{#if media && showSpinner && !error && autoplay !== 'blocked'}
-			<div
-				class="pointer-events-none absolute inset-0 flex items-center justify-center"
-				role="status"
-			>
-				<span class="rounded-full bg-black/55 p-3 text-white">
-					<Spinner size={28} label="Buffering" />
-				</span>
-			</div>
-		{/if}
-
-		<!-- Error -->
-		{#if media && error}
-			<div
-				class="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/85 p-6 text-center"
-				role="alert"
-			>
-				<TriangleAlert size={28} strokeWidth={1.75} class="text-warn" aria-hidden="true" />
-				{#if error.kind === 'embed_refused'}
-					<p class="max-w-sm text-md font-medium text-white">
-						The owner of this video doesn’t allow embedding.
-					</p>
+			<!-- Paused: the large centre play button, the only clickable target on the picture. -->
+			{#if showCentre}
+				{#if lockReason}
+					<div
+						class="pointer-events-none absolute inset-0 flex items-center justify-center"
+						data-testid="paused-label"
+					>
+						<span
+							class="inline-flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-sm font-medium text-white/85"
+						>
+							<Pause size={14} strokeWidth={2.25} aria-hidden="true" />
+							Paused
+						</span>
+					</div>
 				{:else}
-					<p class="max-w-sm text-md font-medium text-white">
-						This media can’t be played in your browser.
-					</p>
-					{#if errorHint}<p class="max-w-sm text-sm text-balance text-white/70">{errorHint}</p>{/if}
+					<button
+						type="button"
+						class="absolute top-1/2 left-1/2 flex size-[clamp(56px,16cqh,84px)] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white shadow-float ring-1 ring-white/25 backdrop-blur-sm transition-[transform,background-color] duration-150 hover:scale-105 hover:bg-accent hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+						aria-label="Play"
+						data-testid="centre-play"
+						onclick={togglePlay}
+					>
+						<Play
+							class="ml-[8%] size-[42%]"
+							fill="currentColor"
+							strokeWidth={0}
+							aria-hidden="true"
+						/>
+					</button>
 				{/if}
-				{#if canDownload && (error.kind === 'embed_refused' || media.source === 'direct' || media.source === 'youtube')}
-					<Button href={downloadHref} icon={Download} variant="primary" size="sm">
-						Download to library
-					</Button>
-				{/if}
-			</div>
-		{/if}
+			{/if}
 
-		<!-- Who did what -->
-		{#if chip}
-			{#key chip.id}
+			<!-- Reconnecting banner -->
+			{#if reconnecting}
 				<div
-					class={[
-						'pointer-events-none absolute left-3 z-10 inline-flex max-w-[80%] animate-fade-in items-center gap-1.5 rounded-full bg-black/75 px-3 py-1.5 text-sm font-medium text-white transition-[bottom] duration-150',
-						media && controlsVisible ? (live ? 'bottom-16' : 'bottom-24') : 'bottom-3'
-					]}
+					class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-danger/85 px-3 py-1 text-xs font-medium text-white"
 					role="status"
 				>
-					{#if chip.lock}<Lock size={13} strokeWidth={2} aria-hidden="true" />{/if}
-					<span class="truncate">{chip.text}</span>
+					<WifiOff size={14} strokeWidth={2} aria-hidden="true" />
+					Reconnecting… playback continues
+					<button
+						type="button"
+						class="underline underline-offset-2"
+						onclick={() => store.retryNow()}
+					>
+						Retry now
+					</button>
 				</div>
-			{/key}
-		{/if}
+			{/if}
 
-		{@render overlay?.({ fullscreen, controlsVisible: controlsVisible && !!media })}
+			<!-- Autoplay fallbacks (on top of everything else) -->
+			{#if media && autoplay === 'muted'}
+				<button
+					type="button"
+					class={[
+						'absolute left-3 z-20 inline-flex h-10 items-center gap-2 rounded-full bg-accent px-4 text-base font-semibold text-accent-ink shadow-float',
+						reconnecting ? 'top-9' : 'top-3'
+					]}
+					onclick={unmute}
+				>
+					<VolumeX size={18} strokeWidth={2} aria-hidden="true" />
+					Tap to unmute
+				</button>
+			{:else if media && autoplay === 'blocked'}
+				<!-- Above the control bar (z-20): its buttons would act on the room, not join it. -->
+				<div class="absolute inset-0 z-20 flex items-center justify-center bg-black/50">
+					<Button
+						variant="primary"
+						icon={Play}
+						onclick={() => {
+							muted = false;
+							void driver?.userActivate();
+						}}
+					>
+						Join playback
+					</Button>
+				</div>
+			{/if}
 
-		<!-- The control bar (every source) -->
-		{#if media}
-			<div
-				class={[
-					'absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/80 via-black/40 to-transparent transition-opacity duration-150',
-					controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
-				]}
-				onpointerenter={(e) => e.pointerType === 'mouse' && (hoverControls = true)}
-				onpointerleave={() => (hoverControls = false)}
-				onfocusin={onBarFocusIn}
-				onfocusout={onBarFocusOut}
-				role="group"
-				aria-label="Player controls"
-				data-testid="player-controls"
-				data-visible={controlsVisible}
-			>
-				<Controls
-					playing={store.playback.playing}
-					{time}
-					{duration}
-					{buffered}
-					rate={store.playback.rate}
-					volume={volumePref.volume}
-					{muted}
-					{lockReason}
-					{fullscreen}
-					{pip}
-					pipSupported={pipSupported && isHtml5 && !isAudio}
-					{live}
-					{rates}
-					{captions}
-					onCaptions={setCaptions}
-					onTogglePlay={togglePlay}
-					onSeek={(s) => {
-						if (guard()) store.seek(s);
-					}}
-					onRate={(r) => {
-						if (guard()) store.setRate(r);
-					}}
-					onVolume={setVolume}
-					onToggleMute={toggleMute}
-					onFullscreen={() => void toggleFullscreen()}
-					onPip={() => void togglePip()}
-					bind:busy={controlsBusy}
-					extra={barExtra}
-				/>
-			</div>
-		{/if}
+			<!-- Buffering -->
+			{#if media && showSpinner && !error && autoplay !== 'blocked'}
+				<div
+					class="pointer-events-none absolute inset-0 flex items-center justify-center"
+					role="status"
+				>
+					<span class="rounded-full bg-black/55 p-3 text-white">
+						<Spinner size={28} label="Buffering" />
+					</span>
+				</div>
+			{/if}
+
+			<!-- Error -->
+			{#if media && error}
+				<div
+					class="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/85 p-6 text-center"
+					role="alert"
+				>
+					<TriangleAlert size={28} strokeWidth={1.75} class="text-warn" aria-hidden="true" />
+					{#if error.kind === 'embed_refused'}
+						<p class="max-w-sm text-md font-medium text-white">
+							The owner of this video doesn’t allow embedding.
+						</p>
+					{:else}
+						<p class="max-w-sm text-md font-medium text-white">
+							This media can’t be played in your browser.
+						</p>
+						{#if errorHint}<p class="max-w-sm text-sm text-balance text-white/70">
+								{errorHint}
+							</p>{/if}
+					{/if}
+					{#if canDownload && (error.kind === 'embed_refused' || media.source === 'direct' || media.source === 'youtube')}
+						<Button href={downloadHref} icon={Download} variant="primary" size="sm">
+							Download to library
+						</Button>
+					{/if}
+				</div>
+			{/if}
+
+			<!-- Who did what -->
+			{#if chip}
+				{#key chip.id}
+					<div
+						class={[
+							'pointer-events-none absolute left-3 z-10 inline-flex animate-fade-in items-center gap-1.5 bg-black/75 px-3 py-1.5 text-sm font-medium text-white transition-[bottom] duration-150',
+							ytNative ? 'max-w-[calc(100%-1.5rem)] rounded-card' : 'max-w-[80%] rounded-full',
+							// YouTube's own controls fill the bottom (and its title the top): sit under the title.
+							ytNative
+								? autoplay === 'muted'
+									? 'top-20'
+									: 'top-16'
+								: media && controlsVisible
+									? live
+										? 'bottom-16'
+										: 'bottom-24'
+									: 'bottom-3'
+						]}
+						data-testid="player-chip"
+						role="status"
+					>
+						{#if chip.lock}<Lock size={13} strokeWidth={2} aria-hidden="true" />{/if}
+						<span class={ytNative ? 'line-clamp-2' : 'truncate'}>{chip.text}</span>
+					</div>
+				{/key}
+			{/if}
+
+			{@render overlay?.({ fullscreen, controlsVisible: controlsVisible && !!media })}
+
+			<!-- The control bar (every source but YouTube with its own controls) -->
+			{#if media && !ytNative}
+				<div
+					class={[
+						'absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/80 via-black/40 to-transparent transition-opacity duration-150',
+						controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+					]}
+					onpointerenter={(e) => e.pointerType === 'mouse' && (hoverControls = true)}
+					onpointerleave={() => (hoverControls = false)}
+					onfocusin={onBarFocusIn}
+					onfocusout={onBarFocusOut}
+					role="group"
+					aria-label="Player controls"
+					data-testid="player-controls"
+					data-visible={controlsVisible}
+				>
+					<Controls
+						playing={store.playback.playing}
+						{time}
+						{duration}
+						{buffered}
+						rate={store.playback.rate}
+						volume={volumePref.volume}
+						{muted}
+						{lockReason}
+						{fullscreen}
+						{pip}
+						pipSupported={pipSupported && isHtml5 && !isAudio}
+						{live}
+						{rates}
+						{captions}
+						onCaptions={setCaptions}
+						onTogglePlay={togglePlay}
+						onSeek={(s) => {
+							if (guard()) store.seek(s);
+						}}
+						onRate={(r) => {
+							if (guard()) store.setRate(r);
+						}}
+						onVolume={setVolume}
+						onToggleMute={toggleMute}
+						onFullscreen={() => void toggleFullscreen()}
+						onPip={() => void togglePip()}
+						bind:busy={controlsBusy}
+						extra={controlsExtra}
+					/>
+				</div>
+			{/if}
+		</div>
 	</div>
+
+	<!-- YouTube with its own controls: the player strip (DESIGN §9.1). -->
+	{#if ytNative}
+		<div
+			class="flex w-full shrink-0 items-center gap-1 pr-1 pl-3 text-sm text-white/70"
+			style:height="{STRIP_H}px"
+			data-testid="youtube-strip"
+		>
+			<span
+				class="inline-flex min-w-0 items-center gap-2"
+				role="status"
+				data-testid="sync-status"
+				data-state={store.sync.state}
+			>
+				<span
+					class={[
+						'size-2 shrink-0 rounded-full',
+						syncStatus.tone === 'ok'
+							? 'bg-media-ok'
+							: syncStatus.tone === 'busy'
+								? 'bg-warn'
+								: 'bg-white/40'
+					]}
+					aria-hidden="true"
+				></span>
+				<span class="truncate">{syncStatus.label}</span>
+			</span>
+			{#if lockReason}
+				<span
+					class="ml-2 inline-flex shrink-0 items-center gap-1 text-white/50"
+					title={NO_CONTROL}
+					data-testid="view-only"
+				>
+					<Lock size={12} strokeWidth={2.25} aria-hidden="true" />
+					<span class="max-sm:hidden">View only</span>
+				</span>
+			{/if}
+			<span class="flex-1"></span>
+			{@render barExtra?.()}
+			<Button
+				variant="media"
+				size="sm"
+				icon={fullscreen ? Minimize : Maximize}
+				aria-label={fullscreen ? 'Exit full screen' : 'Full screen'}
+				tooltip={fullscreen ? 'Exit full screen' : 'Full screen (keeps calls and reactions)'}
+				aria-keyshortcuts="f"
+				onclick={() => void toggleFullscreen()}
+			/>
+			<YouTubeModeMenu bind:open={modeMenuOpen} />
+		</div>
+	{/if}
 </div>
+
+{#snippet controlsExtra()}
+	{@render barExtra?.()}
+	{#if isYouTube}<YouTubeModeMenu inBar bind:open={modeMenuOpen} />{/if}
+{/snippet}

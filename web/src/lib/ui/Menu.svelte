@@ -12,6 +12,8 @@
 		hint?: string;
 		/** Shows a check mark (single-choice groups like Theme). */
 		checked?: boolean;
+		/** One muted line under the label. */
+		description?: string;
 	};
 	export type MenuEntry = MenuAction | { separator: true } | { heading: string };
 	export type MenuTriggerProps = Record<string, unknown>;
@@ -76,6 +78,17 @@
 	<Button {...props} variant="ghost" {size} icon={Ellipsis} aria-label={label} class={klass} />
 {/snippet}
 
+{#snippet itemLabel(entry: MenuAction)}
+	{#if entry.description}
+		<span class="flex min-w-0 flex-1 flex-col">
+			<span class="truncate">{entry.label}</span>
+			<span class="text-sm text-muted">{entry.description}</span>
+		</span>
+	{:else}
+		<span class="flex-1 truncate">{entry.label}</span>
+	{/if}
+{/snippet}
+
 {#snippet renderTrigger(props: MenuTriggerProps)}
 	{#if trigger}{@render trigger(props)}{:else}{@render defaultTrigger(props)}{/if}
 {/snippet}
@@ -114,12 +127,13 @@
 									onclick={() => run(entry)}
 									class={[
 										itemClass,
-										'h-12 text-md hover:bg-surface-2 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-50',
+										entry.description ? 'min-h-12 py-2' : 'h-12',
+										'text-md hover:bg-surface-2 active:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-50',
 										entry.danger ? 'text-danger' : 'text-text'
 									]}
 								>
 									{#if Icon}<Icon size={18} strokeWidth={1.75} aria-hidden="true" />{/if}
-									<span class="flex-1 truncate">{entry.label}</span>
+									{@render itemLabel(entry)}
 									{#if entry.hint}<span class="text-sm text-faint">{entry.hint}</span>{/if}
 									{#if entry.checked}<Check
 											size={18}
@@ -167,12 +181,13 @@
 							onSelect={() => run(entry)}
 							class={[
 								itemClass,
-								'h-9 text-base data-[highlighted]:bg-surface-2',
+								entry.description ? 'min-h-9 max-w-80 py-1.5' : 'h-9',
+								'text-base data-[highlighted]:bg-surface-2',
 								entry.danger ? 'text-danger' : 'text-text'
 							]}
 						>
 							{#if Icon}<Icon size={16} strokeWidth={1.75} aria-hidden="true" />{/if}
-							<span class="flex-1 truncate">{entry.label}</span>
+							{@render itemLabel(entry)}
 							{#if entry.hint}<span class="text-sm text-faint">{entry.hint}</span>{/if}
 							{#if entry.checked}<Check
 									size={16}

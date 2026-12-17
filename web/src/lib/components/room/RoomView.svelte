@@ -16,6 +16,7 @@
 	import { Button, Modal, Skeleton, Spinner, TabPanel, Tabs, toast, type TabItem } from '#lib/ui';
 	import { RoomStore } from '#lib/room/room.svelte.ts';
 	import Player from '#lib/player/Player.svelte';
+	import { youtubeMode } from '#lib/player/youtube-mode.svelte.ts';
 	import AddMedia from './AddMedia.svelte';
 	import ChatComposer from './ChatComposer.svelte';
 	import ChatPanel from './ChatPanel.svelte';
@@ -218,6 +219,7 @@
 			layout,
 			theatre && 'theatre',
 			isYouTube && 'yt',
+			isYouTube && youtubeMode.mode === 'native' && 'yt-native',
 			overlayOpen && 'overlay-open'
 		]}
 		data-layout={layout}
@@ -405,6 +407,10 @@
 	.room.yt:not(.desktop):not(.landscape) .a-player {
 		aspect-ratio: auto;
 		height: calc(100vw * 9 / 16 + 32px);
+	}
+	/* YouTube's own controls: the picture plus the 40 px player strip under it. */
+	.room.yt-native:not(.desktop):not(.landscape) .a-player {
+		height: calc(100vw * 9 / 16 + 40px);
 	}
 	.a-info {
 		grid-area: info;

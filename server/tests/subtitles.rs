@@ -336,6 +336,67 @@ async fn persian_windows_1256_and_encoding_override() {
     assert_eq!(v["preview"], json!([text]));
 }
 
+#[tokio::test]
+async fn short_legacy_files_are_detected() {
+    if !media_tests_enabled("short_legacy_files_are_detected") {
+        return;
+    }
+    let Setup {
+        app: _app,
+        owner,
+        viewer,
+        mp4,
+        ..
+    } = setup().await;
+    let f = upload_media(&owner, "Film.mp4", &mp4).await;
+    let id = f["id"].as_str().unwrap();
+    let srt = |cues: &[&str]| -> String {
+        cues.iter()
+            .enumerate()
+            .map(|(i, t)| {
+                format!(
+                    "{}\r\n00:00:0{i},000 --> 00:00:0{i},900\r\n{t}\r\n\r\n",
+                    i + 1
+                )
+            })
+            .collect()
+    };
+    // Two short Persian cues: chardetng alone reads them as ISO-8859-6.
+    let fa = ["خانه در", "دوست زيرنويس!"];
+    let ru = ["Привет, как дела?", "Пойдём домой."];
+    let fr = ["Ça va très bien, merci.", "Où est la gare ? Déjà là."];
+    let cases: [(&str, &[&str], &'static encoding_rs::Encoding, &str); 4] = [
+        (
+            "Film.fa.srt",
+            &fa,
+            encoding_rs::WINDOWS_1256,
+            "windows-1256",
+        ),
+        ("subs.srt", &fa, encoding_rs::WINDOWS_1256, "windows-1256"),
+        (
+            "Film.ru.srt",
+            &ru,
+            encoding_rs::WINDOWS_1251,
+            "windows-1251",
+        ),
+        ("film.srt", &fr, encoding_rs::WINDOWS_1252, "windows-1252"),
+    ];
+    for (name, cues, enc, label) in cases {
+        let text = srt(cues);
+        let (bytes, _, unmappable) = enc.encode(&text);
+        assert!(!unmappable);
+        let v = add_ok(&owner, id, &format!("filename={name}"), &bytes).await;
+        assert_eq!(v["detectedEncoding"], label, "{name}: {v}");
+        assert_eq!(v["preview"], json!(cues), "{name}");
+        let url = v["subtitle"]["url"].as_str().unwrap();
+        let (s, _, body) = fetch(&viewer, url).await;
+        assert_eq!(s, StatusCode::OK);
+        for cue in cues {
+            assert!(body.contains(cue), "{name}: {body}");
+        }
+    }
+}
+
 /// `PUT /subtitles/:id/encoding`.
 async fn put_encoding(c: &Client, path: &str, encoding: &str) -> (StatusCode, Value) {
     let (s, v, _) = c

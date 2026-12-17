@@ -599,8 +599,12 @@ viewer chooses a track (or none) for themself; the choice is never synchronised.
   Deleting the file deletes its tracks.
 - **Text encoding**: subtitle files in the wild are often not UTF-8 (Windows-1256 for
   Persian and Arabic, Windows-1252, GBK …). Uploads are decoded by BOM, then strict UTF-8,
-  then statistical detection (`chardetng` + `encoding_rs`); the uploader can override the
-  detected encoding when the preview looks wrong.
+  then statistical detection (`chardetng` + `encoding_rs`) with the track's language
+  (given, or taken from the file name) as a hint. Statistics fail on short files — about
+  1 in 20 two-line Persian files came out as ISO-8859-6 or a Latin encoding — so a
+  language written in Arabic script means Windows-1256, and a result of ISO-8859-6, or
+  text that reads purely as Arabic script in Windows-1256, is decoded as Windows-1256.
+  The uploader can always override the encoding when the preview looks wrong.
 - **Conversion** uses ffmpeg with the same hardening as media ingest (file protocol only,
   only the `srt`, `webvtt` and `ass` demuxers with the format forced from the extension,
   time and size limits), followed by Matinee's own validation that keeps nothing but cue

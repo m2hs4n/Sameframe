@@ -300,7 +300,7 @@ pub async fn add_file(
     mut track: NewTrack<'_>,
     keep_source: bool,
 ) -> Result<(SubtitleRow, &'static Encoding, Vec<String>), SubError> {
-    let decoded = text::decode(bytes, forced);
+    let decoded = text::decode(bytes, forced, track.language.as_deref());
     let vtt = convert_text(state, format, &decoded.text).await?;
     track.source = keep_source.then_some((bytes, decoded.encoding, format));
     let row = store(state, track, &vtt).await?;
@@ -318,7 +318,7 @@ pub async fn redecode(
     };
     let format = source_format(src);
     let bytes = tokio::fs::read(storage::blob_path(&state.config, src)).await?;
-    let decoded = text::decode(&bytes, Some(encoding));
+    let decoded = text::decode(&bytes, Some(encoding), None);
     let vtt = convert_text(state, format, &decoded.text).await?;
     write_blob(state, &row.vtt_path, vtt.text.as_bytes()).await?;
     let version = version_of(&vtt.text);

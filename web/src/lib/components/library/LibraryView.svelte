@@ -929,6 +929,7 @@
 	file={preview}
 	folders={folderTree.folders}
 	canConvert={!!preview && canManageFile(user, preview)}
+	canEditSubtitles={!!preview && canManageFile(user, preview)}
 	onwatch={openWatch}
 	onconvert={(f) => void convert(f)}
 />

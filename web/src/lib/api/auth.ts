@@ -3,6 +3,7 @@ import type {
 	ChangePasswordBody,
 	Health,
 	InviteCheck,
+	Meta,
 	LoginBody,
 	RegisterBody,
 	UpdateMeBody,
@@ -13,6 +14,9 @@ import { seg } from './client';
 
 /** GET /health (public) */
 export const health = () => api.get<Health>('/health', { auth: false });
+
+/** GET /meta (public): version and the server's password minimum. */
+export const meta = (signal?: AbortSignal) => api.get<Meta>('/meta', { auth: false, signal });
 
 /** POST /auth/login → user + session cookie. Wrong credentials → 401, too many → 429. */
 export async function login(body: LoginBody): Promise<User> {

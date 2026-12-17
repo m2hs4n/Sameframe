@@ -42,7 +42,8 @@ const media: Media = {
 	thumbnail: null,
 	duration: 600,
 	addedBy: { id: 'u1', name: 'Sam', avatarColor: '#000000' },
-	addedAt: 0
+	addedAt: 0,
+	subtitles: []
 };
 
 const paused = (position: number, seq: number): Playback => ({
@@ -144,6 +145,146 @@ describe('RoomStore optimistic playback', () => {
 		expect(store.playback.position).toBe(100);
 		store.seek(100.6);
 		expect(ws.commands).toHaveLength(1);
+		store.destroy();
+	});
+});
+
+describe('RoomStore own quick commands (no command id in broadcasts)', () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	const own = (playback: Playback, cause: 'seek' | 'pause' | 'play' | 'rate') =>
+		({ t: 'playback', playback, by: 'u1', cause }) as const;
+	const playing = (position: number, seq: number): Playback => ({
+		...paused(position, seq),
+		playing: true
+	});
+
+	it('three quick seeks: older answers do not undo the newer optimistic state', () => {
+		const { store, ws } = join();
+		store.seekBy(10);
+		store.seekBy(10);
+		store.seekBy(10);
+		expect(ws.commands.map((c) => c.position)).toEqual([110, 120, 130]);
+		expect(store.playback.position).toBe(130);
+		ws.receive(own(paused(110, 6), 'seek'));
+		expect(store.playback.position).toBe(130);
+		ws.receive(own(paused(120, 7), 'seek'));
+		expect(store.playback.position).toBe(130);
+		// The next press builds on what the viewer sees, not on a half-answered state.
+		store.seekBy(10);
+		expect(ws.commands.at(-1)).toMatchObject({ position: 140, seq: 7 });
+		ws.receive(own(paused(130, 8), 'seek'));
+		expect(store.playback.position).toBe(140);
+		ws.receive(own(paused(140, 9), 'seek'));
+		expect(store.playback).toMatchObject({ position: 140, seq: 9 });
+		vi.advanceTimersByTime(CONFIRM_MS * 2);
+		expect(store.playback).toMatchObject({ position: 140, seq: 9 });
+		store.destroy();
+	});
+
+	it('a quick seek then pause stays paused while the seek is answered', () => {
+		const { store, ws } = join();
+		ws.receive({ t: 'playback', playback: playing(100, 6), by: 'u2', cause: 'play' });
+		store.seek(130);
+		store.pause(130.2);
+		expect(store.playback).toMatchObject({ playing: false, position: 130.2 });
+		ws.receive(own(playing(130, 7), 'seek'));
+		expect(store.playback).toMatchObject({ playing: false, position: 130.2 });
+		ws.receive(own(paused(130.2, 8), 'pause'));
+		expect(store.playback).toMatchObject({ playing: false, position: 130.2, seq: 8 });
+		store.destroy();
+	});
+
+	it('another member’s change wins over our unanswered seek', () => {
+		const notices: string[] = [];
+		const { store, ws } = join((m) => notices.push(m));
+		store.seek(130);
+		const id = ws.commands[0].id!;
+		// The server applied Bea's pause first; our seek is now stale.
+		ws.receive({ t: 'playback', playback: paused(102, 6), by: 'u2', cause: 'pause' });
+		expect(store.playback).toMatchObject({ position: 102, seq: 6 });
+		ws.receive({
+			t: 'error',
+			code: 'bad_request',
+			message: 'Someone else changed playback.',
+			re: id
+		});
+		expect(store.playback).toMatchObject({ position: 102, seq: 6 });
+		expect(notices).toEqual(['Someone else changed playback.']);
+		vi.advanceTimersByTime(CONFIRM_MS * 2);
+		expect(store.playback.position).toBe(102);
+		store.destroy();
+	});
+
+	it('our answered seek followed by another member’s pause ends at their state', () => {
+		const { store, ws } = join();
+		ws.receive({ t: 'playback', playback: playing(100, 6), by: 'u2', cause: 'play' });
+		store.seek(130);
+		ws.receive(own(playing(130, 7), 'seek'));
+		expect(store.playback).toMatchObject({ playing: true, position: 130, seq: 7 });
+		ws.receive({ t: 'playback', playback: paused(131, 8), by: 'u2', cause: 'pause' });
+		expect(store.playback).toMatchObject({ playing: false, position: 131, seq: 8 });
+		store.destroy();
+	});
+
+	it('a refused command in the middle still converges on the server state', () => {
+		const { store, ws } = join(() => {});
+		store.seekBy(10);
+		store.seekBy(10);
+		store.seekBy(10);
+		const [, second] = ws.commands.map((c) => c.id!);
+		ws.receive(own(paused(110, 6), 'seek'));
+		ws.receive({ t: 'error', code: 'bad_request', message: 'No.', re: second });
+		expect(store.playback.position).toBe(130);
+		ws.receive(own(paused(130, 7), 'seek'));
+		expect(store.playback).toMatchObject({ position: 130, seq: 7 });
+		vi.advanceTimersByTime(CONFIRM_MS * 2);
+		expect(store.playback).toMatchObject({ position: 130, seq: 7 });
+		store.destroy();
+	});
+
+	it('the last refusal reverts to the server state; a lost answer reverts after CONFIRM_MS', () => {
+		const { store, ws } = join(() => {});
+		store.seekBy(10);
+		store.seekBy(10);
+		const [, second] = ws.commands.map((c) => c.id!);
+		ws.receive(own(paused(110, 6), 'seek'));
+		ws.receive({ t: 'error', code: 'bad_request', message: 'No.', re: second });
+		expect(store.playback).toMatchObject({ position: 110, seq: 6 });
+
+		store.seekBy(10);
+		store.seekBy(10);
+		ws.receive(own(paused(120, 7), 'seek'));
+		expect(store.playback.position).toBe(130);
+		// The server deduplicated the second one: nothing answers it.
+		vi.advanceTimersByTime(CONFIRM_MS);
+		expect(store.playback).toMatchObject({ position: 120, seq: 7 });
+		store.destroy();
+	});
+
+	it('a subtitles update of the film keeps our unanswered seek', () => {
+		const { store, ws } = join();
+		store.seek(130);
+		const track = {
+			id: 's1',
+			fileId: 'f1',
+			label: 'English',
+			language: 'en',
+			origin: 'upload' as const,
+			url: '/api/subtitles/s1.vtt?v=1',
+			createdAt: 0
+		};
+		ws.receive({
+			t: 'playback',
+			playback: { ...paused(100, 6), media: { ...media, subtitles: [track] } },
+			by: null,
+			cause: 'media'
+		});
+		expect(store.playback.position).toBe(130);
+		expect(store.playback.media?.subtitles).toEqual([track]);
+		ws.receive(own(paused(130, 7), 'seek'));
+		expect(store.playback).toMatchObject({ position: 130, seq: 7 });
 		store.destroy();
 	});
 });

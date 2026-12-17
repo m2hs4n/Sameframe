@@ -40,6 +40,10 @@
 	import YouTubeModeMenu from './YouTubeModeMenu.svelte';
 	import { bindMediaSession, setMediaMetadata, setMediaPlaybackState } from './media-session';
 	import { volumePref } from './volume.svelte';
+	import { SubtitleController } from '#lib/subtitles/controller.svelte.ts';
+	import SubtitleMenu from '#lib/subtitles/SubtitleMenu.svelte';
+	import SubtitleOverlay from '#lib/subtitles/SubtitleOverlay.svelte';
+	import { canManageFile } from '#lib/components/library/library.ts';
 
 	type Props = {
 		store: RoomStore;
@@ -143,6 +147,52 @@
 	const lockReason = $derived(store.lockReason('control'));
 	const reconnecting = $derived(store.connection === 'reconnecting' && store.everJoined);
 	const canDownload = $derived(session.can('download'));
+
+	/* ---------------------------------------------------------------------------------- */
+	/* Subtitles (HTML5 video only; YouTube has its own) — this viewer's own choice         */
+	/* ---------------------------------------------------------------------------------- */
+
+	const subs = new SubtitleController();
+	/** Matinee draws subtitles for this media. */
+	const hasSubs = $derived(isHtml5 && !isAudio);
+	let ccOpen = $state(false);
+	/** The viewer may add tracks to the current film (owner, `canManageLibrary`, admin). */
+	let ownsFile = $state<{ fileId: string; yes: boolean } | null>(null);
+	const canEditSubs = $derived(
+		media?.source === 'file' &&
+			!!media.ref &&
+			(session.can('manageLibrary') || (ownsFile?.fileId === media.ref && ownsFile.yes))
+	);
+	let barHeight = $state(0);
+
+	// Follows the media and live `Media.subtitles` updates (a track added or removed by anyone).
+	$effect(() => {
+		const m = hasSubs ? media : null;
+		untrack(() => subs.setMedia(m ?? null));
+	});
+
+	/** Looks up whether this viewer owns the film (only the owner may add, besides managers). */
+	function checkFileRights() {
+		const ref = media?.source === 'file' ? media.ref : null;
+		if (!ref || session.can('manageLibrary') || ownsFile?.fileId === ref) return;
+		library
+			.getFile(ref)
+			.then((f) => (ownsFile = { fileId: ref, yes: canManageFile(session.user, f) }))
+			.catch(() => (ownsFile = { fileId: ref, yes: false }));
+	}
+
+	function toggleSubtitles() {
+		if (hasSubs) {
+			if (!subs.toggle()) flash('This film has no subtitles. Open a file from the CC menu.');
+			else if (!subs.active) flash('Subtitles off');
+			poke();
+			return;
+		}
+		if (captions) {
+			setCaptions(!captions.on);
+			poke();
+		}
+	}
 
 	/* ---------------------------------------------------------------------------------- */
 	/* Adapter lifecycle                                                                  */
@@ -585,6 +635,7 @@
 		!store.playback.playing ||
 			controlsBusy ||
 			holdControls ||
+			ccOpen ||
 			modeMenuOpen ||
 			hoverControls ||
 			keyboardInBar ||
@@ -763,6 +814,11 @@
 				e.preventDefault();
 				void toggleFullscreen();
 				break;
+			case 'c':
+				if (!media) return;
+				e.preventDefault();
+				toggleSubtitles();
+				break;
 			case 't':
 				if (onTheatre) {
 					e.preventDefault();
@@ -901,6 +957,16 @@
 						<p class="truncate text-sm text-white/60">Added by {media.addedBy.name}</p>
 					</div>
 				</div>
+			{/if}
+
+			{#if hasSubs}
+				<SubtitleOverlay
+					{video}
+					index={subs.index}
+					offset={subs.offset}
+					style={subs.style}
+					lift={controlsVisible && !error ? barHeight + 4 : null}
+				/>
 			{/if}
 
 			<!--
@@ -1082,6 +1148,7 @@
 					aria-label="Player controls"
 					data-testid="player-controls"
 					data-visible={controlsVisible}
+					bind:clientHeight={barHeight}
 				>
 					<Controls
 						playing={store.playback.playing}
@@ -1112,6 +1179,7 @@
 						onPip={() => void togglePip()}
 						bind:busy={controlsBusy}
 						extra={controlsExtra}
+						cc={hasSubs ? ccButton : undefined}
 					/>
 				</div>
 			{/if}
@@ -1169,6 +1237,10 @@
 		</div>
 	{/if}
 </div>
+
+{#snippet ccButton()}
+	<SubtitleMenu {subs} canEdit={canEditSubs} bind:open={ccOpen} onOpen={checkFileRights} />
+{/snippet}
 
 {#snippet controlsExtra()}
 	{@render barExtra?.()}

@@ -594,6 +594,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 			thumbnail: null,
 			folderId: (body.folderId as string | null) ?? null,
 			quality: (body.quality as DownloadJob['quality']) ?? '1080',
+			subtitles: body.subtitles !== false,
 			status: body.hold ? 'held' : startAt && startAt > now ? 'scheduled' : 'queued',
 			progress: 0,
 			speed: null,

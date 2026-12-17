@@ -4,6 +4,7 @@
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import { Avatar, Checkbox, Menu, Time } from '#lib/ui';
 	import { formatBytes, formatDuration } from '#lib/format.ts';
+	import CcBadge from './CcBadge.svelte';
 	import FileBadges from './FileBadges.svelte';
 	import FileThumb from './FileThumb.svelte';
 	import { typeLabel, type SortKey } from './library';
@@ -215,10 +216,12 @@
 										{file.name}
 									</button>
 									<FileBadges {file} class="relative z-10 min-w-0 max-sm:hidden" />
+									<CcBadge {file} class="relative z-10 shrink-0 max-sm:hidden" />
 								</div>
 								<!-- Phone: the hidden columns, condensed. -->
 								<p class="truncate text-sm text-muted tabular sm:hidden">
 									<FileBadges {file} class="relative z-10 mr-1 align-middle" />
+									<CcBadge {file} class="relative z-10 mr-1 align-middle" />
 									{formatDuration(file.duration)} · {formatBytes(file.size)}
 								</p>
 								{#if where}

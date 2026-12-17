@@ -13,7 +13,17 @@
 		type DownloadProbe,
 		type DownloadQuality
 	} from '#lib/api';
-	import { Button, Field, Input, Segmented, Select, Skeleton, Spinner, toast } from '#lib/ui';
+	import {
+		Button,
+		Checkbox,
+		Field,
+		Input,
+		Segmented,
+		Select,
+		Skeleton,
+		Spinner,
+		toast
+	} from '#lib/ui';
 	import { formatDayTime, formatDuration } from '#lib/format.ts';
 	import FolderPickerModal from '#lib/components/library/FolderPickerModal.svelte';
 	import { folderTree } from '#lib/components/library/folders.svelte.ts';
@@ -43,6 +53,8 @@
 	// svelte-ignore state_referenced_locally
 	let folderId = $state<string | null>(initialFolder);
 	let quality = $state<DownloadQuality>('1080');
+	/** Also fetch the subtitles the site offers (DESIGN §9.2). */
+	let withSubtitles = $state(true);
 	let when = $state<'now' | 'later' | 'hold'>('now');
 	let laterValue = $state(toLocalInput(defaultLater()));
 	let submitted = $state(false);
@@ -165,7 +177,8 @@
 				folderId,
 				quality,
 				startAt: when === 'later' ? laterTs : null,
-				hold: when === 'hold'
+				hold: when === 'hold',
+				subtitles: withSubtitles
 			});
 			toast.success(
 				job.status === 'scheduled' && job.startAt
@@ -317,6 +330,8 @@
 			<Segmented label="When" bind:value={when} options={WHEN} block class="lg:w-auto" />
 		</div>
 	</div>
+
+	<Checkbox bind:checked={withSubtitles} label="Also fetch subtitles" class="self-start" />
 
 	{#if when === 'later'}
 		<Field label="Start at" error={laterError} class="sm:max-w-xs">

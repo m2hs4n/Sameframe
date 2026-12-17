@@ -6,7 +6,9 @@
 	import { library, type Folder, type LibraryFile } from '#lib/api';
 	import { Avatar, Button, Modal, Time } from '#lib/ui';
 	import { formatBytes, formatDuration } from '#lib/format.ts';
+	import CcBadge from './CcBadge.svelte';
 	import FileBadges from './FileBadges.svelte';
+	import SubtitlesSection from './SubtitlesSection.svelte';
 	import { codecLabel, folderLabel, resolutionLabel, siteOf, typeLabel } from './library';
 
 	type Props = {
@@ -14,6 +16,8 @@
 		file: LibraryFile | null;
 		folders?: Folder[] | null;
 		canConvert?: boolean;
+		/** May add, rename and delete subtitle tracks (owner, `canManageLibrary`, admin). */
+		canEditSubtitles?: boolean;
 		onwatch?: (file: LibraryFile) => void;
 		onconvert?: (file: LibraryFile) => void;
 	};
@@ -22,6 +26,7 @@
 		file,
 		folders = null,
 		canConvert = false,
+		canEditSubtitles = false,
 		onwatch,
 		onconvert
 	}: Props = $props();
@@ -127,6 +132,7 @@
 
 			<div class="flex flex-wrap items-center gap-2">
 				<FileBadges {file} />
+				<CcBadge {file} />
 			</div>
 
 			<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-base">
@@ -160,6 +166,10 @@
 					{/if}
 				</dd>
 			</dl>
+
+			{#if file.kind === 'video' && file.status !== 'failed'}
+				<SubtitlesSection {file} canEdit={canEditSubtitles} />
+			{/if}
 		</div>
 	{/if}
 	{#snippet footer()}

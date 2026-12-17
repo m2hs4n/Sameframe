@@ -49,6 +49,8 @@
 		busy?: boolean;
 		/** Extra buttons before captions / PiP / fullscreen (e.g. reactions). */
 		extra?: Snippet;
+		/** Matinee's subtitle button and menu (HTML5 video), in place of the captions toggle. */
+		cc?: Snippet;
 	};
 
 	let {
@@ -75,7 +77,8 @@
 		onFullscreen,
 		onPip,
 		busy = $bindable(false),
-		extra
+		extra,
+		cc
 	}: Props = $props();
 
 	const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -251,12 +254,14 @@
 
 		{@render extra?.()}
 
+		{@render cc?.()}
 		{#if captions}
 			<Button
 				variant="media"
 				icon={Captions}
 				aria-label={captions.on ? 'Turn captions off' : 'Turn captions on'}
 				aria-pressed={captions.on}
+				aria-keyshortcuts="c"
 				onclick={() => onCaptions?.(!captions.on)}
 				class={captions.on ? 'text-accent' : ''}
 			/>

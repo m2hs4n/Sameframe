@@ -24,6 +24,7 @@ const folder = (id: string, parentId: string | null, name = id, by = 'u1'): Fold
 const file = (over: Partial<LibraryFile>): LibraryFile => ({
 	id: 'f',
 	folderId: null,
+	subtitles: [],
 	name: 'a.mp4',
 	size: 1,
 	mime: 'video/mp4',

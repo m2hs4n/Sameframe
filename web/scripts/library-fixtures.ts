@@ -49,6 +49,7 @@ export function file(init: FileInit): LibraryFile {
 	const audio = /\.(mp3|m4a|flac|opus|ogg|wav)$/i.test(init.name);
 	return {
 		folderId: null,
+		subtitles: [],
 		size: 1.4 * GB,
 		mime: audio ? 'audio/mpeg' : 'video/mp4',
 		kind: audio ? 'audio' : 'video',
@@ -173,6 +174,7 @@ const job = (init: Partial<DownloadJob> & Pick<DownloadJob, 'id' | 'url'>): Down
 	thumbnail: null,
 	folderId: null,
 	quality: '1080',
+	subtitles: true,
 	status: 'queued',
 	progress: 0,
 	speed: null,

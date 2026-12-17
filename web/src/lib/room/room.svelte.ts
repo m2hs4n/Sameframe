@@ -7,6 +7,12 @@
  *   server's broadcast (or an `error` echoing the command id) settles them. The server drops
  *   redundant commands silently (ARCHITECTURE §5.4 dedupe), so an optimistic change that no
  *   broadcast confirms within CONFIRM_MS is reverted to the last server state.
+ * - Broadcasts carry no command id. The server applies one user's commands in order and never
+ *   drops them as stale, so a broadcast of our own change (`by` = us, `cause` = the command)
+ *   answers our oldest unanswered command of that kind. While newer commands of ours are still
+ *   unanswered it updates the server state but leaves the optimistic state they built alone —
+ *   otherwise the answer to the first of three quick seeks would move the picture back.
+ *   Everyone else's broadcasts replace the optimistic state at once (first writer wins).
  */
 import { CallStore } from '../call/call.svelte';
 import { formatDuration } from '../format';
@@ -63,6 +69,10 @@ export const CONFIRM_MS = 1500;
 /** The server ignores a seek this close (s) to the expected position (PROTOCOL §3.3). */
 export const SEEK_DEDUPE_S = 0.5;
 
+type PlaybackCommand = 'play' | 'pause' | 'seek' | 'rate';
+type PendingCommand = { id: number; t: PlaybackCommand };
+const COMMAND_CAUSES = new Set<string>(['play', 'pause', 'seek', 'rate']);
+
 const EMPTY_PLAYBACK: Playback = {
 	media: null,
 	playing: false,
@@ -108,10 +118,8 @@ export class RoomStore {
 
 	/** Authoritative playback (without optimistic overlay). */
 	#server: Playback = EMPTY_PLAYBACK;
-	/** Ids of in-flight playback commands (to revert on refusal). */
-	// Plain (non-reactive) bookkeeping below: nothing renders from these.
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity
-	#pendingPlayback = new Set<number>();
+	/** Our unanswered playback commands, oldest first (plain bookkeeping, nothing renders it). */
+	#pendingPlayback: PendingCommand[] = [];
 	#confirmTimer: ReturnType<typeof setTimeout> | null = null;
 	#conn: RoomConnection;
 	#notice: NoticeHandler;
@@ -308,9 +316,13 @@ export class RoomStore {
 			case 'error':
 				if (m.re != null && this.#quiet.delete(m.re)) return;
 				if (this.call.handle(m)) return;
-				if (m.re != null && this.#pendingPlayback.has(m.re)) {
-					this.#clearPending();
-					this.#revert();
+				if (m.re != null && this.#pendingPlayback.some((p) => p.id === m.re)) {
+					// Refused: forget it. Once nothing of ours is in flight, show the server state.
+					this.#pendingPlayback = this.#pendingPlayback.filter((p) => p.id !== m.re);
+					if (!this.#pendingPlayback.length) {
+						this.#clearPending();
+						this.#revert();
+					}
 				}
 				this.#notice(m.message, 'error');
 				return;
@@ -320,9 +332,20 @@ export class RoomStore {
 	#onPlaybackMsg(m: PlaybackMessage) {
 		if (m.playback.seq < this.#server.seq) return;
 		const prev = this.#server;
-		this.#setServerPlayback(m.playback);
-		this.#clearPending();
 		const by = m.by;
+		const ours = !!by && by === this.self?.userId && this.#answer(m.cause);
+		const sameMedia = m.playback.media?.id === prev.media?.id;
+		if (ours && this.#pendingPlayback.length) {
+			// An older command of ours, answered while newer ones are in flight: keep what they built.
+			this.#server = m.playback;
+		} else if (!by && m.cause === 'media' && sameMedia && this.#pendingPlayback.length) {
+			// The film's details changed (e.g. its subtitles), not its playback.
+			this.#server = m.playback;
+			this.playback = { ...this.playback, media: m.playback.media };
+		} else {
+			this.#setServerPlayback(m.playback);
+			this.#clearPending();
+		}
 		if (!by || by === this.self?.userId) {
 			if (m.cause === 'ended' && m.playback.media && m.playback.media.id !== prev.media?.id) {
 				this.#event(`Up next: ${m.playback.media.title}`);
@@ -369,8 +392,22 @@ export class RoomStore {
 		this.#emitPlayback();
 	}
 
+	/**
+	 * A broadcast of our own change answers our oldest unanswered command of that kind; older
+	 * ones before it were dropped by the server as redundant. False when none matches (the change
+	 * came from another tab of ours).
+	 */
+	#answer(cause: string): boolean {
+		if (!COMMAND_CAUSES.has(cause)) return false;
+		const i = this.#pendingPlayback.findIndex((p) => p.t === cause);
+		if (i < 0) return false;
+		this.#pendingPlayback = this.#pendingPlayback.slice(i + 1);
+		if (!this.#pendingPlayback.length) this.#clearPending();
+		return true;
+	}
+
 	#clearPending() {
-		this.#pendingPlayback.clear();
+		this.#pendingPlayback = [];
 		if (this.#confirmTimer) clearTimeout(this.#confirmTimer);
 		this.#confirmTimer = null;
 	}
@@ -473,14 +510,14 @@ export class RoomStore {
 		const seq = this.#cmdSeq();
 		const id = this.#send({ ...cmd, seq });
 		if (id === null) return;
-		this.#pendingPlayback.add(id);
+		this.#pendingPlayback.push({ id, t: cmd.t });
 		this.#optimistic(patch);
 		// Unconfirmed (deduplicated by the server): fall back to the authoritative state.
 		if (this.#confirmTimer) clearTimeout(this.#confirmTimer);
 		this.#confirmTimer = setTimeout(() => {
 			this.#confirmTimer = null;
-			if (!this.#pendingPlayback.size) return;
-			this.#pendingPlayback.clear();
+			if (!this.#pendingPlayback.length) return;
+			this.#pendingPlayback = [];
 			this.#revert();
 		}, CONFIRM_MS);
 	}

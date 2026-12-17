@@ -95,6 +95,10 @@
 				<span class="max-w-64 truncate" title={folder}>{folder}</span>
 				<span aria-hidden="true" class="text-faint">·</span>
 				<span>{qualityLabel(job.quality)}</span>
+				{#if job.subtitles}
+					<span aria-hidden="true" class="text-faint">·</span>
+					<span title="Subtitles the site offers are fetched too">With subtitles</span>
+				{/if}
 				{#if showOwner && job.createdBy}
 					<span aria-hidden="true" class="text-faint">·</span>
 					<span class="inline-flex min-w-0 items-center gap-1">

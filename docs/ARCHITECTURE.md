@@ -605,9 +605,16 @@ viewer chooses a track (or none) for themself; the choice is never synchronised.
   only the `srt`, `webvtt` and `ass` demuxers with the format forced from the extension,
   time and size limits), followed by Matinee's own validation that keeps nothing but cue
   timing and text. ASS styling is dropped.
-- **Playback**: HTML5 sources only (YouTube has its own). Tracks are `<track>` elements
-  fed from `/api/subtitles/:id.vtt`, access checked like the film's stream. The viewer's
-  language preference is remembered and applied to the next film automatically.
+- **Playback**: HTML5 video sources only (YouTube has its own). Matinee draws the cues
+  itself instead of using the browser's `<track>` box: a small parser turns the WebVTT
+  from `/api/subtitles/:id.vtt` (access checked like the film's stream) into cues, and an
+  overlay inside the player box shows the ones active at `mediaTime − offset`, driven by
+  the video's frame callbacks. That is what makes the timing offset, the size and
+  background options, per-line text direction (`dir="auto"`) and a position above the
+  control bar possible, and it works the same in fullscreen. Cue text is inserted as text
+  nodes; only `<i>`, `<b>` and `<u>` survive.
+- **Choice**: per film the last track (or "off"), else the viewer's preferred language,
+  else off. Stored in the browser only; nothing subtitle-related crosses the WebSocket.
 - **Per-viewer extras** (browser only, nothing stored on the server): text size, a timing
   offset of ±10 s for badly timed files, and "Open a subtitle file from this device" for
   any HTML5 source, including direct links.

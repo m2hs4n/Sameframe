@@ -2,6 +2,7 @@
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import { Checkbox, Menu } from '#lib/ui';
 	import { formatBytes } from '#lib/format.ts';
+	import CcBadge from './CcBadge.svelte';
 	import FileBadges from './FileBadges.svelte';
 	import FileThumb from './FileThumb.svelte';
 	import { longpress } from './longpress';
@@ -125,6 +126,11 @@
 							<!-- Opaque backing keeps the badge legible on any thumbnail. -->
 							<span class="relative z-10 inline-flex min-w-0 rounded-full bg-surface shadow-sm">
 								<FileBadges {file} class="min-w-0" />
+							</span>
+						{/if}
+						{#if file.subtitles?.length}
+							<span class="relative z-10 inline-flex rounded-full bg-surface shadow-sm">
+								<CcBadge {file} />
 							</span>
 						{/if}
 					</div>

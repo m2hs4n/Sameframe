@@ -5,6 +5,8 @@
 - [Rooms](#rooms): creating, inviting, what can be played, the queue
 - [Moderating a room](#moderating-a-room): roles, permissions, kick and ban, settings
 - [The player](#the-player): sync, controls, keyboard shortcuts, phones
+- [Subtitles](#subtitles): tracks for library films, adding files, fixing the encoding,
+  choosing your own
 - [Calls and reactions](#calls-and-reactions): talking and seeing each other while watching,
   emoji reactions
 - [Library](#library): folders, uploads, conversion
@@ -33,6 +35,10 @@ Matinee is a closed system: there is no public sign-up. Two global roles exist:
 
 Create people in **Admin → Users → New user** (username, display name, password — use
 *Generate* and send it to them — role and permissions), or send them an invite link.
+
+Passwords can be any length by default, even `1234`: Matinee only shows a quiet hint that
+short passwords are easy to guess. To require longer ones everywhere a password is set
+(new users, resets, invites, Profile), set `MATINEE_PASSWORD_MIN_LENGTH` on the server.
 
 | Permission | Allows | Default for new users |
 |---|---|---|
@@ -87,7 +93,7 @@ Paste a link into the bar under the player (on a phone: the `+` button):
 
 | You paste | It plays as |
 |---|---|
-| a YouTube link (watch, `youtu.be`, shorts, live, music, embed) | the YouTube player; every viewer chooses their own quality in it |
+| a YouTube link (watch, `youtu.be`, shorts, live, music, embed) | the YouTube player — with YouTube's own controls (quality, subtitles) or Matinee's; each viewer chooses |
 | a link to a video or audio file (`.mp4 .webm .mov .m4v .ogv .mkv`, `.mp3 .m4a .aac .ogg .opus .flac .wav …`) | Matinee's own player, loaded by each viewer straight from that host |
 | an HLS stream (`.m3u8`) | Matinee's own player (hls.js, or native on Safari) |
 | any other web page | tried as a direct link, with a warning that it probably will not play, and a **Download to library** button if you have the Download permission |
@@ -163,24 +169,34 @@ spot; you do not need to do anything. The pill at the top shows the state: **In 
 (with the latency to the server), **Syncing…**, or **Reconnecting…** (your video keeps
 playing meanwhile; the room state is restored when the connection is back).
 
-Local things are yours alone: volume and mute, fullscreen, picture-in-picture and
-captions. On YouTube the quality is chosen automatically for your connection, as on
-youtube.com.
+Local things are yours alone: volume and mute, fullscreen, picture-in-picture, subtitles
+and, on YouTube, the quality.
 
 ### Controls
 
-Every source — files, links, streams and YouTube — uses the same control bar: play/pause,
-seek bar (shows buffered ranges; the jump happens when you release), time, volume, speed
-(0.5×–2×, shared with the room), reactions, captions (when the video has them),
-picture-in-picture and fullscreen.
+Files, links and streams use Matinee's control bar: play/pause, seek bar (shows buffered
+ranges; the jump happens when you release), time, volume, speed (0.5×–2×, shared with the
+room), reactions, subtitles (**CC**, see [Subtitles](#subtitles)), picture-in-picture and
+fullscreen.
 
 A click or tap on the picture never pauses or seeks the room: it only shows or hides the
 controls. While the room is paused a large **play** button sits in the middle of the
 picture. Double-click for fullscreen. On touch screens double-tap the left or right third
 to jump 10 s, the middle to go fullscreen.
 
-On YouTube the **captions** button turns subtitles on in your browser's language when the
-video has them (otherwise the first available track); nobody else is affected.
+YouTube has two players, and every viewer picks one with the switch under the video (in
+Matinee's bar: the sliders button); the choice is remembered in that browser:
+
+- **YouTube controls** (the default) — YouTube's own player, so you get its quality,
+  subtitles, audio-track and speed menus. Play, pause and seeking in it act for everyone
+  who has control — including a click on the video, which pauses the room as on
+  youtube.com. Without control, YouTube's menus still work, but play, pause and seek are
+  put back at once with a short notice. Under the picture a slim strip shows the sync
+  state, reactions, Matinee's fullscreen (keeps call bubbles and reactions visible) and the
+  switch.
+- **Matinee controls** — Matinee's bar over the video, as for files; clicks on the video do
+  nothing. The quality is YouTube's automatic choice; its **captions** button turns
+  YouTube's subtitles on in your browser's language (otherwise the first track).
 
 On an iPhone, where Safari has no real fullscreen for a page, fullscreen makes the player
 fill the window instead; leave it with the button again, `Esc`, or the browser's back
@@ -198,6 +214,7 @@ Active when the focus is not in a text field.
 | `↑` / `↓` | volume up / down |
 | `m` | mute |
 | `f` | fullscreen |
+| `c` | subtitles on / off (the last track you used) |
 | `t` | theatre mode (hide the sidebar) |
 | `Esc` | leave fullscreen |
 
@@ -221,6 +238,63 @@ room.
   library files: ask the file's owner or an admin to **Convert** it).
 - A direct `http://` link on a site served over `https://` is blocked by the browser as
   mixed content. Use an `https://` link or download it to the library.
+
+## Subtitles
+
+Films in the library can carry subtitle tracks. The tracks belong to the film, so everyone
+can use them; which one you watch with is your own choice and nobody else sees it.
+
+### Where tracks come from
+
+- **From the file itself** — text subtitles inside an uploaded or downloaded video
+  (SubRip, ASS/SSA, `mov_text`, WebVTT) are added automatically. Picture-based subtitles
+  (Blu-ray PGS, DVD VobSub) cannot be shown by browsers and are skipped.
+- **Added later** — `.srt`, `.vtt`, `.ass` or `.ssa` files, up to 5 MB each and 32 per film,
+  by the film's owner, people with *Manage library*, and admins.
+- **With a download** — *Also fetch subtitles* in the new-download form (on by default)
+  saves the subtitles the site offers (not auto-generated ones).
+
+### Adding files
+
+In the **Library**, open a film and use **Add subtitle file** in its *Subtitles* section —
+pick several files at once or drop them on the section. The language is read from the file
+name (`Film.fa.srt` → Persian, `Film.en.forced.srt` → English). In a room you can also use
+**CC → Add to this film…**; the new track appears for everyone at once. A file row in the
+library shows **CC 2** when the film has two tracks.
+
+From a track's `⋯` menu you can rename it, set its language (search, or type a tag such as
+`fa` or `pt-BR`) or delete it.
+
+### When the text looks wrong
+
+Many subtitle files — most Persian and Arabic ones — are not saved as UTF-8 but in an older
+encoding such as Windows-1256. Matinee detects this and shows the first lines right after
+you add a file. If they look like nonsense (`ÓáÇã` instead of `سلام`), pick the right
+**Encoding** under the preview: Windows-1256 for Persian and Arabic, Windows-1251 for
+Cyrillic, GBK or Big5 for Chinese, and so on. The track is read again at once. Very short
+files are the hardest to detect; check their preview.
+
+### Choosing subtitles
+
+Press **CC** in the control bar (on a phone it opens a sheet) and pick a track — every
+language is shown by its own name, such as *فارسی* or *Deutsch*. Persian, Arabic and Hebrew
+lines are drawn right-to-left. `c` turns subtitles off and back on.
+
+Matinee remembers per browser what you picked for each film and your language: the next
+film that has a track in that language starts with it. Choosing **Off** stops that until you
+pick a track again.
+
+**Options** in the same menu: text size (S, M, L, XL), background (none, dim, solid) and
+**timing** — if the words come too early or too late, move them by −10 to +10 s in 0.1 s
+steps (*Reset* goes back to 0). The timing is kept for that film only, and only for you.
+
+**Open a file from this device…** shows an `.srt` or `.vtt` file from your own computer or
+phone, for you only and only until the film changes; it is not uploaded. This also works for
+direct links and streams, which have no tracks of their own. If its text looks wrong, choose
+the **Encoding** that appears in the menu.
+
+Subtitles are available for library films, links and streams, not for audio. YouTube videos
+use YouTube's own subtitles (see [Controls](#controls)).
 
 ## Calls and reactions
 
@@ -343,6 +417,9 @@ without depending on the remote site. It uses yt-dlp, so it works with YouTube a
    - **Now** — starts as soon as a slot is free (by default two downloads run at once).
    - **Later…** — at a date and time you pick, e.g. at night.
    - **Hold** — waits until you press **Start now**.
+4. Leave **Also fetch subtitles** on to save the subtitles the site offers with the video
+   (see [Subtitles](#subtitles)). If a download with subtitles fails, it is retried once
+   without them.
 
 The list shows progress, speed and remaining time live. Active jobs can be cancelled
 (partial files are removed); failed or cancelled jobs can be retried. Scheduled jobs

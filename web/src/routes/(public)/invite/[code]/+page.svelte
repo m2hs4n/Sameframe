@@ -6,7 +6,8 @@
 	import { session } from '#lib/session.svelte.ts';
 	import { Button, Card, ErrorState, Field, Input, Skeleton } from '#lib/ui';
 	import PasswordInput from '#lib/components/PasswordInput.svelte';
-	import { checkDisplayName, checkPassword, checkUsername } from '#lib/validate.ts';
+	import { checkDisplayName, checkPassword, checkUsername, passwordHint } from '#lib/validate.ts';
+	import { serverMeta } from '#lib/meta.svelte.ts';
 
 	const code = $derived(page.params.code ?? '');
 
@@ -40,8 +41,9 @@
 	const errors = $derived({
 		username: checkUsername(username.trim()),
 		displayName: displayName.trim() ? checkDisplayName(displayName) : null,
-		password: checkPassword(password)
+		password: checkPassword(password, serverMeta.passwordMinLength)
 	});
+	void serverMeta.load();
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
@@ -135,7 +137,7 @@
 			</Field>
 			<Field
 				label="Password"
-				hint="At least 8 characters."
+				hint={passwordHint(password, serverMeta.passwordMinLength)}
 				error={touched ? errors.password : null}
 			>
 				{#snippet children(a)}

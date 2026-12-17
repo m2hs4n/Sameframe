@@ -7,7 +7,8 @@
 	import { session, userCan, type Capability } from '#lib/session.svelte.ts';
 	import { theme, type ThemePref } from '#lib/theme.svelte.ts';
 	import { Avatar, Badge, Button, Card, Field, Input, Segmented, toast } from '#lib/ui';
-	import { checkDisplayName, checkPassword } from '#lib/validate.ts';
+	import { checkDisplayName, checkPassword, passwordHint } from '#lib/validate.ts';
+	import { serverMeta } from '#lib/meta.svelte.ts';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import PasswordInput from '#lib/components/PasswordInput.svelte';
 	import ColorSwatches from '#lib/components/settings/ColorSwatches.svelte';
@@ -49,9 +50,11 @@
 	let currentError = $state<string | null>(null);
 	const pwErrors = $derived({
 		current: current ? null : 'Enter your current password.',
-		next: checkPassword(next),
+		next: checkPassword(next, serverMeta.passwordMinLength),
 		confirm: confirm === next ? null : 'The passwords don’t match.'
 	});
+
+	void serverMeta.load();
 
 	async function changePassword(e: SubmitEvent) {
 		e.preventDefault();
@@ -182,7 +185,7 @@
 			</Field>
 			<Field
 				label="New password"
-				hint="At least 8 characters."
+				hint={passwordHint(next, serverMeta.passwordMinLength)}
 				error={pwTouched ? pwErrors.next : null}
 			>
 				{#snippet children(a)}

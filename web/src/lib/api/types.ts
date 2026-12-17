@@ -78,6 +78,8 @@ export type Media = {
 	duration: number | null;
 	addedBy: UserRef;
 	addedAt: number;
+	/** source "file": the file's tracks; otherwise [] */
+	subtitles: Subtitle[];
 };
 
 export type Playback = {
@@ -183,6 +185,24 @@ export type LibraryFile = {
 	owner: UserRef | null;
 	source: 'upload' | 'download';
 	sourceUrl: string | null;
+	/** ready tracks, ordered by language then label */
+	subtitles: Subtitle[];
+	createdAt: number;
+};
+
+export type SubtitleOrigin = 'embedded' | 'upload' | 'download';
+
+/** A subtitle track of a library file (PROTOCOL §1, §2.6). */
+export type Subtitle = {
+	id: string;
+	fileId: string;
+	/** 1–80 chars, e.g. "English", "فارسی (SDH)" */
+	label: string;
+	/** BCP 47 tag ("en", "fa", "pt-BR") or null if unknown */
+	language: string | null;
+	origin: SubtitleOrigin;
+	/** "/api/subtitles/{id}.vtt?v=…" */
+	url: string;
 	createdAt: number;
 };
 
@@ -221,6 +241,8 @@ export type DownloadJob = {
 	createdAt: number;
 	startedAt: number | null;
 	finishedAt: number | null;
+	/** fetch the site's subtitles with the video */
+	subtitles: boolean;
 };
 
 /* ------------------------------------------------------------------------------------------ */
@@ -237,6 +259,8 @@ export type ErrorCode =
 	| 'too_large'
 	| 'unsupported_media'
 	| 'rate_limited'
+	| 'no_cues'
+	| 'unavailable'
 	| 'internal';
 
 export type ErrorBody = { error: { code: ErrorCode; message: string } };
@@ -247,6 +271,7 @@ export type ErrorBody = { error: { code: ErrorCode; message: string } };
 
 // 2.1 Health
 export type Health = { status: 'ok'; version: string };
+export type Meta = { version: string; passwordMinLength: number };
 
 // 2.2 Auth
 export type LoginBody = { username: string; password: string };
@@ -338,6 +363,14 @@ export type LibraryListing = {
 export type CreateFolderBody = { name: string; parentId: string | null };
 export type UpdateFolderBody = { name?: string; parentId?: string | null };
 export type UpdateFileBody = { name?: string; folderId?: string | null };
+export type UpdateSubtitleBody = { label?: string; language?: string | null };
+export type SubtitleUpload = {
+	subtitle: Subtitle;
+	/** Encoding Standard name, e.g. "UTF-8", "windows-1256" */
+	detectedEncoding: string;
+	/** the first cue texts */
+	preview: string[];
+};
 
 // 2.7 Uploads
 export type UploadSession = { id: string; received: number; size: number; chunkSize: number };
@@ -358,6 +391,8 @@ export type CreateDownloadBody = {
 	quality?: DownloadQuality;
 	startAt?: number | null;
 	hold?: boolean;
+	/** default true: also fetch the subtitles the site offers */
+	subtitles?: boolean;
 };
 
 // 2.9 Server-sent events

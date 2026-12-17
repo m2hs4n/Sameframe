@@ -3,6 +3,7 @@
 	import { Button, Field, Input, Modal, Select, Switch, toast } from '#lib/ui';
 	import { session } from '#lib/session.svelte.ts';
 	import { checkDisplayName, checkPassword, checkUsername } from '#lib/validate.ts';
+	import { serverMeta } from '#lib/meta.svelte.ts';
 	import NewPasswordField from './NewPasswordField.svelte';
 	import { CAPABILITIES, NEW_USER_DEFAULTS } from './perms';
 
@@ -51,7 +52,7 @@
 	const errors = $derived({
 		username: isNew ? checkUsername(username.trim()) : null,
 		displayName: isNew && !displayName.trim() ? null : checkDisplayName(displayName),
-		password: isNew ? checkPassword(password) : null
+		password: isNew ? checkPassword(password, serverMeta.passwordMinLength) : null
 	});
 
 	async function submit(e: SubmitEvent) {

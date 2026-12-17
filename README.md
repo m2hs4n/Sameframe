@@ -28,9 +28,15 @@ Screenshots show scenes from Big Buck Bunny / Sintel / Tears of Steel / Elephant
   a tenth of a second: small drifts are corrected by nudging the playback speed, large
   ones by seeking. Reconnects resynchronise on their own; a phone locking or a tab in the
   background never pauses the room.
-- **Many sources.** YouTube (under Matinee's own control bar, each viewer gets YouTube's
-  automatic quality), direct video/audio links, HLS (`.m3u8`) streams, and files from the
-  shared library.
+- **Many sources.** YouTube, direct video/audio links, HLS (`.m3u8`) streams, and files
+  from the shared library. YouTube has two players and each viewer picks one: YouTube's
+  own (the default: its quality and subtitle menus, a click on the video acts for everyone
+  with control) or Matinee's control bar (clicks on the video do nothing).
+- **Subtitles, each viewer their own.** Tracks are stored with each library film — taken
+  from the file, added as `.srt` / `.vtt` / `.ass` / `.ssa` (Persian and Arabic files in
+  Windows-1256 are detected, with an encoding fix when the text looks wrong) or fetched
+  with a download — and every viewer picks a track, size and timing for themself. Drawn by
+  Matinee, right-to-left lines included; a file from your own device works too.
 - **Room owner in charge.** Kick, ban, lock the room, promote moderators, transfer
   ownership, and decide per room and per person who may control the player, edit the
   queue or chat.
@@ -102,6 +108,7 @@ Environment variables, all optional. The most important ones:
 | `MATINEE_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` / `X-Forwarded-Host` from your proxy. |
 | `MATINEE_ADMIN_USERNAME` | `admin` | First admin account (created only if no admin exists). |
 | `MATINEE_ADMIN_PASSWORD` | *(generated, logged once)* | Its password. |
+| `MATINEE_PASSWORD_MIN_LENGTH` | `1` | Shortest password accepted anywhere (1 = any non-empty password). |
 | `MATINEE_MAX_UPLOAD_MB` | `20480` | Max size of one upload. |
 | `MATINEE_MAX_DOWNLOAD_MB` | `20480` | Max size of one server-side download. |
 | `MATINEE_DOWNLOAD_CONCURRENCY` | `2` | Parallel downloads. |
@@ -262,7 +269,6 @@ Open <http://localhost:5173> and sign in as `admin` / `matinee-dev`. More in
 
 Ideas, roughly in order of interest — contributions welcome:
 
-- Subtitles (`.srt` / `.vtt` uploads and selection for library files).
 - More player adapters: Vimeo, Twitch, SoundCloud.
 - A "wait for everyone" mode that pauses the room while any viewer is buffering.
 - Per-user storage quotas.

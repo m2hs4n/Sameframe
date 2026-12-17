@@ -10,9 +10,28 @@ export function checkUsername(v: string): string | null {
 	return null;
 }
 
-export function checkPassword(v: string): string | null {
-	if (v.length < 8) return 'Use at least 8 characters.';
+/** Below this length a password gets a neutral hint, never an error (DESIGN §9.3). */
+export const SHORT_PASSWORD = 8;
+export const SHORT_PASSWORD_HINT = 'Short passwords are easy to guess.';
+
+/**
+ * A new password against the server's minimum (`GET /meta`, default 1: anything non-empty).
+ * Returns an error message, or null when valid.
+ */
+export function checkPassword(v: string, min = 1): string | null {
+	if (!v.length) return 'Enter a password.';
+	if (v.length < min) return `At least ${min} characters.`;
 	if (v.length > 200) return 'Use at most 200 characters.';
+	return null;
+}
+
+/**
+ * The muted hint under a new-password field: the minimum when the server sets one, and a
+ * neutral note for short passwords. Never blocks anything.
+ */
+export function passwordHint(v: string, min = 1): string | null {
+	if (v.length >= min && v.length > 0 && v.length < SHORT_PASSWORD) return SHORT_PASSWORD_HINT;
+	if (min > 1) return `At least ${min} characters.`;
 	return null;
 }
 

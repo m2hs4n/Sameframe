@@ -34,7 +34,8 @@ const media: Media = {
 	thumbnail: null,
 	duration: 100,
 	addedBy: { id: 'u', name: 'U', avatarColor: '#ffffff' },
-	addedAt: 0
+	addedAt: 0,
+	subtitles: []
 };
 
 const HTML5: SyncCapabilities = { fineRate: true, hardThreshold: HARD_THRESHOLD_HTML5 };

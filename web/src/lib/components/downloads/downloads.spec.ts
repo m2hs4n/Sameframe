@@ -17,6 +17,7 @@ const job = (over: Partial<DownloadJob>): DownloadJob => ({
 	thumbnail: null,
 	folderId: null,
 	quality: '1080',
+	subtitles: true,
 	status: 'queued',
 	progress: 0,
 	speed: null,

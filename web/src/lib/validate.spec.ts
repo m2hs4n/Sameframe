@@ -3,6 +3,8 @@ import {
 	checkItemName,
 	checkPassword,
 	checkUsername,
+	passwordHint,
+	SHORT_PASSWORD_HINT,
 	generatePassword,
 	parseRoomInput,
 	safeNext
@@ -14,9 +16,27 @@ describe('validation', () => {
 		expect(checkUsername('sam.k-1_x')).toBeNull();
 		expect(checkUsername('no spaces')).not.toBeNull();
 	});
-	it('checks passwords', () => {
-		expect(checkPassword('short')).not.toBeNull();
-		expect(checkPassword('long enough')).toBeNull();
+	it('checks passwords against the default minimum of 1', () => {
+		expect(checkPassword('')).toBe('Enter a password.');
+		expect(checkPassword('1')).toBeNull();
+		expect(checkPassword('1234')).toBeNull();
+		expect(checkPassword('x'.repeat(201))).not.toBeNull();
+		// No minimum message at all; a neutral hint below 8 characters, none from 8 on.
+		expect(passwordHint('')).toBeNull();
+		expect(passwordHint('1234')).toBe(SHORT_PASSWORD_HINT);
+		expect(passwordHint('12345678')).toBeNull();
+	});
+	it('checks passwords against a minimum of 8', () => {
+		expect(checkPassword('1234567', 8)).toBe('At least 8 characters.');
+		expect(checkPassword('12345678', 8)).toBeNull();
+		expect(passwordHint('', 8)).toBe('At least 8 characters.');
+		expect(passwordHint('12345678', 8)).toBe('At least 8 characters.');
+	});
+	it('checks passwords against a minimum of 12', () => {
+		expect(checkPassword('long enough', 12)).toBe('At least 12 characters.');
+		expect(checkPassword('long enough!', 12)).toBeNull();
+		expect(passwordHint('abc', 12)).toBe('At least 12 characters.');
+		expect(passwordHint('long enough!', 12)).toBe('At least 12 characters.');
 	});
 	it('checks item names', () => {
 		expect(checkItemName('Holiday.mp4')).toBeNull();

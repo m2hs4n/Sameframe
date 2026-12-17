@@ -2,6 +2,7 @@
 	import { admin, errorMessage, type User } from '#lib/api';
 	import { Button, Modal, toast } from '#lib/ui';
 	import { checkPassword, generatePassword } from '#lib/validate.ts';
+	import { serverMeta } from '#lib/meta.svelte.ts';
 	import NewPasswordField from './NewPasswordField.svelte';
 
 	type Props = { open?: boolean; user: User | null };
@@ -20,7 +21,7 @@
 		}
 	});
 
-	const pwError = $derived(checkPassword(password));
+	const pwError = $derived(checkPassword(password, serverMeta.passwordMinLength));
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();

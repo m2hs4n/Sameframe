@@ -1,31 +1,31 @@
-# Matinee + coturn: a TURN relay for voice/video calls between people whose networks
+# Sameframe + coturn: a TURN relay for voice/video calls between people whose networks
 # cannot connect directly (symmetric NAT, mobile carriers, corporate firewalls).
 #
-#   1. cp .env.example .env and set TURN_SECRET, TURN_EXTERNAL_IP and MATINEE_DOMAIN.
+#   1. cp .env.example .env and set TURN_SECRET, TURN_EXTERNAL_IP and SAMEFRAME_DOMAIN.
 #   2. Open 3478/udp, 3478/tcp and 49160-49359/udp on the firewall (5349/tcp for TLS).
 #   3. docker compose up -d                    (alone, see below), or together with Caddy:
-#      docker compose -p matinee-caddy -f ../caddy/compose.yaml -f compose.yaml up -d
+#      docker compose -p sameframe-caddy -f ../caddy/compose.yaml -f compose.yaml up -d
 #
-# Calls need HTTPS. Alone, this file publishes Matinee on 127.0.0.1 only (calls work from
+# Calls need HTTPS. Alone, this file publishes Sameframe on 127.0.0.1 only (calls work from
 # http://localhost). Combined with the Caddy example as above, Caddy serves HTTPS and
-# Matinee publishes no public port. See README.md.
+# Sameframe publishes no public port. See README.md.
 
-name: matinee-turn
+name: sameframe-turn
 
 services:
-  matinee:
+  sameframe:
     build: ../..
-    # image: ghcr.io/OWNER/matinee:latest
+    # image: ghcr.io/OWNER/sameframe:latest
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${MATINEE_PORT:-8080}:8080"
+      - "127.0.0.1:${SAMEFRAME_PORT:-8080}:8080"
     environment:
       # Use this coturn for STUN too, instead of the default public Google server.
-      MATINEE_ICE_SERVERS: '[{"urls":"stun:${MATINEE_DOMAIN:-watch.example.com}:3478"}]'
-      MATINEE_TURN_URLS: "turn:${MATINEE_DOMAIN:-watch.example.com}:3478?transport=udp,turn:${MATINEE_DOMAIN:-watch.example.com}:3478?transport=tcp"
-      MATINEE_TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET in .env (openssl rand -hex 32)}
+      SAMEFRAME_ICE_SERVERS: '[{"urls":"stun:${SAMEFRAME_DOMAIN:-watch.example.com}:3478"}]'
+      SAMEFRAME_TURN_URLS: "turn:${SAMEFRAME_DOMAIN:-watch.example.com}:3478?transport=udp,turn:${SAMEFRAME_DOMAIN:-watch.example.com}:3478?transport=tcp"
+      SAMEFRAME_TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET in .env (openssl rand -hex 32)}
     volumes:
-      - matinee-data:/data
+      - sameframe-data:/data
 
   coturn:
     image: coturn/coturn
@@ -48,9 +48,9 @@ services:
       - -c
       - /etc/coturn/turnserver.conf
       - --static-auth-secret=${TURN_SECRET:?set TURN_SECRET in .env (openssl rand -hex 32)}
-      - --realm=${MATINEE_DOMAIN:-watch.example.com}
+      - --realm=${SAMEFRAME_DOMAIN:-watch.example.com}
       # Public IPv4 of this host (behind a home router: the router's public address).
       - --external-ip=${TURN_EXTERNAL_IP:?set TURN_EXTERNAL_IP in .env (this host's public IP)}
 
 volumes:
-  matinee-data:
+  sameframe-data:

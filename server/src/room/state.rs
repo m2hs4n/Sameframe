@@ -126,7 +126,7 @@ pub struct RoomInit {
     pub roster: Vec<MemberRecord>,
     /// Prefix that makes chat ids unique across actor incarnations.
     pub chat_id_prefix: String,
-    /// `MATINEE_CALL_MAX`: participants the call holds.
+    /// `SAMEFRAME_CALL_MAX`: participants the call holds.
     pub call_max: usize,
     /// Makes a fresh, unguessable peer id for each call session.
     pub new_peer_id: fn() -> String,

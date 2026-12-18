@@ -1,22 +1,22 @@
-# Matinee with its data in a host directory (./data next to this file) instead of a named
+# Sameframe with its data in a host directory (./data next to this file) instead of a named
 # Docker volume — handy for backups, a NAS share, or a separate disk for media.
 #
 #   mkdir -p data && sudo chown -R 1000:1000 data    # or your own uid/gid, see README
 #   docker compose up -d
 
-name: matinee-bind
+name: sameframe-bind
 
 services:
-  matinee:
+  sameframe:
     build: ../..
-    # image: ghcr.io/OWNER/matinee:latest
+    # image: ghcr.io/OWNER/sameframe:latest
     restart: unless-stopped
     # Run as the owner of the host directory. 1000:1000 is the image default; set
-    # MATINEE_UID / MATINEE_GID (e.g. in .env) to match `id -u` / `id -g` on the host.
-    user: "${MATINEE_UID:-1000}:${MATINEE_GID:-1000}"
+    # SAMEFRAME_UID / SAMEFRAME_GID (e.g. in .env) to match `id -u` / `id -g` on the host.
+    user: "${SAMEFRAME_UID:-1000}:${SAMEFRAME_GID:-1000}"
     ports:
-      - "${MATINEE_PORT:-8080}:8080"
+      - "${SAMEFRAME_PORT:-8080}:8080"
     volumes:
-      # Database, media, thumbnails and temp files must share ONE filesystem: Matinee
+      # Database, media, thumbnails and temp files must share ONE filesystem: Sameframe
       # moves finished uploads and downloads into the library with a rename.
-      - ${MATINEE_DATA_PATH:-./data}:/data
+      - ${SAMEFRAME_DATA_PATH:-./data}:/data

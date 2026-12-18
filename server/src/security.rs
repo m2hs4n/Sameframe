@@ -82,7 +82,7 @@ fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
         .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
 }
 
-/// Whether the request's `Origin` is acceptable. With `MATINEE_PUBLIC_URL` set it must
+/// Whether the request's `Origin` is acceptable. With `SAMEFRAME_PUBLIC_URL` set it must
 /// equal that origin; otherwise its host must equal the request's `Host`.
 pub fn origin_allowed(config: &Config, headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()) else {
@@ -123,7 +123,7 @@ pub async fn origin_guard(State(state): State<AppState>, req: Request, next: Nex
     next.run(req).await
 }
 
-/// The client's IP: the peer address, or with `MATINEE_TRUST_PROXY` the last
+/// The client's IP: the peer address, or with `SAMEFRAME_TRUST_PROXY` the last
 /// `X-Forwarded-For` entry (the one appended by our own reverse proxy).
 pub struct ClientIp(pub String);
 
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn origin_with_public_url_and_proxy() {
-        let c = config(&[("MATINEE_PUBLIC_URL", "https://watch.example.com")]);
+        let c = config(&[("SAMEFRAME_PUBLIC_URL", "https://watch.example.com")]);
         assert!(origin_allowed(
             &c,
             &headers(&[
@@ -217,12 +217,12 @@ mod tests {
                 ("host", "internal:8080")
             ])
         ));
-        let c = config(&[("MATINEE_TRUST_PROXY", "true")]);
+        let c = config(&[("SAMEFRAME_TRUST_PROXY", "true")]);
         assert!(origin_allowed(
             &c,
             &headers(&[
                 ("origin", "https://watch.example.com"),
-                ("host", "matinee:8080"),
+                ("host", "sameframe:8080"),
                 ("x-forwarded-host", "watch.example.com")
             ])
         ));

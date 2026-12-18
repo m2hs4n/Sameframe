@@ -1,4 +1,4 @@
-# Contributing to Matinee
+# Contributing to Sameframe
 
 Thanks for your interest. Bug reports, fixes, documentation and well-scoped features are
 all welcome.
@@ -6,7 +6,7 @@ all welcome.
 ## Before you start
 
 - **Bugs**: open an issue with the bug template. Include the version (`/api/health`
-  shows it), how you run Matinee (Docker / bare metal, reverse proxy) and browser.
+  shows it), how you run Sameframe (Docker / bare metal, reverse proxy) and browser.
 - **Features**: open an issue first so we can agree on the scope. Check the
   [non-goals](docs/ARCHITECTURE.md#1-goals-and-non-goals) — screen sharing, voice chat
   and re-streaming third-party video are deliberately out of scope for v1.
@@ -20,7 +20,7 @@ The short version (details in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)):
 make dev        # server on :8080 + web dev server on :5173; Ctrl-C stops both
 ```
 
-Then open <http://localhost:5173> and sign in as `admin` / `matinee-dev`.
+Then open <http://localhost:5173> and sign in as `admin` / `sameframe-dev`.
 
 ## The rules that matter
 

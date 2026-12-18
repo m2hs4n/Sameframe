@@ -8,7 +8,7 @@
 	const id = $derived(page.params.id ?? '');
 </script>
 
-<svelte:head><title>Room · Matinee</title></svelte:head>
+<svelte:head><title>Room · Sameframe</title></svelte:head>
 
 {#key `${id}:${generation}`}
 	<RoomView {id} onRejoin={() => generation++} />

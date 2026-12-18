@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Matinee's own subtitle renderer (DESIGN §9.2): bottom-centred inside the player box (so it
+	 * Sameframe's own subtitle renderer (DESIGN §9.2): bottom-centred inside the player box (so it
 	 * is in real fullscreen and in the fill-window fallback too), lifted above the control bar
 	 * while that is visible, one `dir="auto"` line per cue line so Persian, Arabic and Hebrew read
 	 * right-to-left, sized from the player's height. Driven by the video clock

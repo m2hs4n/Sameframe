@@ -1,5 +1,5 @@
 //! The processing pipeline (ARCHITECTURE §8.2): a job queue with
-//! `MATINEE_PROCESS_CONCURRENCY` slots.
+//! `SAMEFRAME_PROCESS_CONCURRENCY` slots.
 //!
 //! Ingest: ffprobe → reject non-media → automatic stream-copy remux into MP4 for web-safe
 //! codecs in other containers → `+faststart` when an MP4's `moov` sits after `mdat` →

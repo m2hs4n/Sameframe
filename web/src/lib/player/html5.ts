@@ -8,7 +8,7 @@
  *
  * Raw media element events are NEVER treated as user intent (ARCHITECTURE §5.4): a backgrounded
  * tab or a locked phone pausing the element must not pause the room. Intent only comes from
- * Matinee's controls, keyboard shortcuts and Media Session handlers.
+ * Sameframe's controls, keyboard shortcuts and Media Session handlers.
  */
 import type { Media } from '../api/types';
 import { HARD_THRESHOLD_HTML5, type PlayerSnapshot, type SyncCapabilities } from '../room/sync';

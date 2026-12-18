@@ -119,8 +119,8 @@ async function newPage(
 	});
 	await context.addInitScript(
 		([t, v]) => {
-			localStorage.setItem('matinee.theme', t);
-			if (v) localStorage.setItem('matinee.library.view', JSON.stringify(v));
+			localStorage.setItem('sameframe.theme', t);
+			if (v) localStorage.setItem('sameframe.library.view', JSON.stringify(v));
 		},
 		[theme, init.view ?? ''] as const
 	);
@@ -1055,7 +1055,7 @@ async function main() {
 		'npx',
 		['vite', 'dev', '--host', '127.0.0.1', '--port', '5175', '--strictPort', '--bypass-lock'],
 		{
-			MATINEE_API: MOCK
+			SAMEFRAME_API: MOCK
 		}
 	);
 	let browser: Browser | null = null;

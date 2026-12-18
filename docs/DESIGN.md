@@ -1,4 +1,4 @@
-# Matinee — UI design
+# Sameframe — UI design
 
 The interface spec for `web/`. Dark, calm, cinema-like: the video is the brightest thing on
 screen and the chrome stays out of its way. One warm accent (marquee amber). Dense where
@@ -86,7 +86,7 @@ than hand-rolling focus management. Icons: Lucide, 18 px in controls, 1.75 strok
 
 Signed-in pages other than the room share one shell.
 
-- **Desktop (≥ `md`)**: 56 px top bar — wordmark "Matinee" left; nav links `Rooms`,
+- **Desktop (≥ `md`)**: 56 px top bar — wordmark "Sameframe" left; nav links `Rooms`,
   `Library`, `Downloads` (only with `canDownload`), `Admin` (admins) centre-left; user
   menu (avatar → Profile, Theme, Sign out) right. Content max-width 1200 px, 24 px gutters.
 - **Phone (< `md`)**: 48 px top bar with wordmark and avatar; the nav becomes a bottom tab
@@ -106,7 +106,7 @@ After sign-in, return to the page originally requested (e.g. a room link).
 
 ### 5.2 Accept invite · `/invite/[code]`
 
-Same card: "You've been invited to Matinee" → username, display name, password. Invalid or
+Same card: "You've been invited to Sameframe" → username, display name, password. Invalid or
 expired code → a clear dead-end message.
 
 ### 5.3 Rooms (dashboard) · `/`
@@ -176,7 +176,7 @@ Tabs: **Users** · **Invites** · **System**.
   permissions.
 - **Invites**: "New invite" (uses, expiry, permission presets) → shows the link with a Copy
   button. List with uses `1 / 5`, expiry, Revoke.
-- **System**: storage bar (library size, free disk), counts, versions of Matinee, ffmpeg,
+- **System**: storage bar (library size, free disk), counts, versions of Sameframe, ffmpeg,
   yt-dlp.
 
 ### 5.7 Profile · `/settings`
@@ -193,7 +193,7 @@ Full-bleed, no app shell, no page scroll on desktop.
 
 ```
 ┌──────────────────────────────────────────────────────────────┬─────────────────────────┐
-│ ← Matinee   Movie night ✎        ⟳ In sync · 38 ms   ◉◉◉ +2  │ Chat  Queue 3  People 5 ⚙│
+│ ← Sameframe   Movie night ✎        ⟳ In sync · 38 ms   ◉◉◉ +2  │ Chat  Queue 3  People 5 ⚙│
 ├──────────────────────────────────────────────────────────────┤─────────────────────────│
 │                                                              │                         │
 │                                                              │   (active tab content)  │
@@ -358,7 +358,7 @@ This section overrides §6 wherever they differ.
 
 ### 8.1 One player for every source
 
-- The Matinee control bar (§6.4) is used for **all** media, YouTube included. The YouTube
+- The Sameframe control bar (§6.4) is used for **all** media, YouTube included. The YouTube
   embed has no controls of its own and sits under a transparent shield.
 - **A click or tap on the picture never plays or pauses.** It shows the controls (and hides
   them again if they were showing). Double-click / double-tap centre: fullscreen;
@@ -397,7 +397,7 @@ The people watching are part of the picture, not a list hidden in a tab.
 - States: asking for permission ("Allow microphone access in your browser"), denied (how to
   re-enable), no device, call full, connecting to a person (spinner on the tile), failed to
   connect to a person (retry on the tile; hint about TURN for the admin), and **insecure
-  origin** ("Calls need HTTPS. Ask the admin to put Matinee behind HTTPS.") shown instead
+  origin** ("Calls need HTTPS. Ask the admin to put Sameframe behind HTTPS.") shown instead
   of the Join button.
 - Your own tile is mirrored, labelled "You", and never plays your own audio.
 - The film's volume and the call volume are separate sliders.
@@ -443,16 +443,16 @@ Overrides earlier sections where they differ.
 
 ### 9.1 YouTube: two players, the viewer chooses
 
-- **YouTube's own player is the default.** The embed shows YouTube's controls; Matinee's
+- **YouTube's own player is the default.** The embed shows YouTube's controls; Sameframe's
   overlay bar, centre button and shield are not rendered. Viewers get YouTube's quality,
   subtitles, audio track and speed menus.
 - A slim **player strip** sits directly under the picture for YouTube in this mode (it is
-  part of the "Now playing" row on desktop): sync status, reactions button, Matinee's
+  part of the "Now playing" row on desktop): sync status, reactions button, Sameframe's
   fullscreen (keeps call bubbles and reactions visible; YouTube's own fullscreen button
   also works but shows the bare video), and the mode switch.
 - **Mode switch**: a small menu button labelled with the current mode — "YouTube controls"
-  / "Matinee controls" — with one line of explanation each ("Quality and subtitles from
-  YouTube. A click on the video pauses for everyone." / "Matinee's bar. Clicks on the
+  / "Sameframe controls" — with one line of explanation each ("Quality and subtitles from
+  YouTube. A click on the video pauses for everyone." / "Sameframe's bar. Clicks on the
   video do nothing."). The choice is per viewer and remembered.
 - Without `control`: YouTube's controls stay visible (quality and subtitles must remain
   usable), but play, pause and seek are put back at once and a quiet notice appears, at
@@ -462,7 +462,7 @@ Overrides earlier sections where they differ.
   above the "Now playing" row; phone: directly under the picture) and shows the status in
   words ("In sync", "Paused · in sync", "Syncing…", "Buffering…"), a "View only" lock
   without `control`, reactions, fullscreen (picture plus strip) and the mode menu. In
-  Matinee's bar the mode switch is a sliders button. The no-control notice sits top-left
+  Sameframe's bar the mode switch is a sliders button. The no-control notice sits top-left
   under YouTube's title, two lines at most.
 
 ### 9.2 Subtitles
@@ -477,7 +477,7 @@ Overrides earlier sections where they differ.
     (−10 s … +10 s in 0.1 s steps, with "reset").
 - `c` toggles subtitles on/off (last used track). The button shows a filled state when a
   track is on. The remembered language is applied silently to the next film.
-- Subtitles are drawn by Matinee (not the browser's default cue box): bottom-centred above
+- Subtitles are drawn by Sameframe (not the browser's default cue box): bottom-centred above
   the control bar, moving up while the bar is visible, `dir="auto"` per line so Persian,
   Arabic and Hebrew read correctly, at most ~80 % of the picture width, readable shadow.
 - **Library**: the file's detail panel gets a "Subtitles" section: list (label, language,

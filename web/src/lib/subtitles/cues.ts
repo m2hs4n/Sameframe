@@ -1,11 +1,11 @@
 /**
- * Subtitle cues for Matinee's own renderer (DESIGN §9.2): a small WebVTT parser, SRT → cues for
+ * Subtitle cues for Sameframe's own renderer (DESIGN §9.2): a small WebVTT parser, SRT → cues for
  * files opened from the viewer's device, and the active-cue lookup.
  *
  * Framework-free and DOM-free: cue text becomes lines of styled runs; the overlay builds DOM
  * nodes from them with `createElement` / `textContent` — cue text is never parsed as HTML.
  * Only `<i>`, `<b>` and `<u>` survive; every other tag (voice spans, classes, ruby, font,
- * timestamps) is dropped and its text kept. Cue settings are ignored: Matinee places cues itself.
+ * timestamps) is dropped and its text kept. Cue settings are ignored: Sameframe places cues itself.
  */
 
 /** A run of text with the styles of the tags around it. */

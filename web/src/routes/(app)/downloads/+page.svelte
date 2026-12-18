@@ -86,7 +86,7 @@
 	}
 </script>
 
-<svelte:head><title>Downloads · Matinee</title></svelte:head>
+<svelte:head><title>Downloads · Sameframe</title></svelte:head>
 
 <div class="flex flex-col gap-6">
 	<PageHeader

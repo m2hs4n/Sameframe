@@ -16,7 +16,7 @@ published with credit to the reporter, unless you prefer to stay anonymous.
 
 ## Supported versions
 
-Only the latest release receives security fixes. Matinee is self-hosted: keep your
+Only the latest release receives security fixes. Sameframe is self-hosted: keep your
 container image up to date (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#upgrading)).
 
 ## Scope
@@ -28,6 +28,6 @@ Out of scope: vulnerabilities in yt-dlp, ffmpeg, deno or the base image themselv
 them upstream; we will update the image), and problems that need an already compromised
 admin account or host.
 
-The design choices behind Matinee's security (sessions, origin checks, CSP, process
+The design choices behind Sameframe's security (sessions, origin checks, CSP, process
 spawning) are summarised in [docs/ARCHITECTURE.md §12](docs/ARCHITECTURE.md#12-security)
 and the hardening checklist in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#security-checklist).

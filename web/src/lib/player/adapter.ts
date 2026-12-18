@@ -3,7 +3,7 @@
  *
  * An adapter wraps one concrete player (HTML5 <video>/<audio>, the YouTube IFrame player, …)
  * behind a small imperative API that the sync driver controls. Adapters never decide what the
- * room does. HTML5 media plays under Matinee's own control bar, whose buttons, the keyboard
+ * room does. HTML5 media plays under Sameframe's own control bar, whose buttons, the keyboard
  * shortcuts and Media Session are the only sources of commands; YouTube with its own controls
  * reports intent through its arbiter instead (ARCHITECTURE §5.4).
  */

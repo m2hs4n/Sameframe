@@ -1,13 +1,13 @@
-# Matinee behind Traefik v3 with Let's Encrypt (TLS challenge).
+# Sameframe behind Traefik v3 with Let's Encrypt (TLS challenge).
 #
 #   1. Point a DNS record at this host; open ports 80 and 443.
-#   2. Set MATINEE_DOMAIN and ACME_EMAIL (here or in a .env file next to this file).
+#   2. Set SAMEFRAME_DOMAIN and ACME_EMAIL (here or in a .env file next to this file).
 #   3. docker compose up -d
 #
-# Already running Traefik? Copy only the `matinee` service with its labels and attach it
+# Already running Traefik? Copy only the `sameframe` service with its labels and attach it
 # to your Traefik network; adjust the entrypoint and certresolver names.
 
-name: matinee-traefik
+name: sameframe-traefik
 
 services:
   traefik:
@@ -32,22 +32,22 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - letsencrypt:/letsencrypt
 
-  matinee:
+  sameframe:
     build: ../..
-    # image: ghcr.io/OWNER/matinee:latest
+    # image: ghcr.io/OWNER/sameframe:latest
     restart: unless-stopped
     environment:
-      MATINEE_PUBLIC_URL: https://${MATINEE_DOMAIN:-watch.example.com}
-      MATINEE_TRUST_PROXY: "true"
+      SAMEFRAME_PUBLIC_URL: https://${SAMEFRAME_DOMAIN:-watch.example.com}
+      SAMEFRAME_TRUST_PROXY: "true"
     volumes:
-      - matinee-data:/data
+      - sameframe-data:/data
     labels:
       - traefik.enable=true
-      - traefik.http.routers.matinee.rule=Host(`${MATINEE_DOMAIN:-watch.example.com}`)
-      - traefik.http.routers.matinee.entrypoints=websecure
-      - traefik.http.routers.matinee.tls.certresolver=le
-      - traefik.http.services.matinee.loadbalancer.server.port=8080
+      - traefik.http.routers.sameframe.rule=Host(`${SAMEFRAME_DOMAIN:-watch.example.com}`)
+      - traefik.http.routers.sameframe.entrypoints=websecure
+      - traefik.http.routers.sameframe.tls.certresolver=le
+      - traefik.http.services.sameframe.loadbalancer.server.port=8080
 
 volumes:
-  matinee-data:
+  sameframe-data:
   letsencrypt:

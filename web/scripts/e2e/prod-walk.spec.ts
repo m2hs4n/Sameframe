@@ -1,7 +1,7 @@
 /**
  * Production walk: signs in and visits every page and major state of the app while
  * collecting Content-Security-Policy violations, page errors, console errors and failed
- * requests. Meant for the backend serving the built SPA (`MATINEE_STATIC_DIR`), where the
+ * requests. Meant for the backend serving the built SPA (`SAMEFRAME_STATIC_DIR`), where the
  * real CSP, cookies, origin check, precompressed assets and the SPA fallback apply:
  *
  *   E2E_BASE_URL=http://127.0.0.1:8080 E2E_MEDIA_URL=http://127.0.0.1:18181 \
@@ -114,8 +114,8 @@ async function context(browser: Browser, signedIn = true) {
 	const ctx = await newE2EContext(browser, VIEWPORT);
 	await watch(ctx);
 	await ctx.addInitScript(() => {
-		if (location.origin !== 'null' && !localStorage.getItem('matinee.theme'))
-			localStorage.setItem('matinee.theme', 'dark');
+		if (location.origin !== 'null' && !localStorage.getItem('sameframe.theme'))
+			localStorage.setItem('sameframe.theme', 'dark');
 	});
 	if (signedIn) await login(ctx.request, env.adminUser, env.adminPass);
 	return ctx;
@@ -154,7 +154,7 @@ async function room() {
 			sync: { state: string };
 			playback: { playing: boolean; media: { source: string; title: string } | null };
 		};
-		const r = (window as unknown as { __matineeRoom?: R }).__matineeRoom;
+		const r = (window as unknown as { __sameframeRoom?: R }).__sameframeRoom;
 		return {
 			state: r?.sync.state ?? null,
 			playing: r?.playback.playing ?? false,
@@ -325,7 +325,7 @@ test('room: tabs and deep-link reload (SPA fallback)', async () => {
 
 test('library: grid, list, preview, folder, upload through the UI', async () => {
 	step = 'library-grid';
-	await page.evaluate(() => localStorage.setItem('matinee.library.view', JSON.stringify('grid')));
+	await page.evaluate(() => localStorage.setItem('sameframe.library.view', JSON.stringify('grid')));
 	await page.goto('/library');
 	await expect(page.getByRole('button', { name: libraryName, exact: true }).first()).toBeVisible();
 	step = 'library-preview';
@@ -337,7 +337,7 @@ test('library: grid, list, preview, folder, upload through the UI', async () => 
 	);
 	await page.keyboard.press('Escape');
 	step = 'library-list';
-	await page.evaluate(() => localStorage.setItem('matinee.library.view', JSON.stringify('list')));
+	await page.evaluate(() => localStorage.setItem('sameframe.library.view', JSON.stringify('list')));
 	await page.reload();
 	await expect(page.locator('table')).toBeVisible();
 	step = 'library-folder';

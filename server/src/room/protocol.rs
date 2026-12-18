@@ -301,7 +301,7 @@ pub enum RtcLeftReason {
     Moved,
     /// `perms.call` is missing (never had it, or it was revoked).
     Forbidden,
-    /// The call is at `MATINEE_CALL_MAX`.
+    /// The call is at `SAMEFRAME_CALL_MAX`.
     Full,
 }
 

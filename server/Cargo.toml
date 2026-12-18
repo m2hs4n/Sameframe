@@ -1,5 +1,5 @@
 [package]
-name = "matinee-server"
+name = "sameframe-server"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
@@ -8,11 +8,11 @@ license = "MIT"
 publish = false
 
 [lib]
-name = "matinee_server"
+name = "sameframe_server"
 path = "src/lib.rs"
 
 [[bin]]
-name = "matinee-server"
+name = "sameframe-server"
 path = "src/main.rs"
 
 [dependencies]

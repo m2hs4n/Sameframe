@@ -24,22 +24,22 @@ This starts both halves and stops both on Ctrl-C:
   proxies `/api` — including the room WebSocket upgrades — to the server.
 
 Open <http://localhost:5173>. On the first run the admin account is `admin` /
-`matinee-dev` (`DEV_ADMIN_PASSWORD`; it only applies while no admin exists). Delete
+`sameframe-dev` (`DEV_ADMIN_PASSWORD`; it only applies while no admin exists). Delete
 `./data` to start from scratch.
 
 Separately, in two terminals: `make server` and `make web`. Without make:
 
 ```sh
-cd server && MATINEE_DATA_DIR=../data MATINEE_ADMIN_PASSWORD=matinee-dev cargo run
+cd server && SAMEFRAME_DATA_DIR=../data SAMEFRAME_ADMIN_PASSWORD=sameframe-dev cargo run
 cd web && npm ci && npm run dev
 ```
 
-The Vite proxy target is `MATINEE_API` (default `http://127.0.0.1:8080`). It is
+The Vite proxy target is `SAMEFRAME_API` (default `http://127.0.0.1:8080`). It is
 configured with `changeOrigin: false` on purpose: the server's origin check compares
 `Origin` with `Host`, so a proxy that rewrites one of them breaks every POST.
 
 To try the production setup locally: `make build`, then run
-`server/target/release/matinee-server` with `MATINEE_STATIC_DIR=web/build` and open
+`server/target/release/sameframe-server` with `SAMEFRAME_STATIC_DIR=web/build` and open
 <http://localhost:8080>.
 
 ## Make targets
@@ -79,7 +79,7 @@ make lint         # cargo fmt --check, cargo clippy --all-targets -D warnings,
   Chrome (`channel: 'chrome'`; Playwright's bundled Chromium has no H.264):
 
   ```sh
-  E2E_BASE_URL=http://localhost:5173 E2E_ADMIN_PASSWORD=matinee-dev \
+  E2E_BASE_URL=http://localhost:5173 E2E_ADMIN_PASSWORD=sameframe-dev \
   E2E_MEDIA_URL=http://127.0.0.1:18181 E2E_MEDIA_DIR=/path/to/media \
   npm run test:e2e          # in web/
   ```
@@ -89,14 +89,14 @@ make lint         # cargo fmt --check, cargo clippy --all-targets -D warnings,
   variable (accounts, optional live YouTube / HLS checks, headed mode, traces).
   To test the production configuration (real Content-Security-Policy, precompressed
   assets, SPA fallback) point `E2E_BASE_URL` at the server itself instead of Vite, e.g.
-  `http://127.0.0.1:8080` with `MATINEE_STATIC_DIR=../web/build`. `prod-walk.spec.ts`
+  `http://127.0.0.1:8080` with `SAMEFRAME_STATIC_DIR=../web/build`. `prod-walk.spec.ts`
   (`npm run test:e2e -- prod-walk`) visits every page and fails on any CSP violation,
   console error or failed request. The specs reach the room store through a hook that
-  only exists when `window.__matineeE2E` is set before load.
+  only exists when `window.__sameframeE2E` is set before load.
   Restart the server after every `npm run build`: it computes the CSP hash of the page's
   inline script once at startup, so a rebuilt page is blocked until then. The call specs
   run Chrome with fake camera and microphone devices.
-- `matinee-server --version` and `--help` print and exit; any other argument is an error.
+- `sameframe-server --version` and `--help` print and exit; any other argument is an error.
 
 CI (`.github/workflows/ci.yml`) runs the unit and integration tests, lint, `svelte-check`,
 `npm run build` and a Docker build on every push and pull request.
@@ -104,7 +104,7 @@ CI (`.github/workflows/ci.yml`) runs the unit and integration tests, lint, `svel
 ## Project layout
 
 ```
-server/            Rust crate `matinee-server` (axum, tokio, sqlx/SQLite)
+server/            Rust crate `sameframe-server` (axum, tokio, sqlx/SQLite)
   migrations/      SQL migrations, embedded at compile time, run at start
   src/api/         REST handlers           src/room/      realtime core (actor per room)
   src/auth/        sessions, passwords      src/media/     URL resolve, ffprobe, processing
@@ -168,8 +168,8 @@ To add a source, for example Vimeo:
 ## Docker image
 
 ```sh
-make docker                       # docker build -t matinee:local .
-docker build --build-arg BUILD_JOBS=8 -t matinee:local .     # faster, needs more RAM
+make docker                       # docker build -t sameframe:local .
+docker build --build-arg BUILD_JOBS=8 -t sameframe:local .     # faster, needs more RAM
 docker buildx build --platform linux/amd64,linux/arm64 .     # multi-arch
 ```
 

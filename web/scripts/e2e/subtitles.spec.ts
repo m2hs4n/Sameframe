@@ -1,12 +1,12 @@
 /**
- * Subtitles (DESIGN §9.2, ARCHITECTURE §16), against a running Matinee with ffmpeg:
+ * Subtitles (DESIGN §9.2, ARCHITECTURE §16), against a running Sameframe with ffmpeg:
  * library uploads with the encoding fix, per-viewer choice in a room with two viewers, live
  * track changes, local files, fullscreen menus and rights.
  *
  *   E2E_MEDIA_DIR=… (needs long.mp4)  E2E_SHOTS_DIR=… (optional: screenshots)
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
@@ -129,7 +129,7 @@ type R = {
 	};
 };
 const store = (p: Page) =>
-	p.evaluateHandle(() => (window as unknown as { __matineeRoom: R }).__matineeRoom);
+	p.evaluateHandle(() => (window as unknown as { __sameframeRoom: R }).__sameframeRoom);
 
 async function addFile(p: Page, id: string) {
 	await (await store(p)).evaluate((r, x) => r.addFile(x, 'now'), id);
@@ -196,7 +196,9 @@ async function openPreview(p: Page, name: string) {
 
 test.beforeAll(async ({ browser }) => {
 	// A bright test video for the light-theme legibility check (and the second film).
-	tmp = mkdtempSync(path.join(homedir(), '.cache', 'matinee-dev', 'e2e-subs-'));
+	const scratch = path.join(homedir(), '.cache', 'sameframe-dev');
+	mkdirSync(scratch, { recursive: true });
+	tmp = mkdtempSync(path.join(scratch, 'e2e-subs-'));
 	const brightPath = path.join(tmp, 'bright.mp4');
 	execFileSync(
 		'ffmpeg',
@@ -418,7 +420,7 @@ test('room: the choice survives a reload; the preferred language picks a second 
 
 	// Light theme, a cue over a bright frame.
 	await pick(a, /فارسی/);
-	await a.evaluate(() => localStorage.setItem('matinee.theme', 'light'));
+	await a.evaluate(() => localStorage.setItem('sameframe.theme', 'light'));
 	await a.reload();
 	await expect.poll(() => lines(a), { timeout: 20_000 }).toEqual([FA1, FA2]);
 	await a.mouse.move(5, 5);

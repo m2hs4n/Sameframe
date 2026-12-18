@@ -53,7 +53,7 @@ async fn login_me_logout() {
         .await;
     assert_eq!(s, StatusCode::OK, "usernames are case-insensitive: {v}");
     let cookie = h.get(SET_COOKIE).unwrap().to_str().unwrap();
-    assert!(cookie.starts_with("matinee_session="));
+    assert!(cookie.starts_with("sameframe_session="));
     assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"));
     assert!(!cookie.contains("Secure"));
     assert_eq!(v["user"]["role"], "admin");
@@ -720,9 +720,9 @@ async fn password_minimum_is_configurable() {
     let empty = vec![StatusCode::BAD_REQUEST; 4];
     assert_eq!(password_paths(&app, "", "c").await, empty);
 
-    // MATINEE_PASSWORD_MIN_LENGTH=10: nine characters are refused everywhere, with the
+    // SAMEFRAME_PASSWORD_MIN_LENGTH=10: nine characters are refused everywhere, with the
     // minimum in the message.
-    let app = common::spawn_with_env(&[("MATINEE_PASSWORD_MIN_LENGTH", "10")]).await;
+    let app = common::spawn_with_env(&[("SAMEFRAME_PASSWORD_MIN_LENGTH", "10")]).await;
     assert_eq!(
         app.client().get("/api/meta").await.1["passwordMinLength"],
         10
@@ -750,36 +750,41 @@ async fn admin_bootstrap_password_follows_the_minimum() {
     let config = |dir: &std::path::Path, min: Option<&str>, pw: &str| {
         let data = dir.to_str().unwrap().to_owned();
         let (min, pw) = (min.map(str::to_owned), pw.to_owned());
-        matinee_server::config::Config::from_lookup(move |k| match k {
-            "MATINEE_DATA_DIR" => Some(data.clone()),
-            "MATINEE_STATIC_DIR" => Some(format!("{data}/web")),
-            "MATINEE_ADMIN_PASSWORD" => Some(pw.clone()),
-            "MATINEE_PASSWORD_MIN_LENGTH" => min.clone(),
+        sameframe_server::config::Config::from_lookup(move |k| match k {
+            "SAMEFRAME_DATA_DIR" => Some(data.clone()),
+            "SAMEFRAME_STATIC_DIR" => Some(format!("{data}/web")),
+            "SAMEFRAME_ADMIN_PASSWORD" => Some(pw.clone()),
+            "SAMEFRAME_PASSWORD_MIN_LENGTH" => min.clone(),
             _ => None,
         })
         .unwrap()
     };
     let dir = tempfile::tempdir().unwrap();
-    let e = matinee_server::build(config(dir.path(), Some("10"), "123456789"))
+    let e = sameframe_server::build(config(dir.path(), Some("10"), "123456789"))
         .await
         .err()
         .expect("a short admin password is refused");
     let e = format!("{e:#}");
     assert!(
-        e.contains("MATINEE_ADMIN_PASSWORD") && e.contains("10"),
+        e.contains("SAMEFRAME_ADMIN_PASSWORD") && e.contains("10"),
         "{e}"
     );
 
     let dir = tempfile::tempdir().unwrap();
-    let (router, state) = matinee_server::build(config(dir.path(), None, "1234"))
+    let (router, state) = sameframe_server::build(config(dir.path(), None, "1234"))
         .await
         .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    tokio::spawn(matinee_server::serve(listener, router, state, async move {
-        let _ = stopped.await;
-    }));
+    tokio::spawn(sameframe_server::serve(
+        listener,
+        router,
+        state,
+        async move {
+            let _ = stopped.await;
+        },
+    ));
     let mut c = common::Client {
         http: reqwest::Client::new(),
         base: format!("http://{addr}"),

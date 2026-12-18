@@ -178,7 +178,7 @@ async fn folder_permissions_and_tree() {
 
 #[tokio::test]
 async fn upload_protocol_and_file_permissions() {
-    let app = common::spawn_with_env(&[("MATINEE_MAX_UPLOAD_MB", "1")]).await;
+    let app = common::spawn_with_env(&[("SAMEFRAME_MAX_UPLOAD_MB", "1")]).await;
     let (_admin, up, viewer, manager) = users(&app).await;
 
     let (s, _) = viewer
@@ -680,7 +680,7 @@ async fn crafted_playlists_reach_neither_network_nor_local_files() {
     ] {
         let path = dir.path().join(name);
         std::fs::write(&path, body).unwrap();
-        let probed = matinee_server::media::probe::probe("ffprobe", &path, &never).await;
+        let probed = sameframe_server::media::probe::probe("ffprobe", &path, &never).await;
         assert!(probed.is_err(), "{name} was read as media");
     }
     assert_eq!(hits.load(Ordering::SeqCst), 0, "ffprobe connected");
@@ -740,8 +740,8 @@ async fn convert_transcodes_to_h264() {
 #[tokio::test]
 async fn uploads_respect_disk_space_and_per_user_limits() {
     let app = common::spawn_with_env(&[
-        ("MATINEE_MIN_FREE_MB", "0"),
-        ("MATINEE_MAX_UPLOAD_MB", "1000000000"),
+        ("SAMEFRAME_MIN_FREE_MB", "0"),
+        ("SAMEFRAME_MAX_UPLOAD_MB", "1000000000"),
     ])
     .await;
     let (_admin, up, _, _) = users(&app).await;
@@ -757,7 +757,7 @@ async fn uploads_respect_disk_space_and_per_user_limits() {
     };
 
     // Declared-but-unreceived bytes of open uploads are reserved.
-    let (free, _) = matinee_server::util::disk_space(&app.data).unwrap();
+    let (free, _) = sameframe_server::util::disk_space(&app.data).unwrap();
     let part = free / 10 * 6;
     let (s, v) = create(part).await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
@@ -793,7 +793,7 @@ async fn uploads_respect_disk_space_and_per_user_limits() {
 #[tokio::test]
 async fn uploads_stop_at_the_free_space_floor() {
     // A floor no disk can satisfy: nothing new is accepted.
-    let app = common::spawn_with_env(&[("MATINEE_MIN_FREE_MB", "1000000000000")]).await;
+    let app = common::spawn_with_env(&[("SAMEFRAME_MIN_FREE_MB", "1000000000000")]).await;
     let admin = app.admin().await;
     let (up, up_id) = app
         .user(&admin, "uploader", json!({ "canUpload": true }))
@@ -807,10 +807,10 @@ async fn uploads_stop_at_the_free_space_floor() {
     assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE, "{v}");
 
     // An upload opened before the disk filled up cannot write any further.
-    let db = matinee_server::db::connect(&app.data.join("matinee.db"))
+    let db = sameframe_server::db::connect(&app.data.join("sameframe.db"))
         .await
         .unwrap();
-    let ok = matinee_server::db::uploads::insert(&db, "up1", &up_id, None, "a.mp4", 10, 1, 20)
+    let ok = sameframe_server::db::uploads::insert(&db, "up1", &up_id, None, "a.mp4", 10, 1, 20)
         .await
         .unwrap();
     assert!(ok);

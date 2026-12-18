@@ -16,7 +16,7 @@ export type CallPrefsData = {
 	people: Record<string, PersonPref>;
 };
 
-export const CALL_PREFS_KEY = 'matinee.call';
+export const CALL_PREFS_KEY = 'sameframe.call';
 
 const clamp01 = (v: unknown, d: number) =>
 	typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : d;

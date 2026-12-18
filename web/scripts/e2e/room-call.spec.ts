@@ -136,7 +136,7 @@ async function seesVideo(p: Page, user: string) {
 function audioPackets(p: Page): Promise<number> {
 	return p.evaluate(async () => {
 		type Room = { call: { engine: { links: Map<string, { pc: RTCPeerConnection }> } } };
-		const room = (window as unknown as { __matineeRoom?: Room }).__matineeRoom;
+		const room = (window as unknown as { __sameframeRoom?: Room }).__sameframeRoom;
 		let n = 0;
 		for (const l of room?.call.engine.links.values() ?? []) {
 			const stats = await l.pc.getStats();
@@ -156,7 +156,7 @@ async function hearsSomeone(p: Page) {
 const links = (p: Page) =>
 	p.evaluate(() => {
 		type Room = { call: { engine: { links: Map<string, unknown>; selfId: string | null } } };
-		const r = (window as unknown as { __matineeRoom?: Room }).__matineeRoom;
+		const r = (window as unknown as { __sameframeRoom?: Room }).__sameframeRoom;
 		return { count: r?.call.engine.links.size ?? -1, self: r?.call.engine.selfId ?? null };
 	});
 
@@ -187,8 +187,8 @@ test.beforeAll(async ({ browser }) => {
 	await a.evaluate(
 		(url) =>
 			(
-				window as unknown as { __matineeRoom: { addUrl(u: string, m: string): boolean } }
-			).__matineeRoom.addUrl(url, 'now'),
+				window as unknown as { __sameframeRoom: { addUrl(u: string, m: string): boolean } }
+			).__sameframeRoom.addUrl(url, 'now'),
 		`${env.media}/long.mp4`
 	);
 	await expect
@@ -244,7 +244,7 @@ test('2. camera off and mic mute on A show on B’s tile', async () => {
 	expect(
 		await a.evaluate(() => {
 			type Room = { call: { engine: { cam: MediaStreamTrack | null } } };
-			return (window as unknown as { __matineeRoom: Room }).__matineeRoom.call.engine.cam;
+			return (window as unknown as { __sameframeRoom: Room }).__sameframeRoom.call.engine.cam;
 		})
 	).toBeNull();
 	await bar.getByTestId('toggle-mic').click();
@@ -277,7 +277,7 @@ test('4. revoking mic and camera takes B out of the call; allowing again lets B 
 	expect(
 		await b.evaluate(() => {
 			type Room = { call: { engine: { mic: unknown; cam: unknown } } };
-			const e = (window as unknown as { __matineeRoom: Room }).__matineeRoom.call.engine;
+			const e = (window as unknown as { __sameframeRoom: Room }).__sameframeRoom.call.engine;
 			return e.mic === null && e.cam === null;
 		})
 	).toBe(true);
@@ -357,7 +357,7 @@ test('9. leaving stops the devices; the other side drops the tile', async () => 
 	expect(
 		await a.evaluate(() => {
 			type Room = { call: { engine: { mic: unknown; cam: unknown; links: Map<string, unknown> } } };
-			const e = (window as unknown as { __matineeRoom: Room }).__matineeRoom.call.engine;
+			const e = (window as unknown as { __sameframeRoom: Room }).__sameframeRoom.call.engine;
 			return e.mic === null && e.cam === null && e.links.size === 0;
 		})
 	).toBe(true);
@@ -432,7 +432,7 @@ test('14. join → leave → join in quick succession ends in the call', async (
 			join(): Promise<void>;
 			leave(): void;
 		};
-		const call = (window as unknown as { __matineeRoom: { call: Call } }).__matineeRoom.call;
+		const call = (window as unknown as { __sameframeRoom: { call: Call } }).__sameframeRoom.call;
 		call.setJoinWith({ audio: false, video: false });
 		// All three go out before the server's first answer comes back.
 		void call.join();
@@ -451,7 +451,7 @@ test('14. join → leave → join in quick succession ends in the call', async (
 	await expect.poll(() => phase(a)).toBe('idle');
 	await a.evaluate(() => {
 		type Call = { setJoinWith(p: { audio: boolean; video: boolean }): void };
-		const call = (window as unknown as { __matineeRoom: { call: Call } }).__matineeRoom.call;
+		const call = (window as unknown as { __sameframeRoom: { call: Call } }).__sameframeRoom.call;
 		call.setJoinWith({ audio: true, video: false });
 	});
 });

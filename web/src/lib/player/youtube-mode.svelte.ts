@@ -1,16 +1,16 @@
 /**
  * Which YouTube player this viewer uses (ARCHITECTURE §5.4, DESIGN §9.1), remembered in the
- * browser: `native` — YouTube's own controls (the default); `matinee` — Matinee's control bar
+ * browser: `native` — YouTube's own controls (the default); `sameframe` — Sameframe's control bar
  * over a shielded embed.
  */
 
-export type YouTubeMode = 'native' | 'matinee';
+export type YouTubeMode = 'native' | 'sameframe';
 
-export const YOUTUBE_MODE_KEY = 'matinee.youtube.mode';
+export const YOUTUBE_MODE_KEY = 'sameframe.youtube.mode';
 
 function read(): YouTubeMode {
 	try {
-		return localStorage.getItem(YOUTUBE_MODE_KEY) === 'matinee' ? 'matinee' : 'native';
+		return localStorage.getItem(YOUTUBE_MODE_KEY) === 'sameframe' ? 'sameframe' : 'native';
 	} catch {
 		return 'native';
 	}

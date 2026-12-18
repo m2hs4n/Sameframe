@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use matinee_server::config::Config;
 use reqwest::header::{COOKIE, ORIGIN, SET_COOKIE};
 use reqwest::{Method, StatusCode};
+use sameframe_server::config::Config;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::TcpStream;
@@ -25,7 +25,7 @@ pub const ADMIN_PASSWORD: &str = "admin-password-1";
 pub struct TestApp {
     pub addr: SocketAddr,
     pub base: String,
-    /// The data directory (`MATINEE_DATA_DIR`).
+    /// The data directory (`SAMEFRAME_DATA_DIR`).
     pub data: PathBuf,
     _dir: TempDir,
     stop: Option<oneshot::Sender<()>>,
@@ -48,7 +48,7 @@ pub async fn spawn_with_web(files: &[(&str, &[u8])]) -> TestApp {
     spawn_full(files, &[]).await
 }
 
-/// Like [`spawn`], with extra `MATINEE_*` settings.
+/// Like [`spawn`], with extra `SAMEFRAME_*` settings.
 pub async fn spawn_with_env(env: &[(&str, &str)]) -> TestApp {
     spawn_full(&[], env).await
 }
@@ -63,22 +63,27 @@ async fn spawn_full(files: &[(&str, &[u8])], env: &[(&str, &str)]) -> TestApp {
         std::fs::write(full, contents).unwrap();
     }
     let config = Config::from_lookup(|k| match k {
-        "MATINEE_DATA_DIR" => Some(data.clone()),
-        "MATINEE_STATIC_DIR" => Some(web.clone()),
-        "MATINEE_ADMIN_PASSWORD" => Some(ADMIN_PASSWORD.into()),
+        "SAMEFRAME_DATA_DIR" => Some(data.clone()),
+        "SAMEFRAME_STATIC_DIR" => Some(web.clone()),
+        "SAMEFRAME_ADMIN_PASSWORD" => Some(ADMIN_PASSWORD.into()),
         _ => env
             .iter()
             .find(|(name, _)| *name == k)
             .map(|(_, v)| (*v).to_owned()),
     })
     .unwrap();
-    let (router, state) = matinee_server::build(config).await.unwrap();
+    let (router, state) = sameframe_server::build(config).await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
-    tokio::spawn(matinee_server::serve(listener, router, state, async move {
-        let _ = stopped.await;
-    }));
+    tokio::spawn(sameframe_server::serve(
+        listener,
+        router,
+        state,
+        async move {
+            let _ = stopped.await;
+        },
+    ));
     TestApp {
         addr,
         base: format!("http://{addr}"),

@@ -30,7 +30,7 @@
 		}).filter((p) => p.inCall)
 	);
 
-	const KEY = 'matinee.bubbles.hidden';
+	const KEY = 'sameframe.bubbles.hidden';
 	let hidden = $state(read());
 	function read() {
 		try {

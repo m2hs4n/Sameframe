@@ -84,7 +84,7 @@ describe('YouTubeAdapter', () => {
 		yt = fakeYouTube();
 		vi.stubGlobal('window', { YT: yt.YT });
 		vi.stubGlobal('document', { createElement: () => ({}), hidden: false });
-		vi.stubGlobal('location', { origin: 'http://matinee.test' });
+		vi.stubGlobal('location', { origin: 'http://sameframe.test' });
 	});
 
 	afterEach(() => {
@@ -108,7 +108,7 @@ describe('YouTubeAdapter', () => {
 			rel: 0,
 			iv_load_policy: 3,
 			playsinline: 1,
-			origin: 'http://matinee.test'
+			origin: 'http://sameframe.test'
 		});
 		expect(PLAYER_VARS.controls).toBe(0);
 		// Out of the tab order.
@@ -155,7 +155,7 @@ describe('YouTubeAdapter', () => {
 		expect(yt.f.opts?.playerVars).toMatchObject({ controls: 1, disablekb: 0, fs: 1 });
 		expect(yt.iframe.tabIndex).toBe(0);
 		expect(yt.iframe.setAttribute).not.toHaveBeenCalled();
-		// Captions come from YouTube's own menu: no Matinee toggle, no forcing them off.
+		// Captions come from YouTube's own menu: no Sameframe toggle, no forcing them off.
 		expect(a.captions()).toBeNull();
 		// Our play, then the viewer clicks pause on the picture.
 		void a.play();

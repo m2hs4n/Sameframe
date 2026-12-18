@@ -96,7 +96,7 @@ export function callSupport(env: SupportEnv = globalThis): 'ok' | 'insecure' {
 
 /** Short explanations for each state (DESIGN §8.2). */
 export const CALL_ERROR_TEXT: Record<CallErrorKind, string> = {
-	insecure: 'Calls need HTTPS. Ask the admin to put Matinee behind HTTPS.',
+	insecure: 'Calls need HTTPS. Ask the admin to put Sameframe behind HTTPS.',
 	denied:
 		'Your browser blocked the microphone or camera. Allow it in the site settings (the icon left of the address), then try again.',
 	nodevice: 'No microphone or camera found. Plug one in, or join with both switched off.',

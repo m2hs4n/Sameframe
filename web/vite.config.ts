@@ -3,9 +3,9 @@ import { defineConfig } from 'vitest/config';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 
-// The Matinee server (Rust) listens here during development; Vite proxies /api to it,
+// The Sameframe server (Rust) listens here during development; Vite proxies /api to it,
 // including the room WebSocket upgrades.
-const API_TARGET = process.env.MATINEE_API ?? 'http://127.0.0.1:8080';
+const API_TARGET = process.env.SAMEFRAME_API ?? 'http://127.0.0.1:8080';
 
 export default defineConfig({
 	plugins: [

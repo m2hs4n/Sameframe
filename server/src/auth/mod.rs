@@ -26,7 +26,7 @@ pub fn validate_username(u: &str) -> Result<(), ApiError> {
 /// Longest password accepted, in characters.
 pub const PASSWORD_MAX_LENGTH: usize = 200;
 
-/// `min`–200 characters (`min` is `MATINEE_PASSWORD_MIN_LENGTH`); never empty.
+/// `min`–200 characters (`min` is `SAMEFRAME_PASSWORD_MIN_LENGTH`); never empty.
 pub fn validate_password(p: &str, min: usize) -> Result<(), ApiError> {
     let min = min.max(1);
     if (min..=PASSWORD_MAX_LENGTH).contains(&p.chars().count()) {

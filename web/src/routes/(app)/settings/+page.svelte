@@ -95,7 +95,7 @@
 	];
 </script>
 
-<svelte:head><title>Profile · Matinee</title></svelte:head>
+<svelte:head><title>Profile · Sameframe</title></svelte:head>
 
 <div class="mx-auto flex max-w-2xl flex-col gap-6">
 	<PageHeader title="Profile" />

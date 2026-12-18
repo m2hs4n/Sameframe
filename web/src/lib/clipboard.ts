@@ -1,6 +1,6 @@
 /**
  * Copies text to the clipboard. Falls back to execCommand when the async Clipboard API is
- * unavailable — e.g. Matinee served over plain http on a LAN address (not a secure context).
+ * unavailable — e.g. Sameframe served over plain http on a LAN address (not a secure context).
  */
 export async function copyText(text: string): Promise<boolean> {
 	try {

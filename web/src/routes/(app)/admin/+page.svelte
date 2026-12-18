@@ -28,7 +28,7 @@
 	}
 </script>
 
-<svelte:head><title>Admin · Matinee</title></svelte:head>
+<svelte:head><title>Admin · Sameframe</title></svelte:head>
 
 <PageHeader title="Admin" description="Accounts, invite links and server health." />
 

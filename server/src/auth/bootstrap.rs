@@ -9,7 +9,7 @@ use crate::db;
 use crate::db::users::{Caps, NewUser};
 use crate::util;
 
-/// Creates the first admin if no admin exists. With no `MATINEE_ADMIN_PASSWORD` a random
+/// Creates the first admin if no admin exists. With no `SAMEFRAME_ADMIN_PASSWORD` a random
 /// password is generated and logged once.
 pub async fn ensure_admin(db: &SqlitePool, config: &Config) -> anyhow::Result<()> {
     if db::users::admin_exists(db).await? {
@@ -17,11 +17,11 @@ pub async fn ensure_admin(db: &SqlitePool, config: &Config) -> anyhow::Result<()
     }
     let username = config.admin_username.as_str();
     validate_username(username)
-        .map_err(|e| anyhow::anyhow!("MATINEE_ADMIN_USERNAME: {}", e.message))?;
+        .map_err(|e| anyhow::anyhow!("SAMEFRAME_ADMIN_USERNAME: {}", e.message))?;
     let (pw, generated) = match &config.admin_password {
         Some(p) => {
             validate_password(p, config.password_min_length)
-                .map_err(|e| anyhow::anyhow!("MATINEE_ADMIN_PASSWORD: {}", e.message))?;
+                .map_err(|e| anyhow::anyhow!("SAMEFRAME_ADMIN_PASSWORD: {}", e.message))?;
             (p.clone(), false)
         }
         None => (util::random_id(20), true),
@@ -29,7 +29,7 @@ pub async fn ensure_admin(db: &SqlitePool, config: &Config) -> anyhow::Result<()
     if db::users::by_username(db, username).await?.is_some() {
         anyhow::bail!(
             "no admin account exists but the user {username:?} does; \
-             set MATINEE_ADMIN_USERNAME to a free username"
+             set SAMEFRAME_ADMIN_USERNAME to a free username"
         );
     }
     let hash = password::hash(pw.clone()).await?;

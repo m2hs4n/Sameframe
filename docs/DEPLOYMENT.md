@@ -12,16 +12,16 @@
 - [Upgrading](#upgrading)
 - [Security checklist](#security-checklist)
 
-Matinee is one process with one data directory. It needs no database server, cache or
+Sameframe is one process with one data directory. It needs no database server, cache or
 message broker. The container image bundles everything it calls at runtime: `ffmpeg` /
 `ffprobe`, `yt-dlp` and `deno` (yt-dlp's JavaScript runtime for YouTube).
 
 ## Docker Compose (recommended)
 
 ```sh
-git clone <this repository> matinee && cd matinee
+git clone <this repository> sameframe && cd sameframe
 docker compose up -d
-docker compose logs matinee | grep -A3 "first admin"
+docker compose logs sameframe | grep -A3 "first admin"
 ```
 
 Open <http://localhost:8080> and sign in as `admin` with the password from the log. The
@@ -32,23 +32,23 @@ To configure, `cp .env.example .env`, edit, then `docker compose up -d` again. A
 variables are described in [CONFIGURATION.md](CONFIGURATION.md).
 
 To use a published image instead of building, edit `compose.yaml`: comment out
-`build: .` and uncomment `image: ghcr.io/OWNER/matinee:latest` (replace `OWNER` with the
+`build: .` and uncomment `image: ghcr.io/OWNER/sameframe:latest` (replace `OWNER` with the
 GitHub account that publishes it).
 
 ## docker run
 
 ```sh
-docker build -t matinee .
-docker run -d --name matinee --restart unless-stopped \
+docker build -t sameframe .
+docker run -d --name sameframe --restart unless-stopped \
   -p 8080:8080 \
-  -v matinee-data:/data \
-  matinee
-docker logs matinee 2>&1 | grep -A3 "first admin"
+  -v sameframe-data:/data \
+  sameframe
+docker logs sameframe 2>&1 | grep -A3 "first admin"
 ```
 
 The image:
 
-- runs as the non-root user `matinee` (uid/gid **1000**) under `tini`;
+- runs as the non-root user `sameframe` (uid/gid **1000**) under `tini`;
 - stores everything in the volume `/data` (`VOLUME /data`);
 - listens on `8080` and has a `HEALTHCHECK` on `/api/health`;
 - stops cleanly on `docker stop` (SIGTERM: open rooms are saved, sockets closed with
@@ -62,7 +62,7 @@ For a host directory instead of a named volume see
 
 Browsers only allow some features (camera and microphone for calls, clipboard, reliable
 autoplay on phones, Media Session in some browsers) on secure origins, and session cookies should never travel in clear
-text over the internet: put Matinee behind an HTTPS reverse proxy for anything beyond a
+text over the internet: put Sameframe behind an HTTPS reverse proxy for anything beyond a
 LAN.
 
 Ready-to-copy setups:
@@ -78,61 +78,61 @@ Whatever the proxy, it must:
 1. **Proxy WebSockets** on `/api/rooms/<id>/ws` (HTTP/1.1 `Upgrade`). Connections are
    long-lived; the server pings every 15 s, so an idle timeout of a minute or more is
    enough, but an hour is safer.
-2. **Not buffer Server-Sent Events** on `/api/events`. Matinee sends
+2. **Not buffer Server-Sent Events** on `/api/events`. Sameframe sends
    `X-Accel-Buffering: no` (honoured by nginx); other proxies stream `text/event-stream`
    by default. A keep-alive comment is sent every 20 s.
 3. **Accept request bodies of at least 64 MiB** for upload chunks (`PATCH /api/uploads/…`),
    and allow a slow client enough time to send one.
-4. **Pass `Host` and `Origin` unchanged.** Matinee rejects state-changing requests whose
+4. **Pass `Host` and `Origin` unchanged.** Sameframe rejects state-changing requests whose
    `Origin` does not match (CSRF protection).
 5. **Pass `Range` / `If-Range`** through on `/api/files/<id>/stream`, and not compress
    media responses.
 
-And Matinee should be told about the proxy:
+And Sameframe should be told about the proxy:
 
 ```sh
-MATINEE_PUBLIC_URL=https://watch.example.com
-MATINEE_TRUST_PROXY=true
+SAMEFRAME_PUBLIC_URL=https://watch.example.com
+SAMEFRAME_TRUST_PROXY=true
 ```
 
-Only enable `MATINEE_TRUST_PROXY` when the container can be reached **only** through the
+Only enable `SAMEFRAME_TRUST_PROXY` when the container can be reached **only** through the
 proxy (no published port, or published on `127.0.0.1`), otherwise clients could forge
 their IP for the login rate limiter.
 
-Serving Matinee under a sub-path (`https://example.com/matinee/`) is not supported; use
+Serving Sameframe under a sub-path (`https://example.com/sameframe/`) is not supported; use
 a dedicated (sub)domain.
 
 ## Voice and video calls
 
 Every room has an optional call (who may join is the room's **call** permission). Calls
 are **peer-to-peer** WebRTC: each participant's browser connects directly to every other
-participant's, and audio and video never pass through Matinee. The server only relays the
+participant's, and audio and video never pass through Sameframe. The server only relays the
 small signalling messages over the room's WebSocket, so no extra port, proxy rule or CPU
-is needed on the Matinee side. The participants of a call do learn each other's IP
+is needed on the Sameframe side. The participants of a call do learn each other's IP
 addresses, as with any peer-to-peer call.
 
 ### HTTPS is required
 
 Browsers only give a page the camera and microphone on a secure origin: `https://…`, or
 `http://localhost`. A LAN install opened as `http://192.168.1.20:8080` therefore cannot
-use calls; the rest of Matinee works, and the room explains this instead of failing.
-Put Matinee behind HTTPS — the [Caddy example](../examples/caddy/README.md) is the
+use calls; the rest of Sameframe works, and the room explains this instead of failing.
+Put Sameframe behind HTTPS — the [Caddy example](../examples/caddy/README.md) is the
 quickest way. A self-signed certificate works only if every browser trusts it.
 
 ### STUN and TURN
 
 To find a path between two browsers, WebRTC asks a **STUN** server for each one's public
-address. By default Matinee hands out Google's public STUN server
+address. By default Sameframe hands out Google's public STUN server
 (`stun:stun.l.google.com:19302`); it learns the participants' IP addresses and nothing
-else. Point `MATINEE_ICE_SERVERS` at your own STUN server (coturn is one) or set it to
+else. Point `SAMEFRAME_ICE_SERVERS` at your own STUN server (coturn is one) or set it to
 `[]` to remove it — see [CONFIGURATION.md](CONFIGURATION.md#voice-and-video-calls).
 
 STUN is enough for most connections. Some pairs cannot connect directly: one side behind
 a symmetric NAT, many mobile carriers (CGNAT), corporate or university networks that
 block UDP. Typically that is a noticeable minority of pairs. They need a **TURN relay**,
-a server that forwards their media. Configure one with `MATINEE_TURN_URLS` +
-`MATINEE_TURN_SECRET`; Matinee then gives every participant credentials valid for 12
-hours. [examples/turn](../examples/turn/README.md) runs coturn next to Matinee.
+a server that forwards their media. Configure one with `SAMEFRAME_TURN_URLS` +
+`SAMEFRAME_TURN_SECRET`; Sameframe then gives every participant credentials valid for 12
+hours. [examples/turn](../examples/turn/README.md) runs coturn next to Sameframe.
 
 What a relay costs: it forwards the call's full bitrate for every relayed pair, in both
 directions — roughly up to 0.7 Mbit/s per direction per pair with the camera on (video is
@@ -158,7 +158,7 @@ only 3478 gives the classic symptom: credentials work, but no media flows.
 ### Call size
 
 A call is a full mesh: with *n* people, each one uploads their camera and microphone
-*n − 1* times and downloads *n − 1* streams. `MATINEE_CALL_MAX` (default 8, at most 16)
+*n − 1* times and downloads *n − 1* streams. `SAMEFRAME_CALL_MAX` (default 8, at most 16)
 caps it. Raising it far is a bad idea: at 8 people each participant already sends seven
 copies of their video (the per-peer bitrate drops above four peers to keep this within
 a typical home upload), and phones run hot encoding that many streams. Rooms can hold
@@ -167,7 +167,7 @@ more viewers than the call; the others simply watch.
 ### Troubleshooting calls
 
 - **"Calls need HTTPS"** (or the camera/microphone button is disabled): the page is open
-  over plain `http://` on an address other than `localhost`. Serve Matinee over HTTPS.
+  over plain `http://` on an address other than `localhost`. Serve Sameframe over HTTPS.
 - **Camera or microphone blocked**: the browser asked once and the person said no, or the
   operating system denies the browser access. Allow it in the site settings (the icon
   left of the address bar) and in the OS privacy settings, then rejoin.
@@ -179,7 +179,7 @@ more viewers than the call; the others simply watch.
   that the whole UDP range is open and published, then test with the Trickle ICE page as
   described in [examples/turn](../examples/turn/README.md#verify-the-relay).
 - **TURN never used**: the credentials do not match (coturn logs `401`): the secret in
-  coturn's `static-auth-secret` and `MATINEE_TURN_SECRET` must be identical, and the
+  coturn's `static-auth-secret` and `SAMEFRAME_TURN_SECRET` must be identical, and the
   host's clock must be correct (credentials carry an expiry time).
 - **Echo**: someone is listening on speakers; headphones fix it. The film's sound and the
   call have separate volumes.
@@ -193,38 +193,38 @@ old for YouTube) and `deno` on the `PATH` of the service user for YouTube downlo
 Build (needs Rust ≥ 1.88 and Node.js 22.12 or newer):
 
 ```sh
-make build        # web/build and server/target/release/matinee-server
-sudo install -Dm755 server/target/release/matinee-server /opt/matinee/matinee-server
-sudo mkdir -p /opt/matinee/public && sudo cp -r web/build/. /opt/matinee/public/
-sudo useradd --system --home /var/lib/matinee --create-home --shell /usr/sbin/nologin matinee
+make build        # web/build and server/target/release/sameframe-server
+sudo install -Dm755 server/target/release/sameframe-server /opt/sameframe/sameframe-server
+sudo mkdir -p /opt/sameframe/public && sudo cp -r web/build/. /opt/sameframe/public/
+sudo useradd --system --home /var/lib/sameframe --create-home --shell /usr/sbin/nologin sameframe
 ```
 
-`/etc/systemd/system/matinee.service`:
+`/etc/systemd/system/sameframe.service`:
 
 ```ini
 [Unit]
-Description=Matinee watch-together server
+Description=Sameframe watch-together server
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=matinee
-Group=matinee
-WorkingDirectory=/var/lib/matinee
-ExecStart=/opt/matinee/matinee-server
-Environment=MATINEE_DATA_DIR=/var/lib/matinee
-Environment=MATINEE_STATIC_DIR=/opt/matinee/public
-Environment=MATINEE_BIND=127.0.0.1:8080
-Environment=MATINEE_PUBLIC_URL=https://watch.example.com
-Environment=MATINEE_TRUST_PROXY=true
-# Optional: EnvironmentFile=/etc/matinee.env
+User=sameframe
+Group=sameframe
+WorkingDirectory=/var/lib/sameframe
+ExecStart=/opt/sameframe/sameframe-server
+Environment=SAMEFRAME_DATA_DIR=/var/lib/sameframe
+Environment=SAMEFRAME_STATIC_DIR=/opt/sameframe/public
+Environment=SAMEFRAME_BIND=127.0.0.1:8080
+Environment=SAMEFRAME_PUBLIC_URL=https://watch.example.com
+Environment=SAMEFRAME_TRUST_PROXY=true
+# Optional: EnvironmentFile=/etc/sameframe.env
 Restart=on-failure
 TimeoutStopSec=20
 # Hardening
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/matinee
+ReadWritePaths=/var/lib/sameframe
 PrivateTmp=true
 
 [Install]
@@ -233,21 +233,21 @@ WantedBy=multi-user.target
 
 ```sh
 sudo systemctl daemon-reload
-sudo systemctl enable --now matinee
-journalctl -u matinee | grep -A3 "first admin"
+sudo systemctl enable --now sameframe
+journalctl -u sameframe | grep -A3 "first admin"
 ```
 
-yt-dlp keeps its cache in `~/.cache` of the service user (here `/var/lib/matinee/.cache`)
+yt-dlp keeps its cache in `~/.cache` of the service user (here `/var/lib/sameframe/.cache`)
 and reads `~/.config/yt-dlp/config` — see
 [CONFIGURATION.md](CONFIGURATION.md#yt-dlp-configuration-cookies-proxy).
 
 ## Resource expectations
 
 - **CPU**: synchronisation is negligible. Viewers stream media directly from YouTube /
-  the remote host, or from Matinee's disk for library files (plain file reads, no
+  the remote host, or from Sameframe's disk for library files (plain file reads, no
   transcoding at play time). CPU is used by ffmpeg when files are ingested (remux and
   thumbnails take seconds) and heavily by an explicit **Convert** (an H.264 transcode,
-  minutes to hours depending on length and cores). `MATINEE_PROCESS_CONCURRENCY` caps it.
+  minutes to hours depending on length and cores). `SAMEFRAME_PROCESS_CONCURRENCY` caps it.
 - **Memory**: the server itself needs a few tens of MiB. ffmpeg conversions and yt-dlp
   merges add a few hundred MiB while they run. 512 MiB for the container is comfortable
   for small groups; 1 GiB if you convert large files.
@@ -263,14 +263,14 @@ and reads `~/.config/yt-dlp/config` — see
 ## Storage layout
 
 ```
-/data                     (MATINEE_DATA_DIR)
-├── matinee.db            SQLite database (WAL mode: also matinee.db-wal, matinee.db-shm)
+/data                     (SAMEFRAME_DATA_DIR)
+├── sameframe.db            SQLite database (WAL mode: also sameframe.db-wal, sameframe.db-shm)
 ├── media/ab/<id>.<ext>   library files, named by id — never by user input
 ├── thumbs/ab/<id>.webp   thumbnails
 ├── tmp/                  uploads and downloads in progress, processing outputs
 ├── cache/yt-dlp/         yt-dlp cache          (image: also cache/deno/)
 ├── config/               image only: yt-dlp config (config/yt-dlp/config), cookies
-└── bin/                  image only: yt-dlp from MATINEE_YTDLP_AUTO_UPDATE
+└── bin/                  image only: yt-dlp from SAMEFRAME_YTDLP_AUTO_UPDATE
 ```
 
 All of it must be on **one filesystem**: finished uploads, downloads and conversions are
@@ -280,27 +280,27 @@ directory if you need more space. The server process needs write access to all o
 There is no "import a folder of existing files" feature: the library only contains what
 was uploaded through the UI or downloaded by the server. Files dropped into `media/` by
 hand are ignored. To bring an existing collection in, upload it (uploads are resumable
-and limited only by `MATINEE_MAX_UPLOAD_MB` and free disk).
+and limited only by `SAMEFRAME_MAX_UPLOAD_MB` and free disk).
 
 ## Backup and restore
 
-Back up the whole data directory. Everything that matters is in `matinee.db` (accounts,
+Back up the whole data directory. Everything that matters is in `sameframe.db` (accounts,
 rooms, library metadata, download jobs) and `media/` + `thumbs/` (the files). `tmp/`,
 `cache/` and `bin/` can be skipped.
 
-The database runs in WAL mode, so a plain copy of `matinee.db` alone while the server
+The database runs in WAL mode, so a plain copy of `sameframe.db` alone while the server
 runs can miss recent writes. Either:
 
 **A. Stop, copy, start** (simplest, a few seconds of downtime):
 
 ```sh
-docker compose stop matinee
-docker run --rm -v matinee_matinee-data:/data -v "$PWD":/backup debian:trixie-slim \
-  tar -C /data -czf /backup/matinee-$(date +%F).tar.gz --exclude=./tmp --exclude=./cache .
-docker compose start matinee
+docker compose stop sameframe
+docker run --rm -v sameframe_sameframe-data:/data -v "$PWD":/backup debian:trixie-slim \
+  tar -C /data -czf /backup/sameframe-$(date +%F).tar.gz --exclude=./tmp --exclude=./cache .
+docker compose start sameframe
 ```
 
-(`matinee_matinee-data` is the volume name compose creates; check with
+(`sameframe_sameframe-data` is the volume name compose creates; check with
 `docker volume ls`.)
 
 **B. Online**: take a consistent database snapshot with SQLite's backup API, then copy
@@ -308,17 +308,17 @@ the media while the server keeps running (files are only ever added or removed, 
 modified in place):
 
 ```sh
-docker run --rm -v matinee_matinee-data:/data -v "$PWD":/backup alpine:3 sh -c \
+docker run --rm -v sameframe_sameframe-data:/data -v "$PWD":/backup alpine:3 sh -c \
   'apk add --no-cache sqlite >/dev/null &&
-   sqlite3 /data/matinee.db ".backup /backup/matinee.db" &&
+   sqlite3 /data/sameframe.db ".backup /backup/sameframe.db" &&
    tar -C /data -czf /backup/media.tar.gz media thumbs'
 ```
 
 With a bind mount ([examples/bind-mount](../examples/bind-mount/README.md)) use the host's
-`sqlite3 data/matinee.db ".backup backup.db"` and `rsync -a data/media data/thumbs …`.
+`sqlite3 data/sameframe.db ".backup backup.db"` and `rsync -a data/media data/thumbs …`.
 
-**Restore**: stop Matinee, put the files back into an empty data directory/volume
-(`matinee.db`, `media/`, `thumbs/`; delete stale `matinee.db-wal` / `-shm` if you restore
+**Restore**: stop Sameframe, put the files back into an empty data directory/volume
+(`sameframe.db`, `media/`, `thumbs/`; delete stale `sameframe.db-wal` / `-shm` if you restore
 a `.backup` snapshot), make sure the container user owns them (uid 1000 by default), and
 start it again.
 
@@ -329,13 +329,13 @@ use the first-run bootstrap, which creates an admin whenever **none exists**:
 
 ```sh
 # 1. Temporarily demote all admins (Python is in the image; the change is WAL-safe).
-docker compose exec matinee python3 -c \
-  "import sqlite3; c=sqlite3.connect('/data/matinee.db'); c.execute(\"UPDATE users SET role='user' WHERE role='admin'\"); c.commit()"
+docker compose exec sameframe python3 -c \
+  "import sqlite3; c=sqlite3.connect('/data/sameframe.db'); c.execute(\"UPDATE users SET role='user' WHERE role='admin'\"); c.commit()"
 
-# 2. Restart with a free username for a rescue admin: set MATINEE_ADMIN_USERNAME=rescue
+# 2. Restart with a free username for a rescue admin: set SAMEFRAME_ADMIN_USERNAME=rescue
 #    in .env (create the file if needed). Its generated password is logged.
 docker compose up -d --force-recreate
-docker compose logs matinee | grep -A3 "first admin"
+docker compose logs sameframe | grep -A3 "first admin"
 ```
 
 3. Sign in as `rescue`, open **Admin → Users**, make your old account an admin again
@@ -353,38 +353,38 @@ Database migrations are embedded in the binary and run automatically at start. B
 first (see above): migrations are forward-only. Open rooms reconnect by themselves after
 the restart and resume where they were, paused.
 
-yt-dlp needs updates more often than Matinee (sites change). Either rebuild the image
+yt-dlp needs updates more often than Sameframe (sites change). Either rebuild the image
 (`docker compose build --no-cache` picks up the latest yt-dlp), or set
-`MATINEE_YTDLP_AUTO_UPDATE=true` and simply restart the container when downloads start
+`SAMEFRAME_YTDLP_AUTO_UPDATE=true` and simply restart the container when downloads start
 failing.
 
 ## Security checklist
 
-- [ ] `MATINEE_PASSWORD_MIN_LENGTH` is raised (the default `1` accepts any password, which
+- [ ] `SAMEFRAME_PASSWORD_MIN_LENGTH` is raised (the default `1` accepts any password, which
       is meant for private use among friends; login attempts are rate limited either way).
-- [ ] HTTPS in front of Matinee, with `MATINEE_PUBLIC_URL=https://…` set (enables
+- [ ] HTTPS in front of Sameframe, with `SAMEFRAME_PUBLIC_URL=https://…` set (enables
       `Secure` cookies and exact origin matching).
 - [ ] The container port is not reachable from the internet except through the proxy
-      (`127.0.0.1:8080:8080` or no `ports:`), then `MATINEE_TRUST_PROXY=true`.
+      (`127.0.0.1:8080:8080` or no `ports:`), then `SAMEFRAME_TRUST_PROXY=true`.
 - [ ] The generated admin password was changed after the first sign-in (Profile → Change
-      password), or `MATINEE_ADMIN_PASSWORD` was removed from `.env` after first start.
+      password), or `SAMEFRAME_ADMIN_PASSWORD` was removed from `.env` after first start.
 - [ ] Only trusted users have **Download** (they make the server fetch URLs) and **Manage
       library**. Invite links expire and are limited in uses. The private-address check
       runs before yt-dlp starts and cannot see redirects it follows later, so on a host
       with sensitive internal services put the container on an isolated network.
-- [ ] With a TURN relay: `MATINEE_TURN_SECRET` is long and random (`openssl rand -hex 32`)
+- [ ] With a TURN relay: `SAMEFRAME_TURN_SECRET` is long and random (`openssl rand -hex 32`)
       and never the admin password (or any other password), and the relay may only reach
       public addresses (coturn `denied-peer-ip` for loopback, private and link-local
       ranges, `no-multicast-peers`, as in [examples/turn](../examples/turn/README.md)), so
       it cannot be used to reach your internal network.
-- [ ] `MATINEE_ALLOW_PRIVATE_DOWNLOADS` stays `false` unless you need it — otherwise
+- [ ] `SAMEFRAME_ALLOW_PRIVATE_DOWNLOADS` stays `false` unless you need it — otherwise
       users with Download can make the server fetch from your internal network.
-- [ ] Upload / download size caps (`MATINEE_MAX_UPLOAD_MB`, `MATINEE_MAX_DOWNLOAD_MB`)
+- [ ] Upload / download size caps (`SAMEFRAME_MAX_UPLOAD_MB`, `SAMEFRAME_MAX_DOWNLOAD_MB`)
       fit your disk.
 - [ ] Backups of the data directory are scheduled and a restore was tested.
 - [ ] The image is rebuilt or pulled regularly for Debian, ffmpeg and yt-dlp updates.
 
-What Matinee does itself: Argon2id password hashes, only SHA-256 hashes of session tokens
+What Sameframe does itself: Argon2id password hashes, only SHA-256 hashes of session tokens
 stored, `HttpOnly; SameSite=Lax` cookies, login rate limiting per IP and username, an
 `Origin` check on every state-changing request and WebSocket upgrade, a strict
 Content-Security-Policy, files stored under generated names, external tools started with

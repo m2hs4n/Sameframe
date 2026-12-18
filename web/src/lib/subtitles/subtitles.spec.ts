@@ -262,14 +262,14 @@ describe('subtitle choice', () => {
 		expect(prefs.style()).toEqual({ size: 'M', background: 'none' });
 		prefs.setStyle({ size: 'XL', background: 'dim' });
 		expect(new SubtitlePrefs(store).style()).toEqual({ size: 'XL', background: 'dim' });
-		store.setItem('matinee.subs.style', '{bad json');
+		store.setItem('sameframe.subs.style', '{bad json');
 		expect(prefs.style()).toEqual({ size: 'M', background: 'none' });
 
 		prefs.setOffset('f1', 2.04);
 		expect(prefs.offset('f1')).toBe(2);
 		expect(prefs.offset('f2')).toBe(0);
 		prefs.setOffset('f1', 0);
-		expect(store.map.has('matinee.subs.offset.f1')).toBe(false);
+		expect(store.map.has('sameframe.subs.offset.f1')).toBe(false);
 	});
 
 	it('clamps offsets and keys films', () => {

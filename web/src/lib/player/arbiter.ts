@@ -4,7 +4,7 @@
  * is the only source of YouTube user intent. Framework-free and clock-injected, so it is tested
  * with a fake player and fake timers (`arbiter.spec.ts`, fixtures recorded from the real embed).
  *
- * - Everything Matinee asks of the player (play, pause, seek, rate) is recorded as an expected
+ * - Everything Sameframe asks of the player (play, pause, seek, rate) is recorded as an expected
  *   transition with a timeout. A state change that matches an expectation is ours, never intent.
  * - An unexpected PAUSED while the room plays opens a decision window during which engine
  *   commands for this player are held (`held()`), so the engine cannot undo a pause before it is
@@ -117,7 +117,7 @@ export class YouTubeArbiter {
 	#expPause: number | null = null;
 	#expRate: { rate: number; until: number } | null = null;
 	#seek: { to: number; at: number } | null = null;
-	/** What Matinee last asked for (YouTube reports BUFFERING both while playing and seeking). */
+	/** What Sameframe last asked for (YouTube reports BUFFERING both while playing and seeking). */
 	#want = false;
 	#armed = false;
 	#armSince: number | null = null;
@@ -136,7 +136,7 @@ export class YouTubeArbiter {
 		return this.#o.detect;
 	}
 
-	/** Matinee wants the player running (for reading BUFFERING). */
+	/** Sameframe wants the player running (for reading BUFFERING). */
 	get wantPlaying() {
 		return this.#want;
 	}

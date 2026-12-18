@@ -65,7 +65,7 @@ describe('SubtitleController', () => {
 		subs.select(fa);
 		await flush();
 		expect(subs.index && cueText(subs.index.at(1.5)[0])).toBe('Hello');
-		expect(store.getItem('matinee.subs.file.f1')).toBe('fa1');
+		expect(store.getItem('sameframe.subs.file.f1')).toBe('fa1');
 
 		// Another film with a Persian track: the preferred language picks it silently.
 		const fa2 = { ...track('fa2', 'fa-IR'), fileId: 'f2' };
@@ -83,7 +83,7 @@ describe('SubtitleController', () => {
 		expect(subs.active).toMatchObject({ track: { id: 'en1' } });
 		expect(subs.toggle()).toBe(true);
 		expect(subs.active).toBeNull();
-		expect(store.getItem('matinee.subs.lang')).toBe('off');
+		expect(store.getItem('sameframe.subs.lang')).toBe('off');
 	});
 
 	it('opens a local SRT, decodes it and re-decodes with another encoding', async () => {

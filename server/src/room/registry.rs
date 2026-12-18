@@ -54,7 +54,7 @@ pub struct RoomHandle {
 /// What rooms need to run their calls.
 #[derive(Debug, Clone, Default)]
 pub struct CallSettings {
-    /// `MATINEE_CALL_MAX`.
+    /// `SAMEFRAME_CALL_MAX`.
     pub max: usize,
     pub ice: IceConfig,
 }

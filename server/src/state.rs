@@ -35,7 +35,7 @@ pub struct Inner {
     pub shutdown: CancellationToken,
     /// Background jobs (processing, downloads), awaited on shutdown.
     pub tasks: TaskTracker,
-    /// `MATINEE_PROCESS_CONCURRENCY` slots for ffmpeg work.
+    /// `SAMEFRAME_PROCESS_CONCURRENCY` slots for ffmpeg work.
     pub process_slots: Semaphore,
     pub upload_locks: UploadLocks,
     pub downloads: Downloads,

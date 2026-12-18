@@ -6,7 +6,7 @@
 export type ThemePref = 'dark' | 'light' | 'system';
 export type ResolvedTheme = 'dark' | 'light';
 
-const KEY = 'matinee.theme';
+const KEY = 'sameframe.theme';
 const THEME_COLOR: Record<ResolvedTheme, string> = { dark: '#0b0c0f', light: '#f6f6f4' };
 
 function readPref(): ThemePref {

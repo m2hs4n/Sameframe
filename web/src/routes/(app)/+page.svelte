@@ -81,7 +81,7 @@
 	}
 </script>
 
-<svelte:head><title>Rooms · Matinee</title></svelte:head>
+<svelte:head><title>Rooms · Sameframe</title></svelte:head>
 
 <PageHeader title="Rooms">
 	{#snippet actions()}

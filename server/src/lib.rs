@@ -1,4 +1,4 @@
-//! Matinee server: a self-hosted, account-based "watch together" service.
+//! Sameframe server: a self-hosted, account-based "watch together" service.
 //!
 //! See `docs/ARCHITECTURE.md` for the design and `docs/PROTOCOL.md` for the wire contract.
 
@@ -55,7 +55,7 @@ pub async fn build(config: Config) -> anyhow::Result<(Router, AppState)> {
     auth::bootstrap::ensure_admin(&db, &config).await?;
 
     let http = reqwest::Client::builder()
-        .user_agent(concat!("Matinee/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Sameframe/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::limited(3))
         .build()

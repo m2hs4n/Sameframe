@@ -1,6 +1,6 @@
 """Downloads the yt-dlp zipapp and verifies it against the release's SHA2-256SUMS.
 
-Used at image build time (pinned or latest release) and, with MATINEE_YTDLP_AUTO_UPDATE,
+Used at image build time (pinned or latest release) and, with SAMEFRAME_YTDLP_AUTO_UPDATE,
 at container start. Only the standard library is used so the image needs no curl.
 
     python3 fetch-ytdlp.py --dest /usr/local/bin/yt-dlp [--version 2026.12.12 | --channel nightly]
@@ -22,7 +22,7 @@ ASSET = "yt-dlp"
 
 
 def fetch(url: str, timeout: float) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "matinee-ytdlp-fetch"})
+    req = urllib.request.Request(url, headers={"User-Agent": "sameframe-ytdlp-fetch"})
     with urllib.request.urlopen(req, timeout=timeout) as res:
         return res.read()
 

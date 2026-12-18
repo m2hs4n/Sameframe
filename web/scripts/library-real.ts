@@ -1,7 +1,7 @@
 /**
- * Library / downloads against a REAL Matinee server binary (no mocks).
+ * Library / downloads against a REAL Sameframe server binary (no mocks).
  *
- *   MATINEE_BIN=/path/to/matinee-server MEDIA_DIR=/dir node scripts/library-real.ts
+ *   SAMEFRAME_BIN=/path/to/sameframe-server MEDIA_DIR=/dir node scripts/library-real.ts
  *
  * MEDIA_DIR must hold clip.mp4, clip.mkv, song.mp3, notes.bin (not media) and big.mp4
  * (≥ 200 MB). Starts the server on :18082 with a temporary data dir (removed afterwards)
@@ -15,7 +15,7 @@ import { chromium, type Browser, type Page } from '@playwright/test';
 
 const API = 'http://127.0.0.1:18082';
 const BASE = 'http://127.0.0.1:5175';
-const BIN = process.env.MATINEE_BIN ?? '';
+const BIN = process.env.SAMEFRAME_BIN ?? '';
 const MEDIA = process.env.MEDIA_DIR ?? '';
 const OUT = path.resolve(process.env.SHOTS_DIR ?? '.screenshots/real');
 const TMP = process.env.TMP_DIR ?? os.tmpdir();
@@ -83,7 +83,7 @@ async function run(browser: Browser) {
 		reducedMotion: 'reduce'
 	});
 	await context.addInitScript(() =>
-		localStorage.setItem('matinee.library.view', JSON.stringify('list'))
+		localStorage.setItem('sameframe.library.view', JSON.stringify('list'))
 	);
 	const page = await context.newPage();
 	const errors: string[] = [];
@@ -165,7 +165,7 @@ async function run(browser: Browser) {
 	await sleep(3000);
 	const uploadsBefore = await page.evaluate(() =>
 		Object.entries(localStorage)
-			.filter(([k]) => k.startsWith('matinee.uploads.'))
+			.filter(([k]) => k.startsWith('sameframe.uploads.'))
 			.map(([, v]) => String(v))
 			.join('')
 	);
@@ -306,19 +306,19 @@ async function run(browser: Browser) {
 }
 
 async function main() {
-	if (!BIN || !MEDIA) throw new Error('Set MATINEE_BIN and MEDIA_DIR');
+	if (!BIN || !MEDIA) throw new Error('Set SAMEFRAME_BIN and MEDIA_DIR');
 	await mkdir(OUT, { recursive: true });
-	const data = await mkdtemp(path.join(TMP, 'matinee-data-'));
+	const data = await mkdtemp(path.join(TMP, 'sameframe-data-'));
 	start(BIN, [], {
-		MATINEE_BIND: '127.0.0.1:18082',
-		MATINEE_DATA_DIR: data,
-		MATINEE_ADMIN_PASSWORD: 'changeme123'
+		SAMEFRAME_BIND: '127.0.0.1:18082',
+		SAMEFRAME_DATA_DIR: data,
+		SAMEFRAME_ADMIN_PASSWORD: 'changeme123'
 	});
 	start(
 		'npx',
 		['vite', 'dev', '--host', '127.0.0.1', '--port', '5175', '--strictPort', '--bypass-lock'],
 		{
-			MATINEE_API: API
+			SAMEFRAME_API: API
 		}
 	);
 	let browser: Browser | null = null;

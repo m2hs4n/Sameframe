@@ -140,7 +140,7 @@ pub fn top_level_atoms(bytes: &[u8]) -> Vec<String> {
     atoms
 }
 
-/// Writes a fake `yt-dlp` into `dir` that understands just what Matinee passes it.
+/// Writes a fake `yt-dlp` into `dir` that understands just what Sameframe passes it.
 ///
 /// URL keywords: `unsupported` fails; `audio` probes as audio-only; `notvideo` probes as a
 /// video but "downloads" an audio file; `slow` reports progress for a minute; `subs` writes
@@ -172,11 +172,11 @@ if [ "$dump" = 1 ]; then
   exit 0
 fi
 case "$url" in
-  *slow*) i=0; while [ $i -lt 600 ]; do echo "MATINEE_PROGRESS|$i|1000|NA|100|5|v"; sleep 0.1; i=$((i+1)); done;;
+  *slow*) i=0; while [ $i -lt 600 ]; do echo "SAMEFRAME_PROGRESS|$i|1000|NA|100|5|v"; sleep 0.1; i=$((i+1)); done;;
 esac
-echo "MATINEE_PROGRESS|500|1000|NA|1000|1|v"
+echo "SAMEFRAME_PROGRESS|500|1000|NA|1000|1|v"
 sleep 0.6
-echo "MATINEE_PROGRESS|1000|1000|NA|1000|0|v"
+echo "SAMEFRAME_PROGRESS|1000|1000|NA|1000|0|v"
 if [ "$subs" = 1 ]; then
   case "$url" in
     *failsubs*) echo "ERROR: Unable to download video subtitles for 'fa': HTTP Error 404" >&2; exit 1;;

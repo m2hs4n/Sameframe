@@ -16,11 +16,11 @@
 
 ### First sign-in
 
-On its first start Matinee creates an admin account. Unless `MATINEE_ADMIN_PASSWORD` was
+On its first start Sameframe creates an admin account. Unless `SAMEFRAME_ADMIN_PASSWORD` was
 set, the password is random and printed **once** in the server log:
 
 ```sh
-docker compose logs matinee | grep -A3 "first admin"
+docker compose logs sameframe | grep -A3 "first admin"
 ```
 
 Sign in with `admin` and that password, then change it under **Profile → Change
@@ -28,7 +28,7 @@ password**. Changing your password signs out your other sessions.
 
 ### Accounts
 
-Matinee is a closed system: there is no public sign-up. Two global roles exist:
+Sameframe is a closed system: there is no public sign-up. Two global roles exist:
 
 - **admin** — everything, in every room, plus the Admin page.
 - **user** — what their permission flags allow.
@@ -36,9 +36,9 @@ Matinee is a closed system: there is no public sign-up. Two global roles exist:
 Create people in **Admin → Users → New user** (username, display name, password — use
 *Generate* and send it to them — role and permissions), or send them an invite link.
 
-Passwords can be any length by default, even `1234`: Matinee only shows a quiet hint that
+Passwords can be any length by default, even `1234`: Sameframe only shows a quiet hint that
 short passwords are easy to guess. To require longer ones everywhere a password is set
-(new users, resets, invites, Profile), set `MATINEE_PASSWORD_MIN_LENGTH` on the server.
+(new users, resets, invites, Profile), set `SAMEFRAME_PASSWORD_MIN_LENGTH` on the server.
 
 | Permission | Allows | Default for new users |
 |---|---|---|
@@ -71,7 +71,7 @@ signed in right away. Revoke an invite to invalidate the link.
 ### System
 
 **Admin → System** shows library size, free disk, counts of users, rooms and files, and
-the versions of Matinee, ffmpeg and yt-dlp — the first place to look when downloads or
+the versions of Sameframe, ffmpeg and yt-dlp — the first place to look when downloads or
 conversions misbehave.
 
 ## Rooms
@@ -93,15 +93,15 @@ Paste a link into the bar under the player (on a phone: the `+` button):
 
 | You paste | It plays as |
 |---|---|
-| a YouTube link (watch, `youtu.be`, shorts, live, music, embed) | the YouTube player — with YouTube's own controls (quality, subtitles) or Matinee's; each viewer chooses |
-| a link to a video or audio file (`.mp4 .webm .mov .m4v .ogv .mkv`, `.mp3 .m4a .aac .ogg .opus .flac .wav …`) | Matinee's own player, loaded by each viewer straight from that host |
-| an HLS stream (`.m3u8`) | Matinee's own player (hls.js, or native on Safari) |
+| a YouTube link (watch, `youtu.be`, shorts, live, music, embed) | the YouTube player — with YouTube's own controls (quality, subtitles) or Sameframe's; each viewer chooses |
+| a link to a video or audio file (`.mp4 .webm .mov .m4v .ogv .mkv`, `.mp3 .m4a .aac .ogg .opus .flac .wav …`) | Sameframe's own player, loaded by each viewer straight from that host |
+| an HLS stream (`.m3u8`) | Sameframe's own player (hls.js, or native on Safari) |
 | any other web page | tried as a direct link, with a warning that it probably will not play, and a **Download to library** button if you have the Download permission |
 
 Or press **Library** and pick a file from the shared library.
 
 Every viewer loads the media **directly** — from YouTube, from the remote host or from
-the Matinee server — at their own best quality. The server only synchronises play,
+the Sameframe server — at their own best quality. The server only synchronises play,
 pause, position and speed, so a slow viewer does not degrade the picture for everyone.
 
 **Play now** replaces what is playing; **Add to queue** appends. In an idle room any
@@ -164,7 +164,7 @@ dimmed with a lock and an explanation.
 ### Sync
 
 Everyone sees the same moment of the video, typically within a fraction of a second. If
-your connection hiccups, Matinee nudges your playback speed slightly or jumps to the right
+your connection hiccups, Sameframe nudges your playback speed slightly or jumps to the right
 spot; you do not need to do anything. The pill at the top shows the state: **In sync**
 (with the latency to the server), **Syncing…**, or **Reconnecting…** (your video keeps
 playing meanwhile; the room state is restored when the connection is back).
@@ -174,7 +174,7 @@ and, on YouTube, the quality.
 
 ### Controls
 
-Files, links and streams use Matinee's control bar: play/pause, seek bar (shows buffered
+Files, links and streams use Sameframe's control bar: play/pause, seek bar (shows buffered
 ranges; the jump happens when you release), time, volume, speed (0.5×–2×, shared with the
 room), reactions, subtitles (**CC**, see [Subtitles](#subtitles)), picture-in-picture and
 fullscreen.
@@ -185,16 +185,16 @@ picture. Double-click for fullscreen. On touch screens double-tap the left or ri
 to jump 10 s, the middle to go fullscreen.
 
 YouTube has two players, and every viewer picks one with the switch under the video (in
-Matinee's bar: the sliders button); the choice is remembered in that browser:
+Sameframe's bar: the sliders button); the choice is remembered in that browser:
 
 - **YouTube controls** (the default) — YouTube's own player, so you get its quality,
   subtitles, audio-track and speed menus. Play, pause and seeking in it act for everyone
   who has control — including a click on the video, which pauses the room as on
   youtube.com. Without control, YouTube's menus still work, but play, pause and seek are
   put back at once with a short notice. Under the picture a slim strip shows the sync
-  state, reactions, Matinee's fullscreen (keeps call bubbles and reactions visible) and the
+  state, reactions, Sameframe's fullscreen (keeps call bubbles and reactions visible) and the
   switch.
-- **Matinee controls** — Matinee's bar over the video, as for files; clicks on the video do
+- **Sameframe controls** — Sameframe's bar over the video, as for files; clicks on the video do
   nothing. The quality is YouTube's automatic choice; its **captions** button turns
   YouTube's subtitles on in your browser's language (otherwise the first track).
 
@@ -220,7 +220,7 @@ Active when the focus is not in a text field.
 
 ### Autoplay and phones
 
-Browsers block sound before you have interacted with a page. When that happens Matinee
+Browsers block sound before you have interacted with a page. When that happens Sameframe
 starts the video muted and shows **Tap to unmute**; if even muted playback is blocked it
 shows **Join playback**. One tap fixes it for the session.
 
@@ -268,7 +268,7 @@ From a track's `⋯` menu you can rename it, set its language (search, or type a
 ### When the text looks wrong
 
 Many subtitle files — most Persian and Arabic ones — are not saved as UTF-8 but in an older
-encoding such as Windows-1256. Matinee detects this and shows the first lines right after
+encoding such as Windows-1256. Sameframe detects this and shows the first lines right after
 you add a file. If they look like nonsense (`ÓáÇã` instead of `سلام`), pick the right
 **Encoding** under the preview: Windows-1256 for Persian and Arabic, Windows-1251 for
 Cyrillic, GBK or Big5 for Chinese, and so on. The track is read again at once. Very short
@@ -280,7 +280,7 @@ Press **CC** in the control bar (on a phone it opens a sheet) and pick a track �
 language is shown by its own name, such as *فارسی* or *Deutsch*. Persian, Arabic and Hebrew
 lines are drawn right-to-left. `c` turns subtitles off and back on.
 
-Matinee remembers per browser what you picked for each film and your language: the next
+Sameframe remembers per browser what you picked for each film and your language: the next
 film that has a track in that language starts with it. Choosing **Off** stops that until you
 pick a track again.
 
@@ -340,13 +340,13 @@ most of it, not all.
   picture is kept small and light (about 640×360) so a call of 8 still works on home
   connections; each person sends to every other person directly.
 - Calls need **HTTPS**: browsers only give a page access to the camera and microphone on a
-  secure address. On plain `http://` Matinee shows *Calls need HTTPS* instead of the join
+  secure address. On plain `http://` Sameframe shows *Calls need HTTPS* instead of the join
   button; `http://localhost` is the one exception browsers allow.
 - Mic and camera are subject to the room's permission (room default **Members can use mic
   and camera** in Settings, or per person in the People tab). When it is taken away while
   you are in the call you leave it at once, with a message; the join button explains why it
   is disabled.
-- If your browser blocked the microphone or camera, Matinee says so: allow it in the site
+- If your browser blocked the microphone or camera, Sameframe says so: allow it in the site
   settings (the icon left of the address) and press Join again. Other messages explain a
   missing device or one used by another app; if only the camera fails you join with the
   microphone alone.
@@ -408,11 +408,11 @@ link into the library — useful for videos that cannot be embedded, or to watch
 without depending on the remote site. It uses yt-dlp, so it works with YouTube and
 [many other sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
 
-1. Paste the link. Matinee checks it first and shows the title and thumbnail. Links
+1. Paste the link. Sameframe checks it first and shows the title and thumbnail. Links
    without a video (audio-only pages, images, playlists) are refused — downloads are
    **video only**.
 2. Choose the target folder and a quality cap: Best, 2160p, 1440p, 1080p (default),
-   720p or 480p. Matinee prefers H.264 + AAC in MP4, which plays everywhere.
+   720p or 480p. Sameframe prefers H.264 + AAC in MP4, which plays everywhere.
 3. Choose **when**:
    - **Now** — starts as soon as a slot is free (by default two downloads run at once).
    - **Later…** — at a date and time you pick, e.g. at night.

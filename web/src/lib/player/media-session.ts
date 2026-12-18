@@ -33,7 +33,7 @@ export function setMediaMetadata(media: Media | null) {
 	navigator.mediaSession.metadata = new MediaMetadata({
 		title: media.title,
 		artist: `Added by ${media.addedBy.name}`,
-		album: 'Matinee',
+		album: 'Sameframe',
 		artwork: media.thumbnail ? [{ src: absolute(media.thumbnail), sizes: '512x512' }] : []
 	});
 }

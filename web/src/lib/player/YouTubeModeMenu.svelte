@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
-	 * The YouTube player switch (DESIGN §9.1): YouTube's own controls or Matinee's bar, per
+	 * The YouTube player switch (DESIGN §9.1): YouTube's own controls or Sameframe's bar, per
 	 * viewer and remembered. In the player strip (YouTube controls) it shows the mode's name; in
-	 * Matinee's control bar it collapses to an icon on narrow screens.
+	 * Sameframe's control bar it collapses to an icon on narrow screens.
 	 */
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
@@ -14,7 +14,7 @@
 
 	const LABEL: Record<YouTubeMode, string> = {
 		native: 'YouTube controls',
-		matinee: 'Matinee controls'
+		sameframe: 'Sameframe controls'
 	};
 	const mode = $derived(youtubeMode.mode);
 	const items = $derived<MenuEntry[]>([
@@ -25,10 +25,10 @@
 			onSelect: () => youtubeMode.set('native')
 		},
 		{
-			label: LABEL.matinee,
-			description: 'Matinee’s bar. Clicks on the video do nothing.',
-			checked: mode === 'matinee',
-			onSelect: () => youtubeMode.set('matinee')
+			label: LABEL.sameframe,
+			description: 'Sameframe’s bar. Clicks on the video do nothing.',
+			checked: mode === 'sameframe',
+			onSelect: () => youtubeMode.set('sameframe')
 		}
 	]);
 </script>

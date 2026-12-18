@@ -1,7 +1,7 @@
 //! WebRTC ICE servers handed to call participants (ARCHITECTURE §15, PROTOCOL §5.3).
 //!
-//! `MATINEE_ICE_SERVERS` is passed through as configured. With `MATINEE_TURN_URLS` and
-//! `MATINEE_TURN_SECRET` an extra TURN entry carries short-lived credentials in the
+//! `SAMEFRAME_ICE_SERVERS` is passed through as configured. With `SAMEFRAME_TURN_URLS` and
+//! `SAMEFRAME_TURN_SECRET` an extra TURN entry carries short-lived credentials in the
 //! coturn `use-auth-secret` ("TURN REST API") scheme: `username = "<unix expiry>:<userId>"`,
 //! `credential = base64(HMAC-SHA1(secret, username))`.
 
@@ -16,7 +16,7 @@ use sha1::Sha1;
 /// How long handed-out TURN credentials stay valid.
 pub const TURN_TTL_SECS: i64 = 12 * 3600;
 
-/// The public STUN server used when `MATINEE_ICE_SERVERS` is unset.
+/// The public STUN server used when `SAMEFRAME_ICE_SERVERS` is unset.
 pub const DEFAULT_STUN: &str = "stun:stun.l.google.com:19302";
 
 /// `IceServer.urls`: one URL or several.
@@ -84,7 +84,7 @@ impl Default for IceConfig {
 }
 
 impl IceConfig {
-    /// Parses `MATINEE_ICE_SERVERS`, `MATINEE_TURN_URLS` and `MATINEE_TURN_SECRET`
+    /// Parses `SAMEFRAME_ICE_SERVERS`, `SAMEFRAME_TURN_URLS` and `SAMEFRAME_TURN_SECRET`
     /// (already trimmed; `None` when unset or empty).
     pub fn from_env(
         servers: Option<&str>,
@@ -95,13 +95,13 @@ impl IceConfig {
             None => Self::default().servers,
             Some(raw) => {
                 let list: Vec<IceServer> = serde_json::from_str(raw).context(
-                    "MATINEE_ICE_SERVERS must be a JSON array of \
+                    "SAMEFRAME_ICE_SERVERS must be a JSON array of \
                      {\"urls\": string | string[], \"username\"?: string, \"credential\"?: string}",
                 )?;
                 for (i, s) in list.iter().enumerate() {
                     let mut urls = s.urls.iter().peekable();
                     if urls.peek().is_none() {
-                        bail!("MATINEE_ICE_SERVERS: an entry has no urls");
+                        bail!("SAMEFRAME_ICE_SERVERS: an entry has no urls");
                     }
                     for u in urls {
                         if !["stun:", "stuns:", "turn:", "turns:"]
@@ -109,7 +109,7 @@ impl IceConfig {
                             .any(|p| u.starts_with(p))
                         {
                             bail!(
-                                "MATINEE_ICE_SERVERS: {u:?} is not a stun:, stuns:, turn: or turns: URL"
+                                "SAMEFRAME_ICE_SERVERS: {u:?} is not a stun:, stuns:, turn: or turns: URL"
                             );
                         }
                     }
@@ -122,7 +122,7 @@ impl IceConfig {
                     if is_turn && (missing(&s.username) || missing(&s.credential)) {
                         let urls: Vec<&String> = s.urls.iter().collect();
                         bail!(
-                            "MATINEE_ICE_SERVERS: entry {} (urls {urls:?}) has a turn: or turns: \
+                            "SAMEFRAME_ICE_SERVERS: entry {} (urls {urls:?}) has a turn: or turns: \
                              URL and needs a non-empty \"username\" and \"credential\"",
                             i + 1
                         );
@@ -141,21 +141,21 @@ impl IceConfig {
                     .map(str::to_owned)
                     .collect();
                 if urls.is_empty() {
-                    bail!("MATINEE_TURN_URLS must list at least one turn: or turns: URL");
+                    bail!("SAMEFRAME_TURN_URLS must list at least one turn: or turns: URL");
                 }
                 if let Some(bad) = urls
                     .iter()
                     .find(|u| !u.starts_with("turn:") && !u.starts_with("turns:"))
                 {
-                    bail!("MATINEE_TURN_URLS: {bad:?} is not a turn: or turns: URL");
+                    bail!("SAMEFRAME_TURN_URLS: {bad:?} is not a turn: or turns: URL");
                 }
                 Some(Turn {
                     urls,
                     secret: secret.to_owned(),
                 })
             }
-            (Some(_), None) => bail!("MATINEE_TURN_URLS is set but MATINEE_TURN_SECRET is not"),
-            (None, Some(_)) => bail!("MATINEE_TURN_SECRET is set but MATINEE_TURN_URLS is not"),
+            (Some(_), None) => bail!("SAMEFRAME_TURN_URLS is set but SAMEFRAME_TURN_SECRET is not"),
+            (None, Some(_)) => bail!("SAMEFRAME_TURN_SECRET is set but SAMEFRAME_TURN_URLS is not"),
         };
         Ok(Self { servers, turn })
     }
@@ -224,7 +224,7 @@ mod tests {
             r#"[{"urls":"http://a"}]"#,
         ] {
             let e = IceConfig::from_env(Some(bad), None, None).unwrap_err();
-            assert!(format!("{e:#}").contains("MATINEE_ICE_SERVERS"), "{e:#}");
+            assert!(format!("{e:#}").contains("SAMEFRAME_ICE_SERVERS"), "{e:#}");
         }
         assert!(IceConfig::from_env(None, Some("turn:a"), None).is_err());
 
@@ -240,7 +240,7 @@ mod tests {
                 "{:#}",
                 IceConfig::from_env(Some(bad), None, None).unwrap_err()
             );
-            assert!(e.contains("MATINEE_ICE_SERVERS: entry "), "{e}");
+            assert!(e.contains("SAMEFRAME_ICE_SERVERS: entry "), "{e}");
             assert!(
                 e.contains("\"turn:t:3478\"") || e.contains("\"turns:t:5349\""),
                 "{e}"

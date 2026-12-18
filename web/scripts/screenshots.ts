@@ -302,7 +302,7 @@ async function main() {
 						hasTouch: vp.name === 'phone',
 						reducedMotion: 'reduce'
 					});
-					await context.addInitScript((t) => localStorage.setItem('matinee.theme', t), theme);
+					await context.addInitScript((t) => localStorage.setItem('sameframe.theme', t), theme);
 					const page = await context.newPage();
 					const errors: string[] = [];
 					page.on('pageerror', (e) => errors.push(e.message));

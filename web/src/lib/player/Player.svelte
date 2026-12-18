@@ -4,7 +4,7 @@
 	 * the sync driver, draws the control bar and every overlay, and reports status / meta / ended.
 	 * One instance lives for the whole room visit; layout changes never remount it.
 	 *
-	 * HTML5 media, and YouTube in "Matinee controls" mode: a click or tap on the picture is never
+	 * HTML5 media, and YouTube in "Sameframe controls" mode: a click or tap on the picture is never
 	 * a command, it only shows or hides the controls. Commands come from the bar, the centre play
 	 * button (while paused), keyboard shortcuts, touch double-tap seeking and Media Session
 	 * (ARCHITECTURE §5.4). The YouTube iframe then sits under a transparent shield, inert and out
@@ -139,7 +139,7 @@
 
 	const media = $derived(store.playback.media);
 	const isYouTube = $derived(media?.source === 'youtube');
-	/** YouTube with its own controls: no shield, no Matinee bar, the strip below the picture. */
+	/** YouTube with its own controls: no shield, no Sameframe bar, the strip below the picture. */
 	const ytNative = $derived(isYouTube && youtubeMode.mode === 'native');
 	let modeMenuOpen = $state(false);
 	const isHtml5 = $derived(!!media && !isYouTube);
@@ -153,7 +153,7 @@
 	/* ---------------------------------------------------------------------------------- */
 
 	const subs = new SubtitleController();
-	/** Matinee draws subtitles for this media. */
+	/** Sameframe draws subtitles for this media. */
 	const hasSubs = $derived(isHtml5 && !isAudio);
 	let ccOpen = $state(false);
 	/** The viewer may add tracks to the current film (owner, `canManageLibrary`, admin). */
@@ -597,7 +597,7 @@
 		document.documentElement.style.overflow = 'hidden';
 		// The phone's back gesture leaves the mode instead of the room.
 		try {
-			history.pushState({ ...(history.state as object | null), matineeFill: true }, '');
+			history.pushState({ ...(history.state as object | null), sameframeFill: true }, '');
 		} catch {
 			/* history unavailable */
 		}
@@ -608,7 +608,7 @@
 		if (!pseudoFs) return;
 		pseudoFs = false;
 		document.documentElement.style.overflow = savedOverflow;
-		if (!fromHistory && (history.state as { matineeFill?: boolean } | null)?.matineeFill)
+		if (!fromHistory && (history.state as { sameframeFill?: boolean } | null)?.sameframeFill)
 			history.back();
 	}
 
@@ -911,7 +911,7 @@
 			></video>
 
 			<!--
-			YouTube iframe host. Matinee controls: no controls of its own, inert, and under the shield
+			YouTube iframe host. Sameframe controls: no controls of its own, inert, and under the shield
 			below. YouTube controls: a normal, focusable frame.
 		-->
 			<div

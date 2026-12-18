@@ -1,9 +1,9 @@
 /**
- * A stateful stand-in for the Matinee server's library, uploads, downloads and events APIs
+ * A stateful stand-in for the Sameframe server's library, uploads, downloads and events APIs
  * (docs/PROTOCOL.md §2.6–2.9), for driving the real UI without the Rust backend.
  *
  *   MOCK_PORT=18082 MOCK_MEDIA=/path/to/media node scripts/mock-server.ts
- *   MATINEE_API=http://127.0.0.1:18082 npx vite dev --port 5175
+ *   SAMEFRAME_API=http://127.0.0.1:18082 npx vite dev --port 5175
  *
  * Control endpoints (not part of the protocol) under /__mock/:
  *   POST /__mock/reset                     fresh fixtures (+ { empty: true } for an empty library)

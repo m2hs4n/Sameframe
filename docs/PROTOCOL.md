@@ -1,4 +1,4 @@
-# Matinee — Wire protocol
+# Sameframe — Wire protocol
 
 The contract between `server/` and `web/`. If the two disagree, this file wins; change it
 first, then the code.
@@ -8,10 +8,10 @@ Conventions
 - Base path `/api`. Bodies are JSON (`Content-Type: application/json`) unless stated.
 - JSON keys are `camelCase`. Ids are opaque strings. Times are epoch **milliseconds**
   (numbers). Durations and positions are **seconds** (floats).
-- Auth is the session cookie `matinee_session`. Every endpoint except `POST /auth/login`,
+- Auth is the session cookie `sameframe_session`. Every endpoint except `POST /auth/login`,
   `GET /invites/:code`, `POST /auth/register` and `GET /health` requires it → `401` otherwise.
 - State-changing requests (`POST`/`PATCH`/`PUT`/`DELETE`) and WebSocket upgrades must carry
-  an `Origin` header matching the request host (or `MATINEE_PUBLIC_URL`) → `403` otherwise.
+  an `Origin` header matching the request host (or `SAMEFRAME_PUBLIC_URL`) → `403` otherwise.
 - Errors: non-2xx with
 
   ```json
@@ -202,8 +202,8 @@ type DownloadJob = {
 | POST | `/auth/register` | `{ code, username, password, displayName? }` | `{ user: User }` + cookie (public; needs a valid invite) |
 
 Validation: `username` 3–32 chars `[a-zA-Z0-9_.-]`, unique case-insensitively; `password`
-`MATINEE_PASSWORD_MIN_LENGTH`–200 chars (default minimum 1: any non-empty password; the
-same rule applies everywhere a password is set, including `MATINEE_ADMIN_PASSWORD`); `displayName` 1–40 chars (defaults to username); `avatarColor` `#rrggbb`.
+`SAMEFRAME_PASSWORD_MIN_LENGTH`–200 chars (default minimum 1: any non-empty password; the
+same rule applies everywhere a password is set, including `SAMEFRAME_ADMIN_PASSWORD`); `displayName` 1–40 chars (defaults to username); `avatarColor` `#rrggbb`.
 
 ### 2.3 Admin (role `admin` only → `403` otherwise)
 
@@ -525,8 +525,8 @@ Decisions taken during implementation. They are part of the contract.
 - Sessions slide on any authenticated request, but only `GET /auth/me` re-issues the cookie
   with a fresh `Max-Age`. The SPA calls it on every boot.
 - Origin check: a missing `Origin` on a state-changing request → `403`. With
-  `MATINEE_PUBLIC_URL` set the origin must equal it; otherwise its host must equal `Host`
-  (or `X-Forwarded-Host` when `MATINEE_TRUST_PROXY` is on). Development proxies must
+  `SAMEFRAME_PUBLIC_URL` set the origin must equal it; otherwise its host must equal `Host`
+  (or `X-Forwarded-Host` when `SAMEFRAME_TRUST_PROXY` is on). Development proxies must
   therefore **not** rewrite the origin (`changeOrigin: false` in Vite).
 - `GET /rooms`: `listed` and `recent` omit rooms the user is banned from.
 - Creating a room also creates the owner's membership row. Room ids are 10 characters,
@@ -615,7 +615,7 @@ Decisions taken during implementation. They are part of the contract.
   concurrently (e.g. by an admin) between verification and write.
 - Uploads: at most 20 unfinished uploads per user → `429` `rate_limited`. The free-space
   check at creation counts the bytes still owed by every open upload plus a reserve
-  (`MATINEE_MIN_FREE_MB`). A chunk arriving while free space is below the reserve → `413`
+  (`SAMEFRAME_MIN_FREE_MB`). A chunk arriving while free space is below the reserve → `413`
   "The server is running out of disk space." and nothing is written.
 - Downloads: creating or starting one below the reserve → `413` / the job fails with that
   message; a running job is checked every 5 s and stopped the same way.
@@ -704,7 +704,7 @@ now). The WebSocket frame cap is 64 KB (SDP blobs); `rtc.signal.data` is capped 
   qualify (or is empty after whitespace is collapsed) is ignored without an error.
 - Call state lives in memory only; it is never persisted. `member.perms` accepts `call` in
   `overrides`, `room.update` accepts `defaultCall`.
-- ICE servers: `MATINEE_ICE_SERVERS` (JSON, default one public STUN server) plus, when
-  `MATINEE_TURN_URLS` and `MATINEE_TURN_SECRET` are set, a TURN entry with
+- ICE servers: `SAMEFRAME_ICE_SERVERS` (JSON, default one public STUN server) plus, when
+  `SAMEFRAME_TURN_URLS` and `SAMEFRAME_TURN_SECRET` are set, a TURN entry with
   `username = "<unix-expiry>:<userId>"` and `credential = base64(HMAC-SHA1(secret,
   username))`, valid 12 h.

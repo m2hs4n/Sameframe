@@ -26,7 +26,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Matinee version
+      label: Sameframe version
       description: Shown by GET /api/health and on Admin → System.
       placeholder: 0.1.0
     validations:
@@ -56,5 +56,5 @@ body:
     id: logs
     attributes:
       label: Server log / browser console
-      description: Relevant lines from `docker compose logs matinee` and the browser console. Remove passwords and invite codes.
+      description: Relevant lines from `docker compose logs sameframe` and the browser console. Remove passwords and invite codes.
       render: text

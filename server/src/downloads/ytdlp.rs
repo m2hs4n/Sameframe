@@ -15,7 +15,7 @@ use crate::media::resolve::AUDIO_EXT;
 
 pub const MISSING: &str = "yt-dlp is not installed on this server.";
 /// Marker that starts every progress line we ask yt-dlp to print.
-const PROGRESS_TAG: &str = "MATINEE_PROGRESS";
+const PROGRESS_TAG: &str = "SAMEFRAME_PROGRESS";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(24 * 3600);
 const STDERR_KEEP: usize = 20;
 
@@ -463,7 +463,7 @@ mod tests {
 
     #[test]
     fn progress_lines() {
-        let p = parse_progress("MATINEE_PROGRESS|1024|4096|NA|512.5|6|137").unwrap();
+        let p = parse_progress("SAMEFRAME_PROGRESS|1024|4096|NA|512.5|6|137").unwrap();
         assert_eq!(
             p,
             ProgressLine {
@@ -475,12 +475,12 @@ mod tests {
             }
         );
         // Estimate stands in for an unknown total; NA everywhere is fine.
-        let p = parse_progress("MATINEE_PROGRESS|10|NA|100.0|NA|NA|NA").unwrap();
+        let p = parse_progress("SAMEFRAME_PROGRESS|10|NA|100.0|NA|NA|NA").unwrap();
         assert_eq!((p.total, p.speed, p.format_id), (Some(100.0), None, None));
         assert!(parse_progress("[download]  10.0% of 1.00MiB").is_none());
-        assert!(parse_progress("MATINEE_PROGRESSX|1").is_none());
+        assert!(parse_progress("SAMEFRAME_PROGRESSX|1").is_none());
         assert_eq!(
-            parse_progress("MATINEE_PROGRESS|").unwrap(),
+            parse_progress("SAMEFRAME_PROGRESS|").unwrap(),
             ProgressLine::default()
         );
     }

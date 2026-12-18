@@ -49,7 +49,7 @@
 		busy?: boolean;
 		/** Extra buttons before captions / PiP / fullscreen (e.g. reactions). */
 		extra?: Snippet;
-		/** Matinee's subtitle button and menu (HTML5 video), in place of the captions toggle. */
+		/** Sameframe's subtitle button and menu (HTML5 video), in place of the captions toggle. */
 		cc?: Snippet;
 	};
 

@@ -117,7 +117,7 @@ type R = {
 };
 const room = (p: Page) =>
 	p.evaluate(() => {
-		const r = (window as unknown as { __matineeRoom?: R }).__matineeRoom;
+		const r = (window as unknown as { __sameframeRoom?: R }).__sameframeRoom;
 		return {
 			state: r?.sync.state,
 			drift: r?.sync.drift ?? null,
@@ -191,8 +191,8 @@ async function inSync(pages: Page[], timeout = 15_000) {
 async function reset(pages: Page[], pos = 5) {
 	await a.evaluate((p) => {
 		const r = (
-			window as unknown as { __matineeRoom: R & { play(p: number): void; seek(p: number): void } }
-		).__matineeRoom;
+			window as unknown as { __sameframeRoom: R & { play(p: number): void; seek(p: number): void } }
+		).__sameframeRoom;
 		if (r.playback.playing) r.seek(p);
 		else r.play(p);
 	}, pos);
@@ -256,7 +256,7 @@ test.afterAll(async () => {
 	await ctxC?.close();
 });
 
-test('YouTube controls: no shield, no Matinee bar, a focusable frame and the strip', async () => {
+test('YouTube controls: no shield, no Sameframe bar, a focusable frame and the strip', async () => {
 	await expect(a.getByTestId('player-shield')).toHaveCount(0);
 	await expect(a.getByRole('group', { name: 'Player controls' })).toHaveCount(0);
 	await expect(a.getByTestId('youtube-strip')).toBeVisible();
@@ -301,7 +301,7 @@ test('2. A clicks again → both play, together', async () => {
 	expect(await sent(b)).toEqual([]);
 });
 
-test('2b. Keys: inside the frame YouTube handles them; outside, Matinee’s shortcuts', async () => {
+test('2b. Keys: inside the frame YouTube handles them; outside, Sameframe’s shortcuts', async () => {
 	await reset([a, b]);
 	// Focus inside the frame (a click there toggles playback; the second one restores it).
 	await clickVideo(a);
@@ -403,15 +403,15 @@ test('6. C without control: pause and seek snap back; A and B never change', asy
 	await expect(c.getByTestId('room')).toBeVisible();
 	const cId = await c.evaluate(
 		() =>
-			(window as unknown as { __matineeRoom: { self: { userId: string } | null } }).__matineeRoom
-				.self?.userId
+			(window as unknown as { __sameframeRoom: { self: { userId: string } | null } })
+				.__sameframeRoom.self?.userId
 	);
 	expect(cId).toBeTruthy();
 	await a.evaluate(
 		(id) =>
 			(
-				window as unknown as { __matineeRoom: { setPerms(id: string, o: object): void } }
-			).__matineeRoom.setPerms(id, {
+				window as unknown as { __sameframeRoom: { setPerms(id: string, o: object): void } }
+			).__sameframeRoom.setPerms(id, {
 				control: false
 			}),
 		cId!
@@ -487,7 +487,9 @@ test('7. A changes speed in YouTube’s gear menu → the room rate changes for 
 	await inSync([a, b]);
 	// Back to normal (setup).
 	await a.evaluate(() =>
-		(window as unknown as { __matineeRoom: { setRate(r: number): void } }).__matineeRoom.setRate(1)
+		(
+			window as unknown as { __sameframeRoom: { setRate(r: number): void } }
+		).__sameframeRoom.setRate(1)
 	);
 	await expect.poll(async () => (await ytv(b))?.rate, { timeout: 5000 }).toBe(1);
 	await expect.poll(async () => (await ytv(a))?.rate, { timeout: 5000 }).toBe(1);
@@ -553,21 +555,21 @@ test('9. Rapid input: A pauses and resumes 5 times quickly → one consistent st
 	else expect(first.d).toBeLessThan(0.5);
 });
 
-test('10. B switches to Matinee controls and back → B re-syncs each time; A unaffected', async () => {
+test('10. B switches to Sameframe controls and back → B re-syncs each time; A unaffected', async () => {
 	await reset([a, b]);
 	await b.getByTestId('youtube-mode').click();
-	await b.getByRole('menuitem', { name: /Matinee controls/ }).click();
-	await expect(b.getByTestId('youtube')).toHaveAttribute('data-mode', 'matinee');
+	await b.getByRole('menuitem', { name: /Sameframe controls/ }).click();
+	await expect(b.getByTestId('youtube')).toHaveAttribute('data-mode', 'sameframe');
 	await expect(b.getByTestId('player-shield')).toBeVisible();
 	await inSync([a, b], 20_000);
-	expect(await b.evaluate(() => localStorage.getItem('matinee.youtube.mode'))).toBe('matinee');
+	expect(await b.evaluate(() => localStorage.getItem('sameframe.youtube.mode'))).toBe('sameframe');
 	// The choice survives a reload.
 	await b.reload();
-	await expect(b.getByTestId('youtube')).toHaveAttribute('data-mode', 'matinee', {
+	await expect(b.getByTestId('youtube')).toHaveAttribute('data-mode', 'sameframe', {
 		timeout: 20_000
 	});
 	await inSync([a, b], 30_000);
-	// Back through the button in Matinee's bar.
+	// Back through the button in Sameframe's bar.
 	await b.getByTestId('player').hover();
 	await b.getByTestId('youtube-mode').click();
 	await b.getByRole('menuitem', { name: /YouTube controls/ }).click();

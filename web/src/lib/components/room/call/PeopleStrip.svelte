@@ -35,7 +35,7 @@
 	const callers = $derived(people.filter((p) => p.inCall));
 	const watchers = $derived(people.filter((p) => !p.inCall));
 
-	const KEY = 'matinee.strip.collapsed';
+	const KEY = 'sameframe.strip.collapsed';
 	let collapsed = $state(read());
 	function read() {
 		try {

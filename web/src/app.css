@@ -1,7 +1,7 @@
 @import 'tailwindcss';
 
 /*
- * Matinee design tokens (docs/DESIGN.md §2).
+ * Sameframe design tokens (docs/DESIGN.md §2).
  * Components use the Tailwind utilities mapped below (bg-surface, text-muted, border-line, …).
  * No raw hex values in components.
  */

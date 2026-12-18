@@ -1,4 +1,4 @@
-//! Configuration from `MATINEE_*` environment variables (ARCHITECTURE §13).
+//! Configuration from `SAMEFRAME_*` environment variables (ARCHITECTURE §13).
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -7,10 +7,10 @@ use anyhow::{Context, bail};
 
 use crate::ice::IceConfig;
 
-/// `MATINEE_CALL_MAX` bounds: a mesh call needs two people and grows quadratically.
+/// `SAMEFRAME_CALL_MAX` bounds: a mesh call needs two people and grows quadratically.
 pub const CALL_MAX_RANGE: (u64, u64) = (2, 16);
 
-/// `MATINEE_PASSWORD_MIN_LENGTH` bounds (characters). The maximum password length is fixed.
+/// `SAMEFRAME_PASSWORD_MIN_LENGTH` bounds (characters). The maximum password length is fixed.
 pub const PASSWORD_MIN_RANGE: (u64, u64) = (1, 64);
 
 #[derive(Debug, Clone)]
@@ -18,17 +18,17 @@ pub struct Config {
     pub bind: SocketAddr,
     pub data_dir: PathBuf,
     pub static_dir: PathBuf,
-    /// Origin of `MATINEE_PUBLIC_URL` (`scheme://host[:port]`, no trailing slash).
+    /// Origin of `SAMEFRAME_PUBLIC_URL` (`scheme://host[:port]`, no trailing slash).
     pub public_origin: Option<String>,
     pub admin_username: String,
     pub admin_password: Option<String>,
-    /// `MATINEE_PASSWORD_MIN_LENGTH`: shortest password accepted, in characters (1–64,
+    /// `SAMEFRAME_PASSWORD_MIN_LENGTH`: shortest password accepted, in characters (1–64,
     /// default 1: any non-empty password).
     pub password_min_length: usize,
     pub session_days: i64,
     pub max_upload_mb: u64,
     pub max_download_mb: u64,
-    /// `MATINEE_MIN_FREE_MB`: free space uploads and downloads must leave on the data
+    /// `SAMEFRAME_MIN_FREE_MB`: free space uploads and downloads must leave on the data
     /// disk. Unset: 1 GiB or 1 % of the disk, whichever is smaller.
     pub min_free_mb: Option<u64>,
     pub download_concurrency: usize,
@@ -36,14 +36,14 @@ pub struct Config {
     pub allow_private_downloads: bool,
     pub trust_proxy: bool,
     pub log: String,
-    /// External tools (`MATINEE_FFMPEG_BIN`, `MATINEE_FFPROBE_BIN`, `MATINEE_YTDLP_BIN`):
+    /// External tools (`SAMEFRAME_FFMPEG_BIN`, `SAMEFRAME_FFPROBE_BIN`, `SAMEFRAME_YTDLP_BIN`):
     /// a name looked up on `PATH` or a path.
     pub ffmpeg_bin: String,
     pub ffprobe_bin: String,
     pub ytdlp_bin: String,
-    /// `MATINEE_CALL_MAX`: people in one room's voice/video call (2–16, default 8).
+    /// `SAMEFRAME_CALL_MAX`: people in one room's voice/video call (2–16, default 8).
     pub call_max: usize,
-    /// `MATINEE_ICE_SERVERS`, `MATINEE_TURN_URLS`, `MATINEE_TURN_SECRET`.
+    /// `SAMEFRAME_ICE_SERVERS`, `SAMEFRAME_TURN_URLS`, `SAMEFRAME_TURN_SECRET`.
     pub ice: IceConfig,
 }
 
@@ -73,62 +73,62 @@ impl Config {
             }
         };
 
-        let bind = var("MATINEE_BIND")
+        let bind = var("SAMEFRAME_BIND")
             .unwrap_or_else(|| "0.0.0.0:8080".into())
             .parse()
-            .context("MATINEE_BIND must be host:port")?;
-        let public_origin = match var("MATINEE_PUBLIC_URL") {
+            .context("SAMEFRAME_BIND must be host:port")?;
+        let public_origin = match var("SAMEFRAME_PUBLIC_URL") {
             Some(u) => Some(parse_origin(&u)?),
             None => None,
         };
         let (pw_lo, pw_hi) = PASSWORD_MIN_RANGE;
-        let password_min_length = match var("MATINEE_PASSWORD_MIN_LENGTH") {
+        let password_min_length = match var("SAMEFRAME_PASSWORD_MIN_LENGTH") {
             None => pw_lo,
             Some(v) => match v.parse::<u64>() {
                 Ok(n) if (pw_lo..=pw_hi).contains(&n) => n,
                 _ => bail!(
-                    "MATINEE_PASSWORD_MIN_LENGTH must be a number from {pw_lo} to {pw_hi}, got {v:?}"
+                    "SAMEFRAME_PASSWORD_MIN_LENGTH must be a number from {pw_lo} to {pw_hi}, got {v:?}"
                 ),
             },
         } as usize;
-        let session_days = parse_num("MATINEE_SESSION_DAYS", 30)?.clamp(1, 3650) as i64;
+        let session_days = parse_num("SAMEFRAME_SESSION_DAYS", 30)?.clamp(1, 3650) as i64;
         let (call_min, call_max) = CALL_MAX_RANGE;
-        let call_max = parse_num("MATINEE_CALL_MAX", 8)?.clamp(call_min, call_max) as usize;
+        let call_max = parse_num("SAMEFRAME_CALL_MAX", 8)?.clamp(call_min, call_max) as usize;
         let ice = IceConfig::from_env(
-            var("MATINEE_ICE_SERVERS").as_deref(),
-            var("MATINEE_TURN_URLS").as_deref(),
-            get("MATINEE_TURN_SECRET")
+            var("SAMEFRAME_ICE_SERVERS").as_deref(),
+            var("SAMEFRAME_TURN_URLS").as_deref(),
+            get("SAMEFRAME_TURN_SECRET")
                 .filter(|s| !s.is_empty())
                 .as_deref(),
         )?;
 
         Ok(Self {
             bind,
-            data_dir: var("MATINEE_DATA_DIR")
+            data_dir: var("SAMEFRAME_DATA_DIR")
                 .unwrap_or_else(|| "./data".into())
                 .into(),
-            static_dir: var("MATINEE_STATIC_DIR")
+            static_dir: var("SAMEFRAME_STATIC_DIR")
                 .unwrap_or_else(|| "./public".into())
                 .into(),
             public_origin,
-            admin_username: var("MATINEE_ADMIN_USERNAME").unwrap_or_else(|| "admin".into()),
-            admin_password: get("MATINEE_ADMIN_PASSWORD").filter(|p| !p.is_empty()),
+            admin_username: var("SAMEFRAME_ADMIN_USERNAME").unwrap_or_else(|| "admin".into()),
+            admin_password: get("SAMEFRAME_ADMIN_PASSWORD").filter(|p| !p.is_empty()),
             password_min_length,
             session_days,
-            max_upload_mb: parse_num("MATINEE_MAX_UPLOAD_MB", 20480)?,
-            max_download_mb: parse_num("MATINEE_MAX_DOWNLOAD_MB", 20480)?,
-            min_free_mb: match var("MATINEE_MIN_FREE_MB") {
-                Some(_) => Some(parse_num("MATINEE_MIN_FREE_MB", 0)?),
+            max_upload_mb: parse_num("SAMEFRAME_MAX_UPLOAD_MB", 20480)?,
+            max_download_mb: parse_num("SAMEFRAME_MAX_DOWNLOAD_MB", 20480)?,
+            min_free_mb: match var("SAMEFRAME_MIN_FREE_MB") {
+                Some(_) => Some(parse_num("SAMEFRAME_MIN_FREE_MB", 0)?),
                 None => None,
             },
-            download_concurrency: parse_num("MATINEE_DOWNLOAD_CONCURRENCY", 2)?.max(1) as usize,
-            process_concurrency: parse_num("MATINEE_PROCESS_CONCURRENCY", 1)?.max(1) as usize,
-            allow_private_downloads: parse_bool("MATINEE_ALLOW_PRIVATE_DOWNLOADS")?,
-            trust_proxy: parse_bool("MATINEE_TRUST_PROXY")?,
-            log: var("MATINEE_LOG").unwrap_or_else(|| "info".into()),
-            ffmpeg_bin: var("MATINEE_FFMPEG_BIN").unwrap_or_else(|| "ffmpeg".into()),
-            ffprobe_bin: var("MATINEE_FFPROBE_BIN").unwrap_or_else(|| "ffprobe".into()),
-            ytdlp_bin: var("MATINEE_YTDLP_BIN").unwrap_or_else(|| "yt-dlp".into()),
+            download_concurrency: parse_num("SAMEFRAME_DOWNLOAD_CONCURRENCY", 2)?.max(1) as usize,
+            process_concurrency: parse_num("SAMEFRAME_PROCESS_CONCURRENCY", 1)?.max(1) as usize,
+            allow_private_downloads: parse_bool("SAMEFRAME_ALLOW_PRIVATE_DOWNLOADS")?,
+            trust_proxy: parse_bool("SAMEFRAME_TRUST_PROXY")?,
+            log: var("SAMEFRAME_LOG").unwrap_or_else(|| "info".into()),
+            ffmpeg_bin: var("SAMEFRAME_FFMPEG_BIN").unwrap_or_else(|| "ffmpeg".into()),
+            ffprobe_bin: var("SAMEFRAME_FFPROBE_BIN").unwrap_or_else(|| "ffprobe".into()),
+            ytdlp_bin: var("SAMEFRAME_YTDLP_BIN").unwrap_or_else(|| "yt-dlp".into()),
             call_max,
             ice,
         })
@@ -142,7 +142,7 @@ impl Config {
     }
 
     pub fn db_path(&self) -> PathBuf {
-        self.data_dir.join("matinee.db")
+        self.data_dir.join("sameframe.db")
     }
 
     /// Library blobs (`media/ab/<id>.<ext>`).
@@ -175,9 +175,9 @@ impl Config {
 
 /// Normalises a URL to its origin, e.g. `https://Watch.example.com/x` → `https://watch.example.com`.
 fn parse_origin(raw: &str) -> anyhow::Result<String> {
-    let url = url::Url::parse(raw).context("MATINEE_PUBLIC_URL must be an absolute URL")?;
+    let url = url::Url::parse(raw).context("SAMEFRAME_PUBLIC_URL must be an absolute URL")?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-        bail!("MATINEE_PUBLIC_URL must be an http(s) URL");
+        bail!("SAMEFRAME_PUBLIC_URL must be an http(s) URL");
     }
     Ok(url.origin().ascii_serialization())
 }
@@ -213,9 +213,9 @@ mod tests {
             c.min_free_bytes(500 * 1024 * 1024 * 1024),
             1024 * 1024 * 1024
         );
-        let c = cfg(&[("MATINEE_MIN_FREE_MB", "5")]).unwrap();
+        let c = cfg(&[("SAMEFRAME_MIN_FREE_MB", "5")]).unwrap();
         assert_eq!(c.min_free_bytes(u64::MAX), 5 * 1024 * 1024);
-        assert!(cfg(&[("MATINEE_MIN_FREE_MB", "lots")]).is_err());
+        assert!(cfg(&[("SAMEFRAME_MIN_FREE_MB", "lots")]).is_err());
     }
 
     #[test]
@@ -224,29 +224,29 @@ mod tests {
         assert_eq!(c.call_max, 8);
         assert_eq!(c.ice.servers.len(), 1);
         assert!(c.ice.turn.is_none());
-        assert_eq!(cfg(&[("MATINEE_CALL_MAX", "1")]).unwrap().call_max, 2);
-        assert_eq!(cfg(&[("MATINEE_CALL_MAX", "99")]).unwrap().call_max, 16);
-        assert_eq!(cfg(&[("MATINEE_CALL_MAX", "4")]).unwrap().call_max, 4);
-        assert!(cfg(&[("MATINEE_CALL_MAX", "many")]).is_err());
+        assert_eq!(cfg(&[("SAMEFRAME_CALL_MAX", "1")]).unwrap().call_max, 2);
+        assert_eq!(cfg(&[("SAMEFRAME_CALL_MAX", "99")]).unwrap().call_max, 16);
+        assert_eq!(cfg(&[("SAMEFRAME_CALL_MAX", "4")]).unwrap().call_max, 4);
+        assert!(cfg(&[("SAMEFRAME_CALL_MAX", "many")]).is_err());
         assert!(
-            cfg(&[("MATINEE_ICE_SERVERS", "[]")])
+            cfg(&[("SAMEFRAME_ICE_SERVERS", "[]")])
                 .unwrap()
                 .ice
                 .servers
                 .is_empty()
         );
-        let e = cfg(&[("MATINEE_ICE_SERVERS", "stun:x")]).unwrap_err();
-        assert!(format!("{e:#}").contains("MATINEE_ICE_SERVERS must be a JSON array"));
+        let e = cfg(&[("SAMEFRAME_ICE_SERVERS", "stun:x")]).unwrap_err();
+        assert!(format!("{e:#}").contains("SAMEFRAME_ICE_SERVERS must be a JSON array"));
         let c = cfg(&[
-            ("MATINEE_TURN_URLS", "turn:t.example:3478"),
-            ("MATINEE_TURN_SECRET", "s"),
+            ("SAMEFRAME_TURN_URLS", "turn:t.example:3478"),
+            ("SAMEFRAME_TURN_SECRET", "s"),
         ])
         .unwrap();
         assert_eq!(c.ice.turn.unwrap().urls, ["turn:t.example:3478"]);
-        assert!(cfg(&[("MATINEE_TURN_URLS", "turn:t.example:3478")]).is_err());
+        assert!(cfg(&[("SAMEFRAME_TURN_URLS", "turn:t.example:3478")]).is_err());
         // A static TURN entry without credentials would break every call: refuse to start.
         let e = cfg(&[(
-            "MATINEE_ICE_SERVERS",
+            "SAMEFRAME_ICE_SERVERS",
             r#"[{"urls":"stun:s.example"},{"urls":["turn:t.example:3478"]}]"#,
         )])
         .unwrap_err();
@@ -255,7 +255,7 @@ mod tests {
         assert!(e.contains("turn:t.example:3478"), "{e}");
         assert!(e.contains("username") && e.contains("credential"), "{e}");
         let c = cfg(&[(
-            "MATINEE_ICE_SERVERS",
+            "SAMEFRAME_ICE_SERVERS",
             r#"[{"urls":"turn:t.example:3478","username":"u","credential":"p"}]"#,
         )])
         .unwrap();
@@ -265,18 +265,18 @@ mod tests {
     #[test]
     fn password_min_length() {
         assert_eq!(cfg(&[]).unwrap().password_min_length, 1);
-        let c = cfg(&[("MATINEE_PASSWORD_MIN_LENGTH", " 10 ")]).unwrap();
+        let c = cfg(&[("SAMEFRAME_PASSWORD_MIN_LENGTH", " 10 ")]).unwrap();
         assert_eq!(c.password_min_length, 10);
         assert_eq!(
-            cfg(&[("MATINEE_PASSWORD_MIN_LENGTH", "64")])
+            cfg(&[("SAMEFRAME_PASSWORD_MIN_LENGTH", "64")])
                 .unwrap()
                 .password_min_length,
             64
         );
         for bad in ["0", "65", "-1", "eight", "1.5"] {
-            let e = cfg(&[("MATINEE_PASSWORD_MIN_LENGTH", bad)]).unwrap_err();
+            let e = cfg(&[("SAMEFRAME_PASSWORD_MIN_LENGTH", bad)]).unwrap_err();
             assert!(
-                format!("{e:#}").contains("MATINEE_PASSWORD_MIN_LENGTH"),
+                format!("{e:#}").contains("SAMEFRAME_PASSWORD_MIN_LENGTH"),
                 "{bad}: {e:#}"
             );
         }
@@ -284,13 +284,17 @@ mod tests {
 
     #[test]
     fn public_url_normalised() {
-        let c = cfg(&[("MATINEE_PUBLIC_URL", "https://Watch.Example.com/some/path")]).unwrap();
+        let c = cfg(&[(
+            "SAMEFRAME_PUBLIC_URL",
+            "https://Watch.Example.com/some/path",
+        )])
+        .unwrap();
         assert_eq!(
             c.public_origin.as_deref(),
             Some("https://watch.example.com")
         );
         assert!(c.secure_cookies());
-        assert!(cfg(&[("MATINEE_PUBLIC_URL", "ftp://x")]).is_err());
-        assert!(cfg(&[("MATINEE_TRUST_PROXY", "maybe")]).is_err());
+        assert!(cfg(&[("SAMEFRAME_PUBLIC_URL", "ftp://x")]).is_err());
+        assert!(cfg(&[("SAMEFRAME_TRUST_PROXY", "maybe")]).is_err());
     }
 }

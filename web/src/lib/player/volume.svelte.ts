@@ -1,6 +1,6 @@
 /** Local volume / mute (never synced), persisted in localStorage (DESIGN §6.4). */
 
-const KEY = 'matinee.volume';
+const KEY = 'sameframe.volume';
 
 function read(): { volume: number; muted: boolean } {
 	try {

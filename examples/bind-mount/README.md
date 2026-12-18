@@ -1,4 +1,4 @@
-# Matinee with a host directory for data
+# Sameframe with a host directory for data
 
 Use this when you want the database and the media library in a normal directory on the
 host (backups with `rsync`, a big disk, a NAS mount) instead of a Docker named volume.
@@ -6,9 +6,9 @@ host (backups with `rsync`, a big disk, a NAS mount) instead of a Docker named v
 ```sh
 # from this directory
 mkdir -p data
-printf 'MATINEE_UID=%s\nMATINEE_GID=%s\n' "$(id -u)" "$(id -g)" > .env
+printf 'SAMEFRAME_UID=%s\nSAMEFRAME_GID=%s\n' "$(id -u)" "$(id -g)" > .env
 docker compose up -d
-docker compose logs matinee | grep -A3 "first admin"
+docker compose logs sameframe | grep -A3 "first admin"
 ```
 
 ## Ownership
@@ -16,7 +16,7 @@ docker compose logs matinee | grep -A3 "first admin"
 The container never runs as root by default. The process must be able to write the whole
 data directory, so the directory owner and the container user must match. Pick one:
 
-1. **Run as your user** (recommended): set `MATINEE_UID` / `MATINEE_GID` as above; the
+1. **Run as your user** (recommended): set `SAMEFRAME_UID` / `SAMEFRAME_GID` as above; the
    compose file passes them to `user:`. Nothing needs `chown`.
 2. **Keep the image default** (uid/gid 1000): `sudo chown -R 1000:1000 data`.
 3. **PUID/PGID style**: start the container as root and let the entrypoint fix ownership
@@ -39,20 +39,20 @@ names the uid/gid it runs as.
 
 ```
 data/
-├── matinee.db (+ -wal, -shm)   SQLite database
+├── sameframe.db (+ -wal, -shm)   SQLite database
 ├── media/                       library files, stored under generated names
 ├── thumbs/                      WebP thumbnails
 ├── tmp/                         uploads and downloads in progress
 ├── cache/                       yt-dlp and deno caches
 ├── config/                      optional yt-dlp config (config/yt-dlp/config)
-└── bin/                         yt-dlp fetched by MATINEE_YTDLP_AUTO_UPDATE
+└── bin/                         yt-dlp fetched by SAMEFRAME_YTDLP_AUTO_UPDATE
 ```
 
 Everything must live on **one filesystem**: do not mount `media/` from a different disk
 than `tmp/`, because finished files are moved into the library with a rename. To put the
-library on another disk, move the whole data directory there (`MATINEE_DATA_PATH`).
+library on another disk, move the whole data directory there (`SAMEFRAME_DATA_PATH`).
 
 Files are stored under generated ids, not their display names, so the `media/` directory
-is not meant to be browsed or filled by hand. Matinee cannot import existing files from a
+is not meant to be browsed or filled by hand. Sameframe cannot import existing files from a
 directory; upload them through the web UI (resumable, any size up to
-`MATINEE_MAX_UPLOAD_MB`).
+`SAMEFRAME_MAX_UPLOAD_MB`).

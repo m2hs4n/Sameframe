@@ -541,8 +541,8 @@ test('8. the speed menu and the reaction picker open above the player in full sc
 	await p.evaluate(
 		(url) =>
 			(
-				window as unknown as { __matineeRoom: { addUrl(u: string, m: string): boolean } }
-			).__matineeRoom.addUrl(url, 'now'),
+				window as unknown as { __sameframeRoom: { addUrl(u: string, m: string): boolean } }
+			).__sameframeRoom.addUrl(url, 'now'),
 		`${env.media}/long.mp4`
 	);
 	await expect.poll(async () => (await probe(p)).paused).toBe(false);

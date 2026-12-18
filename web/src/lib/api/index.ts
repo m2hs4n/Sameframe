@@ -1,5 +1,5 @@
 /**
- * Matinee REST client: `import { rooms, ApiError, type RoomInfo } from '#lib/api';`
+ * Sameframe REST client: `import { rooms, ApiError, type RoomInfo } from '#lib/api';`
  * Everything here follows docs/PROTOCOL.md.
  */
 export * from './types';

@@ -2,7 +2,7 @@
 
 mod common;
 
-use matinee_server::util::now_ms;
+use sameframe_server::util::now_ms;
 use serde_json::{Value, json};
 
 fn find<'a>(msgs: &'a [Value], t: &str) -> Option<&'a Value> {
@@ -681,16 +681,16 @@ async fn reactions_round_trip() {
 #[tokio::test]
 async fn default_call_and_ice_servers_from_env() {
     let app = common::spawn_with_env(&[
-        ("MATINEE_CALL_MAX", "2"),
+        ("SAMEFRAME_CALL_MAX", "2"),
         (
-            "MATINEE_ICE_SERVERS",
+            "SAMEFRAME_ICE_SERVERS",
             r#"[{"urls":["stun:stun.example.org:3478"]}]"#,
         ),
         (
-            "MATINEE_TURN_URLS",
+            "SAMEFRAME_TURN_URLS",
             "turn:turn.example.org:3478?transport=udp,turns:turn.example.org:5349",
         ),
-        ("MATINEE_TURN_SECRET", "coturn-shared-secret"),
+        ("SAMEFRAME_TURN_SECRET", "coturn-shared-secret"),
     ])
     .await;
     let admin = app.admin().await;
@@ -755,7 +755,7 @@ async fn default_call_and_ice_servers_from_env() {
     assert_eq!(credential.len(), 28, "base64 of a 20-byte SHA-1 MAC");
     assert_eq!(
         credential,
-        matinee_server::ice::turn_credential("coturn-shared-secret", &alice_id, expiry).1
+        sameframe_server::ice::turn_credential("coturn-shared-secret", &alice_id, expiry).1
     );
 
     // --- the cap: a third person is turned away
@@ -804,7 +804,7 @@ async fn player_reported_title_replaces_youtube_placeholder() {
 
     // YouTube media whose oEmbed lookup failed, stored before the room is first loaded
     // (no network needed).
-    let db = matinee_server::db::connect(&app.data.join("matinee.db"))
+    let db = sameframe_server::db::connect(&app.data.join("sameframe.db"))
         .await
         .unwrap();
     let playback = json!({
@@ -819,7 +819,7 @@ async fn player_reported_title_replaces_youtube_placeholder() {
         },
         "playing": false, "position": 12.0, "rate": 1.0, "at": 1, "seq": 7
     });
-    matinee_server::db::rooms::save_playback(&db, &room, &playback.to_string(), now_ms())
+    sameframe_server::db::rooms::save_playback(&db, &room, &playback.to_string(), now_ms())
         .await
         .unwrap();
 
@@ -862,7 +862,7 @@ async fn player_reported_title_replaces_youtube_placeholder() {
     drop((a, b));
     let mut stored = String::new();
     for _ in 0..50 {
-        let row = matinee_server::db::rooms::get(&db, &room)
+        let row = sameframe_server::db::rooms::get(&db, &room)
             .await
             .unwrap()
             .unwrap();
@@ -1047,7 +1047,7 @@ async fn signalling_byte_budget_cuts_off_a_flood() {
 
     // ~30 KB each, well under the 32 KB per-message cap: 17 fit into 512 KiB per 10 s.
     let big = |i: u64| json!({ "description": { "sdp": format!("{i:02}{}", "x".repeat(30_000)), "type": "offer" } });
-    let budget = matinee_server::room::ws::signal_byte_limit(8) as usize;
+    let budget = sameframe_server::room::ws::signal_byte_limit(8) as usize;
     assert_eq!(budget, 512 * 1024);
     let size = serde_json::to_string(&big(0)).unwrap().len();
     let fit = budget / size;
@@ -1089,7 +1089,7 @@ async fn player_title_needs_control_or_queue_and_is_cleaned() {
     let (alice, alice_id) = app.user(&admin, "alice", json!({})).await;
     let (bob, bob_id) = app.user(&admin, "bob", json!({})).await;
     let room = alice.create_room("Movie night").await;
-    let db = matinee_server::db::connect(&app.data.join("matinee.db"))
+    let db = sameframe_server::db::connect(&app.data.join("sameframe.db"))
         .await
         .unwrap();
     let playback = json!({
@@ -1104,7 +1104,7 @@ async fn player_title_needs_control_or_queue_and_is_cleaned() {
         },
         "playing": false, "position": 0.0, "rate": 1.0, "at": 1, "seq": 1
     });
-    matinee_server::db::rooms::save_playback(&db, &room, &playback.to_string(), now_ms())
+    sameframe_server::db::rooms::save_playback(&db, &room, &playback.to_string(), now_ms())
         .await
         .unwrap();
 

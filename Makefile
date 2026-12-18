@@ -1,4 +1,4 @@
-# Matinee — developer shortcuts. Run `make help` for the list.
+# Sameframe — developer shortcuts. Run `make help` for the list.
 # Needs GNU make and a POSIX shell; the targets call cargo, npm and docker.
 
 SHELL := /bin/sh
@@ -7,15 +7,15 @@ SHELL := /bin/sh
 # Development settings (override on the command line: make dev DEV_PORT=9000).
 DEV_DATA_DIR       ?= $(CURDIR)/data
 DEV_PORT           ?= 8080
-DEV_ADMIN_PASSWORD ?= matinee-dev
-IMAGE              ?= matinee:local
+DEV_ADMIN_PASSWORD ?= sameframe-dev
+IMAGE              ?= sameframe:local
 COMPOSE            ?= docker compose
 
-DEV_ENV = MATINEE_DATA_DIR="$(DEV_DATA_DIR)" \
-          MATINEE_BIND="127.0.0.1:$(DEV_PORT)" \
-          MATINEE_ADMIN_PASSWORD="$(DEV_ADMIN_PASSWORD)" \
-          MATINEE_STATIC_DIR="$(CURDIR)/web/build" \
-          MATINEE_LOG="$${MATINEE_LOG:-info,matinee_server=debug}"
+DEV_ENV = SAMEFRAME_DATA_DIR="$(DEV_DATA_DIR)" \
+          SAMEFRAME_BIND="127.0.0.1:$(DEV_PORT)" \
+          SAMEFRAME_ADMIN_PASSWORD="$(DEV_ADMIN_PASSWORD)" \
+          SAMEFRAME_STATIC_DIR="$(CURDIR)/web/build" \
+          SAMEFRAME_LOG="$${SAMEFRAME_LOG:-info,sameframe_server=debug}"
 
 .PHONY: help dev server web deps test test-server test-web lint lint-server lint-web \
         fmt build build-web build-server docker up down logs clean
@@ -37,14 +37,14 @@ deps: web/node_modules ## Install web dependencies (npm ci)
 dev: web/node_modules ## Run server (:8080) and web dev server (:5173) together; Ctrl-C stops both
 	@trap 'trap - INT TERM EXIT; kill 0 2>/dev/null' INT TERM EXIT; \
 	( cd server && $(DEV_ENV) cargo run ) & \
-	( cd web && MATINEE_API="http://127.0.0.1:$(DEV_PORT)" npm run dev ) & \
+	( cd web && SAMEFRAME_API="http://127.0.0.1:$(DEV_PORT)" npm run dev ) & \
 	wait
 
 server: ## Run only the server (debug build) on :8080
 	cd server && $(DEV_ENV) cargo run
 
 web: web/node_modules ## Run only the web dev server on :5173 (proxies /api to :8080)
-	cd web && MATINEE_API="http://127.0.0.1:$(DEV_PORT)" npm run dev
+	cd web && SAMEFRAME_API="http://127.0.0.1:$(DEV_PORT)" npm run dev
 
 test: test-server test-web ## Run all tests
 
@@ -68,7 +68,7 @@ fmt: web/node_modules ## Format server and web code
 	cd server && cargo fmt
 	cd web && npm run format
 
-build: build-web build-server ## Release build: web/build and server/target/release/matinee-server
+build: build-web build-server ## Release build: web/build and server/target/release/sameframe-server
 
 build-web: web/node_modules
 	cd web && npm run build
@@ -76,13 +76,13 @@ build-web: web/node_modules
 build-server:
 	cd server && cargo build --release --locked
 
-docker: ## Build the Docker image (IMAGE=matinee:local)
+docker: ## Build the Docker image (IMAGE=sameframe:local)
 	docker build -t $(IMAGE) .
 
 up: ## docker compose up -d (builds if needed)
 	$(COMPOSE) up -d --build
-	@echo "Matinee is starting on http://localhost:$${MATINEE_PORT:-8080}"
-	@echo "First admin password: $(COMPOSE) logs matinee | grep -A3 'first admin'"
+	@echo "Sameframe is starting on http://localhost:$${SAMEFRAME_PORT:-8080}"
+	@echo "First admin password: $(COMPOSE) logs sameframe | grep -A3 'first admin'"
 
 down: ## docker compose down (keeps the data volume)
 	$(COMPOSE) down

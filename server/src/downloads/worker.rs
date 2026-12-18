@@ -1,5 +1,5 @@
 //! The download scheduler: promotes `scheduled` jobs when their time comes and runs up to
-//! `MATINEE_DOWNLOAD_CONCURRENCY` `queued` jobs (oldest first). Jobs live in SQLite and
+//! `SAMEFRAME_DOWNLOAD_CONCURRENCY` `queued` jobs (oldest first). Jobs live in SQLite and
 //! survive restarts.
 //!
 //! A job: probing (yt-dlp `--dump-single-json`, video-only rule) → downloading (progress

@@ -73,6 +73,6 @@ jobs:
         with:
           context: .
           push: false
-          tags: matinee:ci
+          tags: sameframe:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max

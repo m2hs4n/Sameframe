@@ -1,10 +1,10 @@
-# The domain comes from the MATINEE_DOMAIN environment variable (see compose.yaml).
-{$MATINEE_DOMAIN} {
-	# Compress the API's JSON; Matinee already serves the SPA precompressed and must not
+# The domain comes from the SAMEFRAME_DOMAIN environment variable (see compose.yaml).
+{$SAMEFRAME_DOMAIN} {
+	# Compress the API's JSON; Sameframe already serves the SPA precompressed and must not
 	# have media streams compressed (Caddy skips video/audio types by default).
 	encode zstd gzip
 
-	reverse_proxy matinee:8080 {
+	reverse_proxy sameframe:8080 {
 		# Keep long-lived WebSocket connections open when Caddy reloads its config.
 		stream_close_delay 5m
 	}

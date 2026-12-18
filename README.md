@@ -1,10 +1,10 @@
-# Matinee
+# Sameframe
 
 Self-hosted, account-based "watch together" server. Create a room, send the link, and
 watch YouTube videos, direct video/audio links or files from your own server library in
 tight sync with friends — on phones and desktops.
 
-Matinee is for people who want a watch-party tool they run themselves, with the room
+Sameframe is for people who want a watch-party tool they run themselves, with the room
 owner firmly in control and nothing to configure. It is one small container with one data volume: no
 external database, no sign-up page, no third party in the middle. Every viewer streams
 the media directly at their own best quality; the server only keeps everyone's playback
@@ -12,7 +12,7 @@ position in step.
 
 <!-- screenshots -->
 <p align="center">
-  <img src="docs/screenshots/room.png" alt="A Matinee room on desktop: player, chat and queue" width="72%">
+  <img src="docs/screenshots/room.png" alt="A Sameframe room on desktop: player, chat and queue" width="72%">
   <img src="docs/screenshots/room-phone.png" alt="The same room on a phone" width="22%">
 </p>
 <p align="center">
@@ -31,12 +31,12 @@ Screenshots show scenes from Big Buck Bunny / Sintel / Tears of Steel / Elephant
 - **Many sources.** YouTube, direct video/audio links, HLS (`.m3u8`) streams, and files
   from the shared library. YouTube has two players and each viewer picks one: YouTube's
   own (the default: its quality and subtitle menus, a click on the video acts for everyone
-  with control) or Matinee's control bar (clicks on the video do nothing).
+  with control) or Sameframe's control bar (clicks on the video do nothing).
 - **Subtitles, each viewer their own.** Tracks are stored with each library film — taken
   from the file, added as `.srt` / `.vtt` / `.ass` / `.ssa` (Persian and Arabic files in
   Windows-1256 are detected, with an encoding fix when the text looks wrong) or fetched
   with a download — and every viewer picks a track, size and timing for themself. Drawn by
-  Matinee, right-to-left lines included; a file from your own device works too.
+  Sameframe, right-to-left lines included; a file from your own device works too.
 - **Room owner in charge.** Kick, ban, lock the room, promote moderators, transfer
   ownership, and decide per room and per person who may control the player, edit the
   queue or chat.
@@ -67,9 +67,9 @@ Screenshots show scenes from Big Buck Bunny / Sintel / Tears of Steel / Elephant
 Requires Docker with Compose v2.
 
 ```sh
-git clone <this repository> matinee && cd matinee
+git clone <this repository> sameframe && cd sameframe
 docker compose up -d
-docker compose logs matinee | grep -A3 "first admin"
+docker compose logs sameframe | grep -A3 "first admin"
 ```
 
 Open <http://localhost:8080> and sign in as **admin** with the password printed in the
@@ -104,20 +104,20 @@ Environment variables, all optional. The most important ones:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MATINEE_PUBLIC_URL` | *(unset)* | The URL users open, e.g. `https://watch.example.com`. Set it behind a reverse proxy; enables `Secure` cookies. |
-| `MATINEE_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` / `X-Forwarded-Host` from your proxy. |
-| `MATINEE_ADMIN_USERNAME` | `admin` | First admin account (created only if no admin exists). |
-| `MATINEE_ADMIN_PASSWORD` | *(generated, logged once)* | Its password. |
-| `MATINEE_PASSWORD_MIN_LENGTH` | `1` | Shortest password accepted anywhere (1 = any non-empty password). |
-| `MATINEE_MAX_UPLOAD_MB` | `20480` | Max size of one upload. |
-| `MATINEE_MAX_DOWNLOAD_MB` | `20480` | Max size of one server-side download. |
-| `MATINEE_DOWNLOAD_CONCURRENCY` | `2` | Parallel downloads. |
-| `MATINEE_PROCESS_CONCURRENCY` | `1` | Parallel ffmpeg jobs. |
-| `MATINEE_ALLOW_PRIVATE_DOWNLOADS` | `false` | Allow downloads from LAN / loopback addresses. |
-| `MATINEE_TURN_URLS` / `MATINEE_TURN_SECRET` | *(unset)* | TURN relay for calls between people who cannot connect directly (see [examples/turn](examples/turn/README.md)). |
-| `MATINEE_CALL_MAX` | `8` | Most people in one room's voice/video call (2–16). |
-| `MATINEE_YTDLP_AUTO_UPDATE` | `false` | Fetch the newest yt-dlp at every container start. |
-| `MATINEE_PORT` | `8080` | Host port in `compose.yaml`. |
+| `SAMEFRAME_PUBLIC_URL` | *(unset)* | The URL users open, e.g. `https://watch.example.com`. Set it behind a reverse proxy; enables `Secure` cookies. |
+| `SAMEFRAME_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` / `X-Forwarded-Host` from your proxy. |
+| `SAMEFRAME_ADMIN_USERNAME` | `admin` | First admin account (created only if no admin exists). |
+| `SAMEFRAME_ADMIN_PASSWORD` | *(generated, logged once)* | Its password. |
+| `SAMEFRAME_PASSWORD_MIN_LENGTH` | `1` | Shortest password accepted anywhere (1 = any non-empty password). |
+| `SAMEFRAME_MAX_UPLOAD_MB` | `20480` | Max size of one upload. |
+| `SAMEFRAME_MAX_DOWNLOAD_MB` | `20480` | Max size of one server-side download. |
+| `SAMEFRAME_DOWNLOAD_CONCURRENCY` | `2` | Parallel downloads. |
+| `SAMEFRAME_PROCESS_CONCURRENCY` | `1` | Parallel ffmpeg jobs. |
+| `SAMEFRAME_ALLOW_PRIVATE_DOWNLOADS` | `false` | Allow downloads from LAN / loopback addresses. |
+| `SAMEFRAME_TURN_URLS` / `SAMEFRAME_TURN_SECRET` | *(unset)* | TURN relay for calls between people who cannot connect directly (see [examples/turn](examples/turn/README.md)). |
+| `SAMEFRAME_CALL_MAX` | `8` | Most people in one room's voice/video call (2–16). |
+| `SAMEFRAME_YTDLP_AUTO_UPDATE` | `false` | Fetch the newest yt-dlp at every container start. |
+| `SAMEFRAME_PORT` | `8080` | Host port in `compose.yaml`. |
 
 Full reference, including yt-dlp cookies and proxy settings:
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md). Every variable is also listed in
@@ -125,7 +125,7 @@ Full reference, including yt-dlp cookies and proxy settings:
 
 ## Reverse proxy
 
-Behind a proxy, set `MATINEE_PUBLIC_URL` and `MATINEE_TRUST_PROXY=true`. The proxy must
+Behind a proxy, set `SAMEFRAME_PUBLIC_URL` and `SAMEFRAME_TRUST_PROXY=true`. The proxy must
 forward WebSockets (`/api/rooms/<id>/ws`), not buffer Server-Sent Events
 (`/api/events`), accept request bodies of 64 MiB (upload chunks), and pass `Host` and
 `Origin` unchanged. Ready-made setups:
@@ -134,7 +134,7 @@ forward WebSockets (`/api/rooms/<id>/ws`), not buffer Server-Sent Events
 - [Traefik](examples/traefik/README.md) — Docker labels
 - [nginx](examples/nginx/README.md) — complete server block
 - [Host directory for data](examples/bind-mount/README.md) — bind mount with the right ownership
-- [TURN relay](examples/turn/README.md) — coturn next to Matinee for calls across difficult networks
+- [TURN relay](examples/turn/README.md) — coturn next to Sameframe for calls across difficult networks
 
 Details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#reverse-proxy-and-https).
 
@@ -145,15 +145,15 @@ git pull && docker compose up -d --build
 ```
 
 Database migrations run automatically. Rooms reconnect by themselves. yt-dlp ages much
-faster than Matinee: rebuild with `docker compose build --no-cache`, or set
-`MATINEE_YTDLP_AUTO_UPDATE=true` and restart the container when downloads start failing.
+faster than Sameframe: rebuild with `docker compose build --no-cache`, or set
+`SAMEFRAME_YTDLP_AUTO_UPDATE=true` and restart the container when downloads start failing.
 
 ## Backup and restore
 
-Everything lives in the `/data` volume: `matinee.db` (SQLite, WAL mode) plus the `media/`
+Everything lives in the `/data` volume: `sameframe.db` (SQLite, WAL mode) plus the `media/`
 and `thumbs/` directories. Either stop the container and copy the volume, or snapshot the
-database while running with `sqlite3 matinee.db ".backup backup.db"` and copy the media
-directories. Do not copy `matinee.db` alone while the server runs — the `-wal` file holds
+database while running with `sqlite3 sameframe.db ".backup backup.db"` and copy the media
+directories. Do not copy `sameframe.db` alone while the server runs — the `-wal` file holds
 recent writes. Step-by-step commands and restore:
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#backup-and-restore).
 
@@ -166,7 +166,7 @@ Use *Download to library* (needs the Download permission) and play it from the l
 **Downloads fail ("Sign in to confirm you're not a bot", "HTTP Error 403", "Unsupported
 URL").**
 Sites change constantly and YouTube is suspicious of server IPs. First update yt-dlp
-(`MATINEE_YTDLP_AUTO_UPDATE=true`, optionally `MATINEE_YTDLP_CHANNEL=nightly`, then
+(`SAMEFRAME_YTDLP_AUTO_UPDATE=true`, optionally `SAMEFRAME_YTDLP_CHANNEL=nightly`, then
 restart). If YouTube still refuses, give yt-dlp cookies from a signed-in browser or a
 proxy via its config file — see
 [CONFIGURATION.md](docs/CONFIGURATION.md#yt-dlp-configuration-cookies-proxy). Check the
@@ -182,33 +182,33 @@ Browsers block autoplay with sound until you interact with the page. One tap unm
 for the session.
 
 **A direct link does not play, but opens fine in a new tab.**
-If Matinee is served over `https://`, browsers block `http://` media as mixed content.
+If Sameframe is served over `https://`, browsers block `http://` media as mixed content.
 Use an `https://` link, or download the file to the library. Also, many "video pages" are
-web pages, not media files — Matinee warns about those when you paste them.
+web pages, not media files — Sameframe warns about those when you paste them.
 
 **Signing in fails with "Cross-origin request refused."**
-The `Origin` the browser sends does not match the server. Set `MATINEE_PUBLIC_URL` to the
+The `Origin` the browser sends does not match the server. Set `SAMEFRAME_PUBLIC_URL` to the
 exact URL you open (scheme, host and port), and make sure your proxy passes `Host`
-unchanged. Changing `MATINEE_PUBLIC_URL` to `https://…` also requires actually serving
+unchanged. Changing `SAMEFRAME_PUBLIC_URL` to `https://…` also requires actually serving
 HTTPS (cookies become `Secure`).
 
 **Viewers drift apart or keep jumping.**
 Check the sync pill: high latency or "Syncing…" points to a slow connection to the media
-source (not to Matinee). For library files the server's upload bandwidth is shared by
+source (not to Sameframe). For library files the server's upload bandwidth is shared by
 all viewers; lower the quality or convert large files. Viewers on very slow connections
 are given a larger tolerance automatically so they are not stuck seeking.
 
 **The camera/microphone button says calls need HTTPS.**
 Browsers only allow the camera and microphone on `https://` pages or `http://localhost`.
-A plain-http LAN address cannot use calls; put Matinee behind HTTPS (the
+A plain-http LAN address cannot use calls; put Sameframe behind HTTPS (the
 [Caddy example](examples/caddy/README.md) is the quickest). See
 [DEPLOYMENT.md → Voice and video calls](docs/DEPLOYMENT.md#voice-and-video-calls).
 
 **A call connects for some people but not others.**
 Some pairs cannot connect directly — typically someone on mobile data, behind a strict
 NAT or on a corporate network ("works on Wi-Fi, not on 4G"). They need a TURN relay: run
-the [TURN example](examples/turn/README.md) and set `MATINEE_TURN_URLS` /
-`MATINEE_TURN_SECRET`. If relayed calls connect but stay silent or one-way, the relay's
+the [TURN example](examples/turn/README.md) and set `SAMEFRAME_TURN_URLS` /
+`SAMEFRAME_TURN_SECRET`. If relayed calls connect but stay silent or one-way, the relay's
 UDP port range is blocked or not published.
 
 **I lost the admin password.**
@@ -262,7 +262,7 @@ make test    # cargo test + vitest
 make lint    # rustfmt, clippy -D warnings, prettier, eslint, svelte-check
 ```
 
-Open <http://localhost:5173> and sign in as `admin` / `matinee-dev`. More in
+Open <http://localhost:5173> and sign in as `admin` / `sameframe-dev`. More in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Roadmap

@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 #
-# Matinee — single image: Rust server + SvelteKit SPA + ffmpeg + yt-dlp (+ deno).
+# Sameframe — single image: Rust server + SvelteKit SPA + ffmpeg + yt-dlp (+ deno).
 #
-#   docker build -t matinee .
-#   docker build -t matinee --build-arg YTDLP_VERSION=2026.12.12 .   # pin yt-dlp
-#   docker build -t matinee --build-arg BUILD_JOBS=8 .         # faster on big machines
+#   docker build -t sameframe .
+#   docker build -t sameframe --build-arg YTDLP_VERSION=2026.12.12 .   # pin yt-dlp
+#   docker build -t sameframe --build-arg BUILD_JOBS=8 .         # faster on big machines
 #
 # Multi-arch: `docker buildx build --platform linux/amd64,linux/arm64 .` — nothing below
 # downloads an architecture-specific file without going through a multi-arch base image.
@@ -55,7 +55,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     touch src/main.rs src/lib.rs \
  && cargo build --release --locked ${BUILD_JOBS:+--jobs $BUILD_JOBS} \
- && install -Dm755 target/release/matinee-server /out/matinee-server
+ && install -Dm755 target/release/sameframe-server /out/sameframe-server
 
 # ---------------------------------------------------------------------------------------
 # 3. deno (yt-dlp's JavaScript runtime for YouTube) — official multi-arch binary image
@@ -78,7 +78,7 @@ ARG YTDLP_VERSION=latest
 # standalone binary: the zipapp is one architecture-independent file (no per-arch URLs),
 # starts faster (the onefile binary unpacks itself to /tmp on every run, and yt-dlp is run
 # for every probe), bundles the EJS scripts YouTube needs, and can be replaced in place by
-# MATINEE_YTDLP_AUTO_UPDATE. python3 also gives us a curl-free HEALTHCHECK.
+# SAMEFRAME_YTDLP_AUTO_UPDATE. python3 also gives us a curl-free HEALTHCHECK.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates ffmpeg python3 tini \
@@ -93,27 +93,27 @@ RUN apt-get update \
  && ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=d=0.2 -c:v libx264 -f null - \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/* \
       /usr/share/doc/* /usr/share/man/* /usr/share/info/* \
- && groupadd --gid "$GID" matinee \
+ && groupadd --gid "$GID" sameframe \
  && useradd --uid "$UID" --gid "$GID" --home-dir /data --no-create-home \
-      --shell /usr/sbin/nologin matinee \
+      --shell /usr/sbin/nologin sameframe \
  && mkdir -p /data /app \
  && chown "$UID:$GID" /data
 
-COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/matinee-entrypoint
+COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/sameframe-entrypoint
 # 755, not 644: --chmod also applies to the directory COPY creates.
-COPY --chmod=755 docker/fetch-ytdlp.py docker/healthcheck.py /usr/local/lib/matinee/
+COPY --chmod=755 docker/fetch-ytdlp.py docker/healthcheck.py /usr/local/lib/sameframe/
 
-RUN python3 /usr/local/lib/matinee/fetch-ytdlp.py \
+RUN python3 /usr/local/lib/sameframe/fetch-ytdlp.py \
       --version "$YTDLP_VERSION" --dest /usr/local/bin/yt-dlp \
  && yt-dlp --version
 
 COPY --from=deno /deno /usr/local/bin/deno
-COPY --from=server /out/matinee-server /usr/local/bin/matinee-server
+COPY --from=server /out/sameframe-server /usr/local/bin/sameframe-server
 COPY --from=web /src/web/build /app/public
 
-ENV MATINEE_DATA_DIR=/data \
-    MATINEE_STATIC_DIR=/app/public \
-    MATINEE_BIND=0.0.0.0:8080 \
+ENV SAMEFRAME_DATA_DIR=/data \
+    SAMEFRAME_STATIC_DIR=/app/public \
+    SAMEFRAME_BIND=0.0.0.0:8080 \
     XDG_CONFIG_HOME=/data/config \
     XDG_CACHE_HOME=/data/cache \
     DENO_DIR=/data/cache/deno \
@@ -122,18 +122,18 @@ ENV MATINEE_DATA_DIR=/data \
 
 ARG VERSION=dev
 ARG REVISION=
-LABEL org.opencontainers.image.title="Matinee" \
+LABEL org.opencontainers.image.title="Sameframe" \
       org.opencontainers.image.description="Self-hosted, account-based watch-together server" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$REVISION"
 
-USER matinee
+USER sameframe
 WORKDIR /app
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["python3", "/usr/local/lib/matinee/healthcheck.py"]
+  CMD ["python3", "/usr/local/lib/sameframe/healthcheck.py"]
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/matinee-entrypoint"]
-CMD ["matinee-server"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/sameframe-entrypoint"]
+CMD ["sameframe-server"]

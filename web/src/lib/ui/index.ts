@@ -1,5 +1,5 @@
 /**
- * Matinee design system (docs/DESIGN.md §3). Import from `#lib/ui`:
+ * Sameframe design system (docs/DESIGN.md §3). Import from `#lib/ui`:
  * `import { Button, Modal, toast } from '#lib/ui';`
  * Pages must not restyle primitives ad hoc — extend these instead.
  */

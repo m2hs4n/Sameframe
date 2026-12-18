@@ -1,5 +1,5 @@
 /**
- * Live third-party sources (needs internet): YouTube embed (in "Matinee controls" mode) and a
+ * Live third-party sources (needs internet): YouTube embed (in "Sameframe controls" mode) and a
  * public HLS stream, two viewers. Opt-in: `E2E_LIVE=1 npm run test:e2e -- room-sources`.
  */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
@@ -21,7 +21,7 @@ let b: Page;
 type R = { sync: { state: string; drift: number | null }; playback: { playing: boolean } };
 const room = (p: Page) =>
 	p.evaluate(() => {
-		const r = (window as unknown as { __matineeRoom?: R }).__matineeRoom;
+		const r = (window as unknown as { __sameframeRoom?: R }).__sameframeRoom;
 		return { state: r?.sync.state, drift: r?.sync.drift ?? null, playing: r?.playback.playing };
 	});
 
@@ -38,12 +38,12 @@ test.beforeAll(async ({ browser }) => {
 	await ensureUser(ctxA.request);
 	ctxB = await newE2EContext(browser, { width: 1280, height: 800 });
 	await login(ctxB.request, env.userName, env.userPass);
-	// These tests cover YouTube in "Matinee controls" mode (shield + Matinee's bar);
+	// These tests cover YouTube in "Sameframe controls" mode (shield + Sameframe's bar);
 	// room-youtube-native.spec.ts covers YouTube's own controls.
 	for (const ctx of [ctxA, ctxB])
 		await ctx.addInitScript(() => {
 			try {
-				localStorage.setItem('matinee.youtube.mode', 'matinee');
+				localStorage.setItem('sameframe.youtube.mode', 'sameframe');
 			} catch {
 				/* storage unavailable */
 			}

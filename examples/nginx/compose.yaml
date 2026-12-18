@@ -1,39 +1,39 @@
-# Matinee + nginx in Docker, using matinee.conf. Mount your certificates at /etc/letsencrypt
+# Sameframe + nginx in Docker, using sameframe.conf. Mount your certificates at /etc/letsencrypt
 # (for example from certbot on the host). For an nginx installed on the host, publish
-# Matinee on 127.0.0.1:8080 instead and use matinee.conf as a site file.
+# Sameframe on 127.0.0.1:8080 instead and use sameframe.conf as a site file.
 
-name: matinee-nginx
+name: sameframe-nginx
 
 services:
-  matinee:
+  sameframe:
     build: ../..
-    # image: ghcr.io/OWNER/matinee:latest
+    # image: ghcr.io/OWNER/sameframe:latest
     restart: unless-stopped
     environment:
-      MATINEE_PUBLIC_URL: https://${MATINEE_DOMAIN:-watch.example.com}
-      MATINEE_TRUST_PROXY: "true"
+      SAMEFRAME_PUBLIC_URL: https://${SAMEFRAME_DOMAIN:-watch.example.com}
+      SAMEFRAME_TRUST_PROXY: "true"
     volumes:
-      - matinee-data:/data
+      - sameframe-data:/data
 
   nginx:
     image: nginx:stable
     restart: unless-stopped
     depends_on:
-      - matinee
+      - sameframe
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      - ./matinee.conf:/matinee.conf:ro
+      - ./sameframe.conf:/sameframe.conf:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
-    # Same site file as on a host install, with the upstream pointed at the `matinee` service.
+    # Same site file as on a host install, with the upstream pointed at the `sameframe` service.
     command:
       - sh
       - -c
       - >-
         rm -f /etc/nginx/conf.d/default.conf &&
-        sed 's/127.0.0.1:8080/matinee:8080/' /matinee.conf > /etc/nginx/conf.d/matinee.conf &&
+        sed 's/127.0.0.1:8080/sameframe:8080/' /sameframe.conf > /etc/nginx/conf.d/sameframe.conf &&
         exec nginx -g 'daemon off;'
 
 volumes:
-  matinee-data:
+  sameframe-data:

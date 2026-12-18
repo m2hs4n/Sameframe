@@ -46,10 +46,10 @@
 	});
 
 	onMount(() => {
-		// Development aid (and the e2e tests, which opt in with `window.__matineeE2E` so they
+		// Development aid (and the e2e tests, which opt in with `window.__sameframeE2E` so they
 		// can also run against a production build): inspect the room from the console.
-		if (import.meta.env.DEV || (window as unknown as { __matineeE2E?: boolean }).__matineeE2E)
-			(window as unknown as { __matineeRoom?: RoomStore }).__matineeRoom = store;
+		if (import.meta.env.DEV || (window as unknown as { __sameframeE2E?: boolean }).__sameframeE2E)
+			(window as unknown as { __sameframeRoom?: RoomStore }).__sameframeRoom = store;
 		store.connect();
 		return () => store.destroy();
 	});
@@ -66,7 +66,7 @@
 		landscape.current ? 'landscape' : desktop.current ? 'desktop' : md.current ? 'tablet' : 'phone'
 	);
 
-	const THEATRE_KEY = 'matinee.theatre';
+	const THEATRE_KEY = 'sameframe.theatre';
 	let theatre = $state(readTheatre());
 	function readTheatre() {
 		try {
@@ -149,7 +149,7 @@
 	/* ---- document / viewport --------------------------------------------------------- */
 
 	$effect(() => {
-		document.title = store.room ? `${store.room.name} · Matinee` : 'Room · Matinee';
+		document.title = store.room ? `${store.room.name} · Sameframe` : 'Room · Sameframe';
 	});
 
 	// Toasts ride above the phone composer.

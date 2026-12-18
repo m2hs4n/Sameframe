@@ -1,18 +1,18 @@
 use std::io::{IsTerminal, Write};
 
 use anyhow::Context;
-use matinee_server::config::Config;
+use sameframe_server::config::Config;
 use tracing_subscriber::EnvFilter;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 const USAGE: &str = "\
-Usage: matinee-server [--help | --version]
+Usage: sameframe-server [--help | --version]
 
-Matinee, a self-hosted watch-together server. It takes no arguments: it is configured
-with MATINEE_* environment variables (MATINEE_BIND, MATINEE_DATA_DIR, MATINEE_STATIC_DIR,
-MATINEE_PUBLIC_URL, MATINEE_ADMIN_PASSWORD, ...), documented in docs/CONFIGURATION.md.
+Sameframe, a self-hosted watch-together server. It takes no arguments: it is configured
+with SAMEFRAME_* environment variables (SAMEFRAME_BIND, SAMEFRAME_DATA_DIR, SAMEFRAME_STATIC_DIR,
+SAMEFRAME_PUBLIC_URL, SAMEFRAME_ADMIN_PASSWORD, ...), documented in docs/CONFIGURATION.md.
 
 Options:
   -h, --help       print this help and exit
@@ -65,13 +65,13 @@ async fn main() -> anyhow::Result<()> {
         Cli::Version => {
             let _ = writeln!(
                 std::io::stdout(),
-                "matinee-server {}",
+                "sameframe-server {}",
                 env!("CARGO_PKG_VERSION")
             );
             return Ok(());
         }
         Cli::Invalid(arg) => {
-            eprint!("matinee-server: unexpected argument '{arg}'\n\n{USAGE}");
+            eprint!("sameframe-server: unexpected argument '{arg}'\n\n{USAGE}");
             std::process::exit(2);
         }
     }
@@ -85,13 +85,13 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let bind = config.bind;
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), data_dir = %config.data_dir.display(), "starting Matinee");
-    let (router, state) = matinee_server::build(config).await?;
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), data_dir = %config.data_dir.display(), "starting Sameframe");
+    let (router, state) = sameframe_server::build(config).await?;
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .with_context(|| format!("binding {bind}"))?;
     tracing::info!(%bind, "listening");
-    matinee_server::serve(listener, router, state, shutdown_signal()).await
+    sameframe_server::serve(listener, router, state, shutdown_signal()).await
 }
 
 /// Resolves on Ctrl-C or SIGTERM (what `docker stop` sends).

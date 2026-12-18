@@ -1,4 +1,4 @@
-//! Serves the built SPA from `MATINEE_STATIC_DIR`: precompressed assets, long-lived caching
+//! Serves the built SPA from `SAMEFRAME_STATIC_DIR`: precompressed assets, long-lived caching
 //! for fingerprinted files, `index.html` for client-side routes.
 
 use std::path::{Path, PathBuf};

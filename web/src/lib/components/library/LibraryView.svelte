@@ -166,8 +166,8 @@
 
 	/* ------------------------------------------------------------ view & sort ------ */
 
-	const VIEW_KEY = 'matinee.library.view';
-	const SORT_KEY = 'matinee.library.sort';
+	const VIEW_KEY = 'sameframe.library.view';
+	const SORT_KEY = 'sameframe.library.sort';
 	const phone = new MediaQuery('max-width: 767.98px', false);
 
 	function readPref<T>(key: string, ok: (v: unknown) => v is T): T | null {
@@ -649,7 +649,7 @@
 </script>
 
 <svelte:head>
-	<title>{current ? `${current.name} · Library` : 'Library'} · Matinee</title>
+	<title>{current ? `${current.name} · Library` : 'Library'} · Sameframe</title>
 </svelte:head>
 
 <input

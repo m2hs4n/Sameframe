@@ -14,10 +14,10 @@ export const DEFAULT_STYLE: SubStyle = { size: 'M', background: 'none' };
 export const OFFSET_LIMIT = 10;
 
 const KEY = {
-	file: (fileId: string) => `matinee.subs.file.${fileId}`,
-	offset: (film: string) => `matinee.subs.offset.${film}`,
-	lang: 'matinee.subs.lang',
-	style: 'matinee.subs.style'
+	file: (fileId: string) => `sameframe.subs.file.${fileId}`,
+	offset: (film: string) => `sameframe.subs.offset.${film}`,
+	lang: 'sameframe.subs.lang',
+	style: 'sameframe.subs.style'
 };
 
 /** Minimal storage interface (localStorage in the browser, a Map in tests). */

@@ -482,7 +482,7 @@ async fn rights_limits_and_hostile_input() {
             drop(sock);
         }
     });
-    let secret = app.data.join("matinee.db");
+    let secret = app.data.join("sameframe.db");
     let hls = format!(
         "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nhttp://127.0.0.1:{port}/x.ts\n\
          #EXTINF:2.0,\nfile:{}\n#EXT-X-ENDLIST\n",

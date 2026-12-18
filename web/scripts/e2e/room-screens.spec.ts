@@ -34,7 +34,7 @@ let roomUrl: string;
 
 async function theme(page: Page, t: 'dark' | 'light') {
 	await page.evaluate((t) => {
-		localStorage.setItem('matinee.theme', t);
+		localStorage.setItem('sameframe.theme', t);
 		document.documentElement.dataset.theme = t;
 	}, t);
 }

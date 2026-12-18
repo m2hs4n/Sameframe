@@ -1,4 +1,4 @@
-//! Session tokens and the `matinee_session` cookie.
+//! Session tokens and the `sameframe_session` cookie.
 
 use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue};
@@ -7,7 +7,7 @@ use crate::db;
 use crate::state::AppState;
 use crate::util;
 
-pub const COOKIE_NAME: &str = "matinee_session";
+pub const COOKIE_NAME: &str = "sameframe_session";
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Sessions are re-stamped (sliding expiry) at most this often to keep writes rare.
 pub const TOUCH_INTERVAL_MS: i64 = 10 * 60 * 1000;
@@ -95,10 +95,13 @@ mod tests {
     #[test]
     fn parses_cookie_header() {
         let mut h = HeaderMap::new();
-        h.insert(COOKIE, "a=1; matinee_session=tok123; b=2".parse().unwrap());
+        h.insert(
+            COOKIE,
+            "a=1; sameframe_session=tok123; b=2".parse().unwrap(),
+        );
         assert_eq!(token_from_headers(&h), Some("tok123"));
         let mut h = HeaderMap::new();
-        h.insert(COOKIE, "matinee_session=".parse().unwrap());
+        h.insert(COOKIE, "sameframe_session=".parse().unwrap());
         assert_eq!(token_from_headers(&h), None);
         assert_eq!(new_token().len(), 43);
     }

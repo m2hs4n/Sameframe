@@ -1,5 +1,5 @@
 /**
- * End-to-end tests against a running Matinee (Vite dev server + backend).
+ * End-to-end tests against a running Sameframe (Vite dev server + backend).
  *
  *   E2E_BASE_URL=http://localhost:5174 E2E_MEDIA_URL=http://127.0.0.1:18181 \
  *   E2E_MEDIA_DIR=/path/to/media npm run test:e2e

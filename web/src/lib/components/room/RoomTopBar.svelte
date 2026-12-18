@@ -85,7 +85,7 @@
 		href="/"
 		class="hidden shrink-0 text-md font-semibold tracking-tight text-muted hover:text-text lg:block"
 	>
-		Matinee
+		Sameframe
 	</a>
 	<span class="hidden h-5 w-px bg-line lg:block" aria-hidden="true"></span>
 

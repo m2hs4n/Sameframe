@@ -26,8 +26,8 @@ async fn setup(extra: &[(&str, &str)]) -> Setup {
     let fake = media::fake_ytdlp(fixtures.path(), &video, &audio);
     let fake = fake.to_str().unwrap().to_owned();
     let mut env = vec![
-        ("MATINEE_YTDLP_BIN", fake.as_str()),
-        ("MATINEE_ALLOW_PRIVATE_DOWNLOADS", "true"),
+        ("SAMEFRAME_YTDLP_BIN", fake.as_str()),
+        ("SAMEFRAME_ALLOW_PRIVATE_DOWNLOADS", "true"),
     ];
     env.extend_from_slice(extra);
     let app = common::spawn_with_env(&env).await;
@@ -424,7 +424,7 @@ async fn rejects_non_video() {
 
 #[tokio::test]
 async fn refuses_private_addresses_and_missing_ytdlp() {
-    let app = common::spawn_with_env(&[("MATINEE_YTDLP_BIN", "/bin/true")]).await;
+    let app = common::spawn_with_env(&[("SAMEFRAME_YTDLP_BIN", "/bin/true")]).await;
     let admin = app.admin().await;
     for url in [
         "http://127.0.0.1/video",
@@ -447,7 +447,7 @@ async fn refuses_private_addresses_and_missing_ytdlp() {
         assert_eq!(s, StatusCode::BAD_REQUEST);
     }
 
-    let app = common::spawn_with_env(&[("MATINEE_YTDLP_BIN", "/nonexistent/yt-dlp")]).await;
+    let app = common::spawn_with_env(&[("SAMEFRAME_YTDLP_BIN", "/nonexistent/yt-dlp")]).await;
     let admin = app.admin().await;
     for (path, body) in [
         (
@@ -477,8 +477,8 @@ async fn refuses_private_addresses_and_missing_ytdlp() {
 async fn refuses_downloads_below_the_free_space_floor() {
     // A floor no disk can satisfy.
     let app = common::spawn_with_env(&[
-        ("MATINEE_YTDLP_BIN", "/bin/true"),
-        ("MATINEE_MIN_FREE_MB", "1000000000000"),
+        ("SAMEFRAME_YTDLP_BIN", "/bin/true"),
+        ("SAMEFRAME_MIN_FREE_MB", "1000000000000"),
     ])
     .await;
     let admin = app.admin().await;
@@ -501,10 +501,10 @@ async fn refuses_downloads_below_the_free_space_floor() {
         .as_str()
         .unwrap()
         .to_owned();
-    let db = matinee_server::db::connect(&app.data.join("matinee.db"))
+    let db = sameframe_server::db::connect(&app.data.join("sameframe.db"))
         .await
         .unwrap();
-    let job = matinee_server::db::downloads::NewDownload {
+    let job = sameframe_server::db::downloads::NewDownload {
         id: "job1",
         url: "https://8.8.8.8/video",
         folder_id: None,
@@ -514,7 +514,7 @@ async fn refuses_downloads_below_the_free_space_floor() {
         created_by: &me,
         subtitles: true,
     };
-    matinee_server::db::downloads::insert(&db, &job, 1)
+    sameframe_server::db::downloads::insert(&db, &job, 1)
         .await
         .unwrap();
     db.close().await;

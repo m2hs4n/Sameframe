@@ -15,22 +15,28 @@
 	>
 		<rect width="32" height="32" rx="8" class="fill-accent-soft" />
 		<path
-			d="M9 23V10.5c0-.8.9-1.3 1.6-.8L16 13.5l5.4-3.8c.7-.5 1.6 0 1.6.8V23"
+			d="M7 13v-2.5A3.5 3.5 0 0 1 10.5 7H13M19 7h2.5A3.5 3.5 0 0 1 25 10.5V13M25 19v2.5a3.5 3.5 0 0 1-3.5 3.5H19M13 25h-2.5A3.5 3.5 0 0 1 7 21.5V19"
 			fill="none"
 			class="stroke-accent"
-			stroke-width="2.6"
+			stroke-width="2.4"
 			stroke-linecap="round"
 			stroke-linejoin="round"
 		/>
+		<path
+			d="M13.8 12.4v7.2l6-3.6z"
+			class="fill-accent stroke-accent"
+			stroke-width="1.2"
+			stroke-linejoin="round"
+		/>
 	</svg>
-	<span class={['font-semibold tracking-tight text-text', text[size]]}>Matinee</span>
+	<span class={['font-semibold tracking-tight text-text', text[size]]}>Sameframe</span>
 {/snippet}
 
 {#if href}
 	<a
 		{href}
 		class={['inline-flex items-center gap-2 rounded-control', klass]}
-		aria-label="Matinee — rooms"
+		aria-label="Sameframe — rooms"
 	>
 		{@render inner()}
 	</a>

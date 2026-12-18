@@ -469,7 +469,7 @@ class UploadManager {
 	/* ---------------------------------------------------------------- persistence --- */
 
 	get #storageKey() {
-		return `matinee.uploads.${this.#userId ?? 'anon'}`;
+		return `sameframe.uploads.${this.#userId ?? 'anon'}`;
 	}
 
 	#stored(): Stored[] {

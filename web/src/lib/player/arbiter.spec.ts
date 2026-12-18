@@ -450,7 +450,7 @@ describe('YouTubeArbiter', () => {
 		expect(intents.length).toBeLessThanOrEqual(5);
 	});
 
-	it('is a plain relay with detection off (Matinee controls)', () => {
+	it('is a plain relay with detection off (Sameframe controls)', () => {
 		make(false);
 		settle(1, 19.2, true);
 		play(REC.clickPause);

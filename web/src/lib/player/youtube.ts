@@ -3,8 +3,8 @@
  *
  * - `native` — YouTube's own controls (quality, subtitles, speed menus). Every command to the
  *   player and every reading of user intent goes through the arbiter (`arbiter.ts`).
- * - `matinee` — no YouTube controls, under a transparent shield (Player.svelte): a plain player
- *   driven by the sync engine; intent only comes from Matinee's control bar, shortcuts and Media
+ * - `sameframe` — no YouTube controls, under a transparent shield (Player.svelte): a plain player
+ *   driven by the sync engine; intent only comes from Sameframe's control bar, shortcuts and Media
  *   Session. The arbiter only relays commands.
  *
  * The API script is loaded lazily, once, the first time a room plays a YouTube video.
@@ -112,7 +112,7 @@ const POLL_MS = 500;
 const POLL_NATIVE_MS = 100;
 
 /**
- * Player parameters for `matinee` mode: no YouTube UI at all (Matinee draws the controls), no
+ * Player parameters for `sameframe` mode: no YouTube UI at all (Sameframe draws the controls), no
  * keyboard handling, no fullscreen button, no annotations, related videos from the same channel.
  */
 export const PLAYER_VARS = {
@@ -172,7 +172,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 
 	constructor(host: HTMLElement, o: YouTubeAdapterOptions = {}) {
 		this.#host = host;
-		this.mode = o.mode ?? 'matinee';
+		this.mode = o.mode ?? 'sameframe';
 		this.#arbiter = new YouTubeArbiter({
 			detect: this.mode === 'native',
 			roomPlaying: o.roomPlaying ?? (() => false),
@@ -391,7 +391,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 		return r && r.length ? [...r].sort((a, b) => a - b) : null;
 	}
 
-	/** Matinee's captions toggle (`matinee` mode; YouTube's own menu has them in `native`). */
+	/** Sameframe's captions toggle (`sameframe` mode; YouTube's own menu has them in `native`). */
 	captions(): { on: boolean } | null {
 		if (this.mode === 'native') return null;
 		return this.#captionTracks.length ? { on: this.#captionsOn } : null;
@@ -421,7 +421,7 @@ export class YouTubeAdapter implements PlayerAdapter {
 	}
 
 	/**
-	 * `matinee` mode: keeps the iframe out of the tab order (the shield already keeps the pointer
+	 * `sameframe` mode: keeps the iframe out of the tab order (the shield already keeps the pointer
 	 * out). `native` mode: the frame is a normal, focusable part of the page.
 	 */
 	#lockIframe() {

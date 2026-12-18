@@ -1,42 +1,42 @@
-# Matinee behind Caddy with automatic HTTPS (Let's Encrypt).
+# Sameframe behind Caddy with automatic HTTPS (Let's Encrypt).
 #
 #   1. Point a DNS record (e.g. watch.example.com) at this host; open ports 80 and 443.
-#   2. Set MATINEE_DOMAIN below (or in a .env file next to this file).
+#   2. Set SAMEFRAME_DOMAIN below (or in a .env file next to this file).
 #   3. docker compose up -d
 #
 # Caddy proxies WebSockets and streams SSE without extra configuration.
 
-name: matinee-caddy
+name: sameframe-caddy
 
 services:
-  matinee:
+  sameframe:
     build: ../..
-    # image: ghcr.io/OWNER/matinee:latest
+    # image: ghcr.io/OWNER/sameframe:latest
     restart: unless-stopped
     environment:
-      MATINEE_PUBLIC_URL: https://${MATINEE_DOMAIN:-watch.example.com}
-      MATINEE_TRUST_PROXY: "true"
+      SAMEFRAME_PUBLIC_URL: https://${SAMEFRAME_DOMAIN:-watch.example.com}
+      SAMEFRAME_TRUST_PROXY: "true"
     volumes:
-      - matinee-data:/data
-    # No `ports:` — only Caddy can reach Matinee.
+      - sameframe-data:/data
+    # No `ports:` — only Caddy can reach Sameframe.
 
   caddy:
     image: caddy:2
     restart: unless-stopped
     depends_on:
-      - matinee
+      - sameframe
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp" # HTTP/3
     environment:
-      MATINEE_DOMAIN: ${MATINEE_DOMAIN:-watch.example.com}
+      SAMEFRAME_DOMAIN: ${SAMEFRAME_DOMAIN:-watch.example.com}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
 
 volumes:
-  matinee-data:
+  sameframe-data:
   caddy-data:
   caddy-config:

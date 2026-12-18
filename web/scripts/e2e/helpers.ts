@@ -16,7 +16,7 @@ export const env = {
 const origin = () => new URL(env.base).origin;
 
 /**
- * A browser context whose room pages expose their store as `window.__matineeRoom` (which the
+ * A browser context whose room pages expose their store as `window.__sameframeRoom` (which the
  * probes below read) — also in production builds, so the suite can run against the backend.
  */
 export async function newE2EContext(
@@ -25,7 +25,7 @@ export async function newE2EContext(
 ): Promise<BrowserContext> {
 	const ctx = await browser.newContext({ viewport, baseURL: env.base });
 	await ctx.addInitScript(() => {
-		(window as unknown as { __matineeE2E?: boolean }).__matineeE2E = true;
+		(window as unknown as { __sameframeE2E?: boolean }).__sameframeE2E = true;
 	});
 	return ctx;
 }
@@ -118,7 +118,7 @@ export async function uploadLibraryFile(
 	return f;
 }
 
-/* ---- in-page probes (window.__matineeRoom, see newE2EContext) ---------------------------- */
+/* ---- in-page probes (window.__sameframeRoom, see newE2EContext) ---------------------------- */
 
 export type Probe = {
 	t: number;
@@ -138,7 +138,7 @@ export function probe(page: Page): Promise<Probe> {
 			position(): number;
 			playback: { playing: boolean; media: { id: string } | null };
 		};
-		const room = (window as unknown as { __matineeRoom?: R }).__matineeRoom;
+		const room = (window as unknown as { __sameframeRoom?: R }).__sameframeRoom;
 		return {
 			t: v?.currentTime ?? -1,
 			paused: v?.paused ?? true,

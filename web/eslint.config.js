@@ -50,7 +50,7 @@ export default defineConfig(
 	},
 	{
 		rules: {
-			// Matinee is always served at the origin root (no `paths.base`), so links and goto()
+			// Sameframe is always served at the origin root (no `paths.base`), so links and goto()
 			// calls do not need `resolve()`.
 			'svelte/no-navigation-without-resolve': 'off'
 		}

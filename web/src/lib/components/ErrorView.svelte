@@ -16,7 +16,7 @@
 			: status === 403
 				? 'You don’t have access to this page.'
 				: status === 503
-					? 'Can’t reach Matinee.'
+					? 'Can’t reach Sameframe.'
 					: 'Something went wrong.'
 	);
 	const text = $derived(
@@ -26,7 +26,7 @@
 	);
 </script>
 
-<svelte:head><title>{title} · Matinee</title></svelte:head>
+<svelte:head><title>{title} · Sameframe</title></svelte:head>
 
 <div class="flex flex-col items-center gap-6 text-center">
 	<div class="flex size-14 items-center justify-center rounded-full bg-surface-2 text-muted">

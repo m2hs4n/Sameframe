@@ -101,7 +101,7 @@
 		<Card>
 			<h2 class="text-md font-semibold">Versions</h2>
 			<dl class="mt-3 flex flex-col divide-y divide-line text-sm">
-				{#each [['Matinee', stats.version], ['ffmpeg', stats.ffmpegVersion], ['yt-dlp', stats.ytdlpVersion]] as [name, v] (name)}
+				{#each [['Sameframe', stats.version], ['ffmpeg', stats.ffmpegVersion], ['yt-dlp', stats.ytdlpVersion]] as [name, v] (name)}
 					<div class="flex items-center justify-between gap-3 py-2">
 						<dt class="text-muted">{name}</dt>
 						<dd class="truncate font-mono text-text">{v || 'not found'}</dd>

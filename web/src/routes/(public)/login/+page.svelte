@@ -43,7 +43,7 @@
 	}
 </script>
 
-<svelte:head><title>Sign in · Matinee</title></svelte:head>
+<svelte:head><title>Sign in · Sameframe</title></svelte:head>
 
 <Card class="w-full" padding="none">
 	<form class="flex flex-col gap-4 p-5 sm:p-6" onsubmit={submit} novalidate>

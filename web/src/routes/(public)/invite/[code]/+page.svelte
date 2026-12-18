@@ -69,7 +69,7 @@
 	}
 </script>
 
-<svelte:head><title>Accept invite · Matinee</title></svelte:head>
+<svelte:head><title>Accept invite · Sameframe</title></svelte:head>
 
 {#if status === 'loading'}
 	<Card class="flex w-full flex-col gap-4">
@@ -101,7 +101,7 @@
 	<Card class="w-full" padding="none">
 		<form class="flex flex-col gap-4 p-5 sm:p-6" onsubmit={submit} novalidate>
 			<div>
-				<h1 class="text-lg font-semibold">You’ve been invited to Matinee</h1>
+				<h1 class="text-lg font-semibold">You’ve been invited to Sameframe</h1>
 				<p class="mt-1 text-base text-muted">Choose how you’ll sign in.</p>
 			</div>
 			<Field

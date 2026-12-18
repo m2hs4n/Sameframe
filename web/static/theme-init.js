@@ -3,7 +3,7 @@
 (function () {
 	var pref = 'dark';
 	try {
-		pref = localStorage.getItem('matinee.theme') || 'dark';
+		pref = localStorage.getItem('sameframe.theme') || 'dark';
 	} catch (e) {
 		/* storage unavailable */
 	}

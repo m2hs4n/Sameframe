@@ -1,9 +1,9 @@
-# Matinee — Architecture
+# Sameframe — Architecture
 
-Matinee is a self-hosted, account-based "watch together" server. People join a room and
+Sameframe is a self-hosted, account-based "watch together" server. People join a room and
 watch YouTube, direct video/audio links, or files from a shared server library in tight
 sync. Every viewer streams the media **directly** (from YouTube, the remote host, or the
-Matinee server) at their own best quality; the server only synchronises *playback state*.
+Sameframe server) at their own best quality; the server only synchronises *playback state*.
 
 This document is the source of truth for structure and behaviour. The wire contract
 (REST + WebSocket) lives in [PROTOCOL.md](PROTOCOL.md); the UI spec in [DESIGN.md](DESIGN.md).
@@ -52,12 +52,12 @@ Always use the latest stable versions of crates and npm packages at implementati
 
 ```
 .
-├── server/                 Rust crate `matinee-server`
+├── server/                 Rust crate `sameframe-server`
 │   ├── Cargo.toml
 │   ├── migrations/         sqlx migrations (embedded at compile time)
 │   ├── src/
 │   │   ├── main.rs         bootstrap: config, db, workers, router, graceful shutdown
-│   │   ├── config.rs       env parsing (MATINEE_*)
+│   │   ├── config.rs       env parsing (SAMEFRAME_*)
 │   │   ├── error.rs        ApiError -> JSON error responses
 │   │   ├── state.rs        AppState (db pool, config, room registry, event bus, job handles)
 │   │   ├── db/             query modules, one per aggregate (users, rooms, files, ...)
@@ -93,7 +93,7 @@ Always use the latest stable versions of crates and npm packages at implementati
 ```
 
 Rule: `server/` and `web/` never import from each other. The only coupling is PROTOCOL.md.
-In production the server serves the built SPA from `MATINEE_STATIC_DIR`; in development Vite
+In production the server serves the built SPA from `SAMEFRAME_STATIC_DIR`; in development Vite
 serves the SPA and proxies `/api` (including WebSocket upgrades) to the server.
 
 ---
@@ -102,7 +102,7 @@ serves the SPA and proxies `/api` (including WebSocket upgrades) to the server.
 
 ```
  Browser A ──┐                         ┌──────────────────────────────────────────┐
- Browser B ──┼── HTTPS (reverse proxy, │ matinee-server (single process)          │
+ Browser B ──┼── HTTPS (reverse proxy, │ sameframe-server (single process)          │
  Browser C ──┘    optional) ──────────▶│                                          │
      │                                 │  axum router                             │
      │  /api/rooms/:id/ws  (WebSocket) │   ├─ REST  ──────────────┐               │
@@ -117,7 +117,7 @@ serves the SPA and proxies `/api` (including WebSocket upgrades) to the server.
      │                                 └───────────────┬──────────────────────────┘
      │                                                 │
      └── media bytes straight from YouTube / CDN       └── /data volume
-         (never through the server)                        ├─ matinee.db
+         (never through the server)                        ├─ sameframe.db
                                                            ├─ media/   (library files)
                                                            ├─ thumbs/
                                                            └─ tmp/     (uploads, downloads in progress)
@@ -216,17 +216,17 @@ sender**. The sender applies its own action optimistically so controls feel inst
 Distinguishing *a person pressed pause* from *the browser or the sync engine paused the
 element* is what makes or breaks this kind of app. Rules:
 
-- **HTML5 media (files, direct links, HLS)** uses Matinee's own control bar. Intent only
+- **HTML5 media (files, direct links, HLS)** uses Sameframe's own control bar. Intent only
   comes from those controls, keyboard shortcuts, and Media Session handlers — never from
   raw `<video>` events. A tab going to the background or a phone locking therefore never
   pauses the room.
 - **YouTube** has two modes, chosen per viewer and remembered in the browser
-  (`matinee.youtube.mode`); switching re-creates that viewer's embed only.
+  (`sameframe.youtube.mode`); switching re-creates that viewer's embed only.
   - **YouTube's own player** (default). Native controls, so every viewer has YouTube's
     quality, subtitle, audio-track and speed menus. Intent is read from the player, by one
     *arbiter* that sits between the embed and the sync engine and is the only thing that
     talks to either:
-    - It records everything Matinee itself asks of the player (play, pause, seek, rate)
+    - It records everything Sameframe itself asks of the player (play, pause, seek, rate)
       as *expected* transitions. A state change that matches an expectation is ours.
     - An unexpected `PAUSED` opens a short decision window (≈ 350 ms) during which **the
       sync engine may not touch this player** — the earlier design lacked exactly this and
@@ -253,11 +253,11 @@ element* is what makes or breaks this kind of app. Rules:
     - Measured (two viewers, real clicks inside the frame): a pause reaches the other
       viewer in 0.45–0.67 s; after a click on the seek bar both are in sync in 1.3–1.8 s
       with exactly one seek each; a viewer without control is put back in 0.1–0.6 s.
-  - **Matinee controls**. The embed runs without controls under a transparent shield;
-    only Matinee's control bar issues commands. For viewers who do not want a click on the
+  - **Sameframe controls**. The embed runs without controls under a transparent shield;
+    only Sameframe's control bar issues commands. For viewers who do not want a click on the
     picture to pause the room, and for keyboard-only use. Quality is YouTube's automatic
-    choice; captions are available through Matinee's own button.
-- **A click on the picture is not a command** (HTML5 media, and YouTube in *Matinee
+    choice; captions are available through Sameframe's own button.
+- **A click on the picture is not a command** (HTML5 media, and YouTube in *Sameframe
   controls* mode; YouTube's own player decides what a click does). It only reveals the controls. Play/pause is
   the button, `Space`/`k`, or the large centre button shown while paused — an accidental
   click must not pause a whole room.
@@ -292,8 +292,8 @@ paused at its last known position.
 ### 6.1 Global
 
 - Roles: `admin`, `user`. There is no self-registration.
-- First start: if no admin exists, one is created from `MATINEE_ADMIN_USERNAME` /
-  `MATINEE_ADMIN_PASSWORD`; if the password is unset a random one is generated and printed
+- First start: if no admin exists, one is created from `SAMEFRAME_ADMIN_USERNAME` /
+  `SAMEFRAME_ADMIN_PASSWORD`; if the password is unset a random one is generated and printed
   once to the log.
 - Admin creates users directly, or creates **invite links** (single- or multi-use, with an
   expiry and preset permissions) that let someone choose their own username and password.
@@ -336,7 +336,7 @@ plumbing. Passwords are hashed with Argon2id.
 
 | Source | Playback | Notes |
 |---|---|---|
-| `youtube` | YouTube IFrame Player API | Title/thumbnail via YouTube oEmbed (fixed host). Played under Matinee's own control bar; quality is YouTube's automatic choice per viewer. |
+| `youtube` | YouTube IFrame Player API | Title/thumbnail via YouTube oEmbed (fixed host). Played under Sameframe's own control bar; quality is YouTube's automatic choice per viewer. |
 | `file` | `<video>`/`<audio>` → `/api/files/:id/stream` | Library file, HTTP Range, cookie-authenticated. |
 | `direct` | `<video>`/`<audio>` → remote URL | Any http(s) link to a media file. Loaded straight from the remote host. |
 | `hls` | `hls.js` (lazy-loaded) or native HLS on Safari | `.m3u8` links. |
@@ -398,7 +398,7 @@ disk. Compression is disabled on this route.
 
 A user with `canDownload` submits a URL, a target folder, a quality cap, and when to start:
 **now**, **at a given time**, or **on hold** (start manually later). The job is stored in
-SQLite and survives restarts. A scheduler runs up to `MATINEE_DOWNLOAD_CONCURRENCY` jobs.
+SQLite and survives restarts. A scheduler runs up to `SAMEFRAME_DOWNLOAD_CONCURRENCY` jobs.
 
 - Engine: `yt-dlp`, invoked with an argument vector (no shell), `--no-playlist`, a format
   selector that prefers H.264 + AAC in MP4 at or below the chosen height, and a maximum
@@ -409,7 +409,7 @@ SQLite and survives restarts. A scheduler runs up to `MATINEE_DOWNLOAD_CONCURREN
 - Progress (percent, speed, ETA) is parsed from yt-dlp's output and pushed over SSE.
 - Cancel kills the process and removes partial files. Failed jobs can be retried.
 - Only `http`/`https` URLs. Hosts that resolve to loopback/private/link-local addresses are
-  refused unless `MATINEE_ALLOW_PRIVATE_DOWNLOADS=true`.
+  refused unless `SAMEFRAME_ALLOW_PRIVATE_DOWNLOADS=true`.
 - The finished file enters the processing pipeline (§8.2) and appears in the chosen folder.
 
 ---
@@ -510,25 +510,25 @@ the Docker image's values; the bare binary defaults to `./data` and `./public`.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MATINEE_BIND` | `0.0.0.0:8080` | listen address |
-| `MATINEE_DATA_DIR` | `/data` | database, media, thumbnails, temp |
-| `MATINEE_STATIC_DIR` | `/app/public` | built SPA |
-| `MATINEE_PUBLIC_URL` | *(unset)* | e.g. `https://watch.example.com`; enables `Secure` cookies and strict origin checks |
-| `MATINEE_ADMIN_USERNAME` | `admin` | first-run admin |
-| `MATINEE_ADMIN_PASSWORD` | *(generated)* | first-run admin password |
-| `MATINEE_PASSWORD_MIN_LENGTH` | `1` | shortest password accepted (1–64); raise it on public installs |
-| `MATINEE_SESSION_DAYS` | `30` | session lifetime |
-| `MATINEE_MAX_UPLOAD_MB` | `20480` | per-file upload cap |
-| `MATINEE_MAX_DOWNLOAD_MB` | `20480` | per-download cap |
-| `MATINEE_DOWNLOAD_CONCURRENCY` | `2` | parallel yt-dlp jobs |
-| `MATINEE_PROCESS_CONCURRENCY` | `1` | parallel ffmpeg jobs |
-| `MATINEE_CALL_MAX` | `8` | people in one room's voice/video call (clamped to 2–16) |
-| `MATINEE_ICE_SERVERS` | Google public STUN | JSON array of WebRTC ICE servers (`[]` for none) |
-| `MATINEE_TURN_URLS` / `MATINEE_TURN_SECRET` | *(unset)* | TURN relay with short-lived credentials |
-| `MATINEE_MIN_FREE_MB` | 1 GiB or 1 % of the disk | free space always kept in reserve |
-| `MATINEE_ALLOW_PRIVATE_DOWNLOADS` | `false` | allow downloads from private addresses |
-| `MATINEE_TRUST_PROXY` | `false` | read client IP from `X-Forwarded-For` |
-| `MATINEE_LOG` | `info` | log level |
+| `SAMEFRAME_BIND` | `0.0.0.0:8080` | listen address |
+| `SAMEFRAME_DATA_DIR` | `/data` | database, media, thumbnails, temp |
+| `SAMEFRAME_STATIC_DIR` | `/app/public` | built SPA |
+| `SAMEFRAME_PUBLIC_URL` | *(unset)* | e.g. `https://watch.example.com`; enables `Secure` cookies and strict origin checks |
+| `SAMEFRAME_ADMIN_USERNAME` | `admin` | first-run admin |
+| `SAMEFRAME_ADMIN_PASSWORD` | *(generated)* | first-run admin password |
+| `SAMEFRAME_PASSWORD_MIN_LENGTH` | `1` | shortest password accepted (1–64); raise it on public installs |
+| `SAMEFRAME_SESSION_DAYS` | `30` | session lifetime |
+| `SAMEFRAME_MAX_UPLOAD_MB` | `20480` | per-file upload cap |
+| `SAMEFRAME_MAX_DOWNLOAD_MB` | `20480` | per-download cap |
+| `SAMEFRAME_DOWNLOAD_CONCURRENCY` | `2` | parallel yt-dlp jobs |
+| `SAMEFRAME_PROCESS_CONCURRENCY` | `1` | parallel ffmpeg jobs |
+| `SAMEFRAME_CALL_MAX` | `8` | people in one room's voice/video call (clamped to 2–16) |
+| `SAMEFRAME_ICE_SERVERS` | Google public STUN | JSON array of WebRTC ICE servers (`[]` for none) |
+| `SAMEFRAME_TURN_URLS` / `SAMEFRAME_TURN_SECRET` | *(unset)* | TURN relay with short-lived credentials |
+| `SAMEFRAME_MIN_FREE_MB` | 1 GiB or 1 % of the disk | free space always kept in reserve |
+| `SAMEFRAME_ALLOW_PRIVATE_DOWNLOADS` | `false` | allow downloads from private addresses |
+| `SAMEFRAME_TRUST_PROXY` | `false` | read client IP from `X-Forwarded-For` |
+| `SAMEFRAME_LOG` | `info` | log level |
 
 ---
 
@@ -537,9 +537,9 @@ the Docker image's values; the bare binary defaults to `./data` and `./public`.
 Each room has one optional call: people in the room can talk and see each other while
 they watch.
 
-- **Topology**: WebRTC peer-to-peer mesh. Media never touches the Matinee server; latency
+- **Topology**: WebRTC peer-to-peer mesh. Media never touches the Sameframe server; latency
   is the direct path between two people. A mesh grows quadratically, so a call is capped
-  (`MATINEE_CALL_MAX`, default 8). Rooms may hold more viewers than the call does.
+  (`SAMEFRAME_CALL_MAX`, default 8). Rooms may hold more viewers than the call does.
 - **Signalling** rides the room WebSocket (PROTOCOL §5): the server only keeps the list
   of call participants and relays opaque SDP / ICE blobs between two participants of the
   same room's call.
@@ -548,10 +548,10 @@ they watch.
   the microphone or camera on and off is `replaceTrack` (and a `rtc.state` broadcast), so
   there is no renegotiation and no offer glare after setup. ICE restarts follow the
   "perfect negotiation" pattern; the peer with the greater `peerId` is the polite one.
-- **NAT traversal**: STUN by default (`MATINEE_ICE_SERVERS`). Pairs behind symmetric NATs
-  need a TURN relay: set `MATINEE_TURN_URLS` + `MATINEE_TURN_SECRET` and the server hands
+- **NAT traversal**: STUN by default (`SAMEFRAME_ICE_SERVERS`). Pairs behind symmetric NATs
+  need a TURN relay: set `SAMEFRAME_TURN_URLS` + `SAMEFRAME_TURN_SECRET` and the server hands
   out short-lived credentials (coturn `use-auth-secret` scheme, HMAC-SHA1, 12 h). An
-  example compose file runs coturn next to Matinee.
+  example compose file runs coturn next to Sameframe.
 - **Quality**: microphone with echo cancellation, noise suppression and auto gain; camera
   640×360 at 24 fps, with the send bitrate capped per peer and lowered as the mesh grows
   (≤ 4 peers: 600 kbit/s video, more: 250 kbit/s). The film's own audio is not touched;
@@ -579,7 +579,7 @@ they watch.
   "Tap to hear the call" and is retried on the next gesture; the client keeps its own
   count of call-control messages so normal use never reaches the server's limits.
 - **Client state**: device choices, join defaults, call volume and per-person volume / mute
-  live in `localStorage` (`matinee.call`); nothing about calls is stored on the server.
+  live in `localStorage` (`sameframe.call`); nothing about calls is stored on the server.
 - **Browsers** only expose camera and microphone to secure origins: calls need HTTPS (or
   `localhost`). On plain-http LAN addresses the UI explains this instead of failing.
 
@@ -607,9 +607,9 @@ viewer chooses a track (or none) for themself; the choice is never synchronised.
   The uploader can always override the encoding when the preview looks wrong.
 - **Conversion** uses ffmpeg with the same hardening as media ingest (file protocol only,
   only the `srt`, `webvtt` and `ass` demuxers with the format forced from the extension,
-  time and size limits), followed by Matinee's own validation that keeps nothing but cue
+  time and size limits), followed by Sameframe's own validation that keeps nothing but cue
   timing and text. ASS styling is dropped.
-- **Playback**: HTML5 video sources only (YouTube has its own). Matinee draws the cues
+- **Playback**: HTML5 video sources only (YouTube has its own). Sameframe draws the cues
   itself instead of using the browser's `<track>` box: a small parser turns the WebVTT
   from `/api/subtitles/:id.vtt` (access checked like the film's stream) into cues, and an
   overlay inside the player box shows the ones active at `mediaTime − offset`, driven by

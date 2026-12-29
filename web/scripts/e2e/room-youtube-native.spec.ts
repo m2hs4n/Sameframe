@@ -8,9 +8,19 @@
  * so every test starts from a few seconds in and keeps its seeks short.
  */
 import { expect, test, type BrowserContext, type Frame, type Page } from '@playwright/test';
-import { api, blur, createRoom, ensureUser, env, login, newE2EContext } from './helpers';
+import {
+	api,
+	blur,
+	createRoom,
+	ensureUser,
+	env,
+	login,
+	newE2EContext,
+	onlyInMode
+} from './helpers';
 
 test.describe.configure({ mode: 'serial' });
+onlyInMode('private');
 test.skip(!process.env.E2E_LIVE, 'set E2E_LIVE=1 to test live YouTube');
 
 const YT = process.env.E2E_YOUTUBE_URL ?? 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';

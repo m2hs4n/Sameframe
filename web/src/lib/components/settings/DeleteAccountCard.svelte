@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import { account as accountApi, errorMessage, isApiError } from '#lib/api';
+	import { account as accountApi, errorMessage, isApiError, type User } from '#lib/api';
 	import { session } from '#lib/session.svelte.ts';
 	import { site } from '#lib/site.svelte.ts';
 	import { Button, Card, Field, Modal, toast } from '#lib/ui';
@@ -11,7 +11,7 @@
 	 * "Delete my account" (PRODUCTION §3.1): behind a confirmation that asks for the password. Rooms,
 	 * files and sessions go with the account.
 	 */
-	const user = $derived(session.user!);
+	let { user }: { user: User } = $props();
 
 	let open = $state(false);
 	let password = $state('');

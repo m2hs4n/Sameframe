@@ -12,6 +12,7 @@
 	import Hand from '@lucide/svelte/icons/hand';
 	import Link from '@lucide/svelte/icons/link';
 	import Video from '@lucide/svelte/icons/video';
+	import type { Plan } from '#lib/api';
 	import { site } from '#lib/site.svelte.ts';
 	import { Button } from '#lib/ui';
 	import Wordmark from '#lib/components/shell/Wordmark.svelte';
@@ -24,6 +25,11 @@
 	const info = $derived(site.info);
 	const signupHref = $derived(info.signupOpen ? '/signup' : '/login');
 	const demoHref = $derived(info.signupOpen ? '/signup?demo=1' : '/login?next=%2Fdemo');
+	/** Closed sign-up: only those who have an account can buy, so the cards say where they lead. */
+	const cardAction = (plan: Plan) => {
+		const action = planAction(plan, { account: null, payments: info.payments });
+		return info.signupOpen ? action : { ...action, label: 'Sign in' };
+	};
 	const plans = $derived(info.plans);
 	const questions = $derived(faqs(info));
 	const contactLink = $derived(contactHref(info.contact));
@@ -190,11 +196,7 @@
 				</div>
 				<PlanGrid {plans} class="mt-12">
 					{#snippet card(plan)}
-						<PlanCard
-							{plan}
-							action={planAction(plan, { account: null, payments: info.payments })}
-							href={signupHref}
-						/>
+						<PlanCard {plan} action={cardAction(plan)} href={signupHref} />
 					{/snippet}
 				</PlanGrid>
 			</div>

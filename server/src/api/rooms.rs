@@ -226,9 +226,12 @@ async fn show(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let row = load(&state, &id).await?;
-    let banned = db::rooms::membership(&state.db, &id, &auth.user.id)
-        .await?
-        .unwrap_or(false);
+    let banned = match state.rooms.is_banned(&id, &auth.user.id) {
+        Some(b) => b,
+        None => db::rooms::membership(&state.db, &id, &auth.user.id)
+            .await?
+            .unwrap_or(false),
+    };
     let info = info_of(&state, &row, &auth.user).await?;
     // Whether the caller would be refused a seat now (PRODUCTION §5.2). Admins and the owner
     // never are, nor somebody already here in another tab.

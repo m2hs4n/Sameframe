@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { auth, errorMessage, isApiError } from '#lib/api';
+	import { auth, errorMessage, isApiError, type User } from '#lib/api';
 	import { session } from '#lib/session.svelte.ts';
 	import { checkEmail } from '#lib/signup.ts';
 	import { Button, Card, Field, Input, toast } from '#lib/ui';
@@ -9,7 +9,7 @@
 	 * The account's e-mail address (PRODUCTION §10.1, §12.3). A new address needs the current
 	 * password; a taken one is a 409.
 	 */
-	const user = $derived(session.user!);
+	let { user }: { user: User } = $props();
 
 	let email = $state(session.user?.email ?? '');
 	let password = $state('');

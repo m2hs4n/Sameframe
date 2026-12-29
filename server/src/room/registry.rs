@@ -60,6 +60,9 @@ pub struct LiveAccess {
     pub users: HashSet<String>,
     /// Library file ids of the current media and the queue.
     pub files: HashSet<String>,
+    /// Banned users. Published before the ban is announced, so nobody who has heard of it
+    /// can get in while the database write is still on its way.
+    pub banned: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -196,6 +199,14 @@ impl Registry {
             let a = h.live.access.lock().expect("live lock");
             a.users.contains(user_id) && a.files.contains(file_id)
         })
+    }
+
+    /// Whether `user_id` is banned from a live room; `None` when it is not loaded (then the
+    /// database is up to date).
+    pub fn is_banned(&self, id: &str, user_id: &str) -> Option<bool> {
+        let h = self.get_live(id)?;
+        let access = h.live.access.lock().expect("live lock");
+        Some(access.banned.contains(user_id))
     }
 
     /// `(seated people, whether user_id is connected)` of a live room.

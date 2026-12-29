@@ -15,7 +15,11 @@
 	import EmailCard from '#lib/components/settings/EmailCard.svelte';
 	import DeleteAccountCard from '#lib/components/settings/DeleteAccountCard.svelte';
 
-	const user = $derived(session.user!);
+	// Signing out empties the session a moment before this page is left: keep showing the last user.
+	let user = $state.raw(session.user!);
+	$effect.pre(() => {
+		if (session.user) user = session.user;
+	});
 
 	// ---- Profile ----
 	let displayName = $state(session.user?.displayName ?? '');
@@ -146,7 +150,7 @@
 		</form>
 	</Card>
 
-	<EmailCard />
+	<EmailCard {user} />
 
 	<Card>
 		<h2 class="text-md font-semibold">Appearance</h2>
@@ -237,6 +241,6 @@
 		</div>
 	</Card>
 	{#if site.production}
-		<DeleteAccountCard />
+		<DeleteAccountCard {user} />
 	{/if}
 </div>

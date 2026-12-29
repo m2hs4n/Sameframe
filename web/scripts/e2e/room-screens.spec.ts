@@ -11,10 +11,12 @@ import {
 	env,
 	login,
 	newE2EContext,
+	onlyInMode,
 	uploadLibraryFile
 } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
+onlyInMode('private');
 const OUT = process.env.E2E_SHOTS_DIR ?? '';
 test.skip(!OUT, 'set E2E_SHOTS_DIR to capture room screenshots');
 

@@ -9,6 +9,7 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::api::admin::ToolVersionCache;
 use crate::api::uploads::UploadLocks;
 use crate::auth::ratelimit::{LoginLimiter, WindowLimiter};
 use crate::config::Config;
@@ -47,6 +48,8 @@ pub struct Inner {
     /// `SAMEFRAME_PROCESS_CONCURRENCY` slots for ffmpeg work.
     pub process_slots: Semaphore,
     pub upload_locks: UploadLocks,
+    /// Versions of ffmpeg and yt-dlp for `GET /admin/stats`.
+    pub tool_versions: ToolVersionCache,
     pub downloads: Downloads,
 }
 

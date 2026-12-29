@@ -2,6 +2,8 @@
 	import { goto } from '$app/navigation';
 	import { errorMessage, rooms, type RoomInfo } from '#lib/api';
 	import { Button, Field, Input, Modal, Switch } from '#lib/ui';
+	import { account } from '#lib/account.svelte.ts';
+	import { site } from '#lib/site.svelte.ts';
 	import { checkRoomName } from '#lib/validate.ts';
 	import { isPlanRequired, showPlanRequired } from '#lib/plan-required.ts';
 
@@ -32,6 +34,9 @@
 			error = null;
 		}
 	});
+
+	/** Production: not every plan has calls (PRODUCTION §4.2). */
+	const calls = $derived(account.data?.limits?.calls ?? true);
 
 	const nameError = $derived(checkRoomName(name));
 
@@ -74,11 +79,14 @@
 				/>
 			{/snippet}
 		</Field>
-		<Switch
-			bind:checked={listed}
-			label="Show on everyone’s dashboard"
-			description="Anyone signed in can find and join it."
-		/>
+		<!-- Rooms are never listed in production mode (PRODUCTION §5.3). -->
+		{#if !site.production}
+			<Switch
+				bind:checked={listed}
+				label="Show on everyone’s dashboard"
+				description="Anyone signed in can find and join it."
+			/>
+		{/if}
 		<fieldset class="flex flex-col gap-1 border-t border-line pt-4">
 			<legend class="mb-1 text-sm font-medium text-muted">Members can</legend>
 			<Switch
@@ -92,11 +100,13 @@
 				description="Add, remove and reorder media."
 			/>
 			<Switch bind:checked={defaultChat} label="Chat" />
-			<Switch
-				bind:checked={defaultCall}
-				label="Use mic and camera"
-				description="Join the room’s voice and video call."
-			/>
+			{#if calls}
+				<Switch
+					bind:checked={defaultCall}
+					label="Use mic and camera"
+					description="Join the room’s voice and video call."
+				/>
+			{/if}
 			<p class="mt-1 text-sm text-faint">You can change these for each person later.</p>
 		</fieldset>
 		{#if error}<p class="text-sm text-danger" role="alert">{error}</p>{/if}

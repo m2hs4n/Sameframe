@@ -1,7 +1,14 @@
 /** Setup helpers for the room e2e tests: REST calls with the required Origin header. */
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { APIRequestContext, Browser, BrowserContext, Page } from '@playwright/test';
+import {
+	test,
+	type APIRequestContext,
+	type Browser,
+	type BrowserContext,
+	type BrowserContextOptions,
+	type Page
+} from '@playwright/test';
 
 export const env = {
 	base: process.env.E2E_BASE_URL ?? 'http://localhost:5174',
@@ -15,15 +22,40 @@ export const env = {
 
 const origin = () => new URL(env.base).origin;
 
+/** The mode of the server under test (`SAMEFRAME_MODE`); null = unreachable or it does not say. */
+const siteMode = await readMode();
+
+async function readMode(): Promise<string | null> {
+	try {
+		const res = await fetch(new URL('/api/site', env.base));
+		return ((await res.json()) as { mode?: string }).mode ?? null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Skips the whole spec file on a server in the other mode: the specs of the self-hosted behaviour
+ * need `private`, production.spec.ts needs `production`. An unreachable server skips nothing, so
+ * that the specs fail instead of looking fine.
+ */
+export function onlyInMode(mode: 'private' | 'production') {
+	test.skip(
+		siteMode !== null && siteMode !== mode,
+		`needs a server with SAMEFRAME_MODE=${mode}; this one runs in ${siteMode} mode`
+	);
+}
+
 /**
  * A browser context whose room pages expose their store as `window.__sameframeRoom` (which the
  * probes below read) — also in production builds, so the suite can run against the backend.
  */
 export async function newE2EContext(
 	browser: Browser,
-	viewport: { width: number; height: number }
+	viewport: { width: number; height: number },
+	options: BrowserContextOptions = {}
 ): Promise<BrowserContext> {
-	const ctx = await browser.newContext({ viewport, baseURL: env.base });
+	const ctx = await browser.newContext({ viewport, baseURL: env.base, ...options });
 	await ctx.addInitScript(() => {
 		(window as unknown as { __sameframeE2E?: boolean }).__sameframeE2E = true;
 	});

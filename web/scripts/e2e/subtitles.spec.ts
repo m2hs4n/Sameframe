@@ -18,10 +18,12 @@ import {
 	env,
 	login,
 	newE2EContext,
+	onlyInMode,
 	uploadLibraryFile
 } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
+onlyInMode('private');
 test.skip(!env.mediaDir, 'set E2E_MEDIA_DIR (long.mp4) to test subtitles');
 
 const SHOTS = process.env.E2E_SHOTS_DIR ?? '';

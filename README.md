@@ -20,6 +20,12 @@ the server only keeps everyone's playback position in step.
 
 <!-- screenshots -->
 <p align="center">
+  <img src="docs/screenshots/landing.png" alt="The landing page visitors see: headline, sign-up and a drawing of two screens in sync" width="72%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/plans.png" alt="A customer's Plans page: the current plan with storage and rooms used, and the plans to renew or switch to" width="72%">
+</p>
+<p align="center">
   <img src="docs/screenshots/room.png" alt="A Sameframe room on desktop: player, chat and queue" width="72%">
   <img src="docs/screenshots/room-phone.png" alt="The same room on a phone" width="22%">
 </p>

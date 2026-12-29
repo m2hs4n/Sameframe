@@ -20,12 +20,14 @@ import {
 	env,
 	login,
 	newE2EContext,
+	onlyInMode,
 	probe,
 	probeBoth,
 	uploadLibraryFile
 } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
+onlyInMode('private');
 
 const VIEWPORT = { width: 1280, height: 800 };
 const drifts: number[] = [];

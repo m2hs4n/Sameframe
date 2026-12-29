@@ -400,6 +400,12 @@ impl RoomState {
     pub fn seated_users(&self) -> impl Iterator<Item = &String> {
         self.online.keys().filter(|u| !self.is_admin(u))
     }
+    pub fn banned_users(&self) -> impl Iterator<Item = &String> {
+        self.roster
+            .iter()
+            .filter(|(_, m)| m.banned)
+            .map(|(id, _)| id)
+    }
     pub fn policy(&self) -> RoomPolicy {
         self.policy
     }

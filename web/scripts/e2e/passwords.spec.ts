@@ -4,7 +4,9 @@
  * shown and never blocks.
  */
 import { expect, test } from '@playwright/test';
-import { env, login, newE2EContext } from './helpers';
+import { env, login, newE2EContext, onlyInMode } from './helpers';
+
+onlyInMode('private');
 
 const HINT = 'Short passwords are easy to guess.';
 

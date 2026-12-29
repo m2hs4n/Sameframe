@@ -101,6 +101,7 @@ pub async fn build(config: Config) -> anyhow::Result<(Router, AppState)> {
         tasks: TaskTracker::new(),
         process_slots: Semaphore::new(config.process_concurrency),
         upload_locks: Default::default(),
+        tool_versions: Default::default(),
         downloads: Default::default(),
         config,
         db,

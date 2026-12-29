@@ -316,6 +316,30 @@ async fn admin_user_management() {
     assert_eq!(bob.get("/api/auth/me").await.0, StatusCode::UNAUTHORIZED);
 }
 
+/// The admin page polls the stats; the external tools are not started for every poll.
+#[tokio::test]
+async fn stats_remember_the_tool_versions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("runs");
+    let bin = dir.path().join("tool");
+    let script = format!("#!/bin/sh\necho run >> '{}'\necho 1.2.3\n", log.display());
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = bin.to_str().unwrap();
+    let app =
+        common::spawn_with_env(&[("SAMEFRAME_FFMPEG_BIN", bin), ("SAMEFRAME_YTDLP_BIN", bin)])
+            .await;
+    let admin = app.admin().await;
+    for _ in 0..3 {
+        let (_, v) = admin.get("/api/admin/stats").await;
+        assert_eq!(v["ffmpegVersion"], "1.2.3");
+        assert_eq!(v["ytdlpVersion"], "1.2.3");
+    }
+    let runs = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(runs.lines().count(), 2, "one start per tool");
+}
+
 #[tokio::test]
 async fn invite_and_register() {
     let app = common::spawn().await;

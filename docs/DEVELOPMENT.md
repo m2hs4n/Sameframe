@@ -84,8 +84,29 @@ make lint         # cargo fmt --check, cargo clippy --all-targets -D warnings,
   npm run test:e2e          # in web/
   ```
 
-  The server must run in private mode (`SAMEFRAME_MODE=private make dev`): the specs use
-  accounts without a plan, the shared library and the stored permission flags.
+  These specs need a server in private mode (`SAMEFRAME_MODE=private make dev`): they use
+  accounts without a plan, the shared library and the stored permission flags. The product
+  flows (`production.spec.ts`: shop, sign-up, demo, orders, codes, storage, seats, public
+  link, end of a plan) need one in production mode. Every spec file asks `GET /api/site` and
+  skips itself, saying so, when the server runs in the other mode.
+
+  The production spec wants an **empty data directory** each time and the built SPA:
+
+  ```sh
+  SAMEFRAME_MODE=production SAMEFRAME_DATA_DIR=/path/to/empty-dir \
+  SAMEFRAME_STATIC_DIR=../web/build SAMEFRAME_BIND=127.0.0.1:18081 \
+  SAMEFRAME_PUBLIC_URL=http://127.0.0.1:18081 SAMEFRAME_TRUST_PROXY=true \
+  SAMEFRAME_ADMIN_PASSWORD=sameframe-dev target/debug/sameframe-server     # in server/
+
+  E2E_BASE_URL=http://127.0.0.1:18081 E2E_ADMIN_PASSWORD=sameframe-dev \
+  E2E_MEDIA_URL=http://127.0.0.1:18181 E2E_MEDIA_DIR=/path/to/media \
+  npm run test:e2e -- production                                           # in web/
+  ```
+
+  `SAMEFRAME_TRUST_PROXY=true` is there because of the limits per IP address (sign-ups, guest
+  joins): the spec gives each person their own address in `X-Forwarded-For`, as a reverse
+  proxy would. No limit is switched off. `long.mp4` must be between 8.5 and 20 MB, because the
+  storage test sells a 20 MB plan.
 
   The media directory must contain `long.mp4` (≥ 90 s), `short.mp4` (≈ 8 s) and
   `tone.mp3`. The header of `web/scripts/e2e/room-sync.spec.ts` documents every `E2E_*`

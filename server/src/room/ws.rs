@@ -57,7 +57,12 @@ pub async fn upgrade(
         .await?
         .ok_or_else(|| ApiError::not_found("This room does not exist."))?;
     let membership = db::rooms::membership(&state.db, &room_id, &auth.user.id).await?;
-    if membership == Some(true) {
+    // The live room knows of a ban (or its end) before the database does.
+    let banned = state
+        .rooms
+        .is_banned(&room_id, &auth.user.id)
+        .unwrap_or(membership == Some(true));
+    if banned {
         return Err(ApiError::forbidden("You are banned from this room."));
     }
     let privileged = room.owner_id == auth.user.id || auth.user.is_admin();

@@ -17,7 +17,7 @@ use super::protocol::{
     CLOSE_GOING_AWAY, ClientFrame, ErrorCode, KickReason, Media, MediaSource, PermOverrides,
     QueueMode, RoomSettings, RoomSettingsPatch, ServerMsg, Subtitle, UserRef,
 };
-use super::registry::{LiveAccess, LiveInfo, NowPlaying, Registry};
+use super::registry::{LiveInfo, NowPlaying, Registry};
 use super::state::{
     CmdError, ConnId, Effect, JoinOutcome, MediaRequest, PersistOp, RoomInit, RoomState,
     StoredRole, Target, UserBrief,
@@ -307,6 +307,7 @@ pub fn spawn(
         files_dirty: true,
         seen_media: None,
     };
+    actor.publish_bans();
     actor.publish_live();
     registry
         .tasks()
@@ -355,7 +356,10 @@ impl Actor {
             self.flush_playback(util::now_ms(), true);
         }
         // Nobody is connected any more: no file is served on this room's ground.
-        *self.live.access.lock().expect("live lock") = LiveAccess::default();
+        let mut access = self.live.access.lock().expect("live lock");
+        access.users.clear();
+        access.files.clear();
+        drop(access);
         tracing::debug!(room = %self.state.id(), "room unloaded");
     }
 
@@ -535,6 +539,13 @@ impl Actor {
     /// Carries out effects; connections that cannot keep up are dropped (they reconnect
     /// and get a fresh `hello`), which may produce further effects.
     fn apply(&mut self, now: i64, fx: Vec<Effect>) {
+        // A ban counts from here on: it is published before anybody is told or kicked.
+        if fx
+            .iter()
+            .any(|e| matches!(e, Effect::Persist(PersistOp::Member { .. })))
+        {
+            self.publish_bans();
+        }
         let mut pending = fx;
         while !pending.is_empty() {
             let mut slow: Vec<ConnId> = Vec::new();
@@ -707,6 +718,11 @@ impl Actor {
             self.empty_since = None;
         }
         self.publish_live();
+    }
+
+    fn publish_bans(&self) {
+        let banned = self.state.banned_users().cloned().collect();
+        self.live.access.lock().expect("live lock").banned = banned;
     }
 
     fn publish_live(&mut self) {

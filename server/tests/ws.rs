@@ -304,6 +304,37 @@ async fn kick_ban_and_refused_upgrade() {
     assert_eq!(code, Some(4001));
 }
 
+/// A ban counts from the moment it is announced, not once it reached the database: nobody
+/// gets back in by reconnecting at once. The test holds the database's write lock, so the
+/// ban cannot have been stored when the reconnect arrives.
+#[tokio::test]
+async fn a_ban_holds_before_it_is_stored() {
+    let app = common::spawn().await;
+    let admin = app.admin().await;
+    let (alice, _) = app.user(&admin, "alice", json!({})).await;
+    let (bob, bob_id) = app.user(&admin, "bob", json!({})).await;
+    let room = alice.create_room("Room").await;
+    let path = format!("/api/rooms/{room}");
+    let (mut a, _) = alice.ws(&room).await;
+    let (mut b, _) = bob.ws(&room).await;
+    a.recv_until(|m| m["t"] == "members" && m["members"][1].is_object())
+        .await;
+
+    let lock = app.state.db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    a.send(json!({ "t": "member.ban", "userId": bob_id })).await;
+    b.recv_t("kicked").await;
+    assert_eq!(bob.ws_refused(&room, true).await, 403);
+    assert_eq!(bob.get(&path).await.1["banned"], true);
+    // The same goes for lifting it.
+    a.send(json!({ "t": "member.unban", "userId": bob_id }))
+        .await;
+    a.recv_until(|m| m["t"] == "bans" && m["bans"] == json!([]))
+        .await;
+    assert_eq!(bob.get(&path).await.1["banned"], false);
+    let (_b, _) = bob.ws(&room).await;
+    lock.rollback().await.unwrap();
+}
+
 #[tokio::test]
 async fn locked_rooms_and_account_changes_close_sockets() {
     let app = common::spawn().await;

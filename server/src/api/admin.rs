@@ -1,6 +1,6 @@
 //! `/admin/*` (PROTOCOL §2.3). Every handler requires the `admin` role.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -420,10 +420,7 @@ async fn stats(State(state): State<AppState>, _: AdminUser) -> ApiResult<Json<Va
     let rooms = db::rooms::count(&state.db).await?;
     let (files, library_bytes) = db::files::totals(&state.db).await?;
     let (free, total) = util::disk_space(&state.config.data_dir).unzip();
-    let (ffmpeg, ytdlp) = tokio::join!(
-        tool_version(&state, &state.config.ffmpeg_bin, "ffmpeg", "-version"),
-        tool_version(&state, &state.config.ytdlp_bin, "yt-dlp", "--version")
-    );
+    let ToolVersions { ffmpeg, ytdlp } = tool_versions(&state).await;
     Ok(Json(json!({
         "users": users,
         "rooms": rooms,
@@ -441,6 +438,38 @@ async fn stats(State(state): State<AppState>, _: AdminUser) -> ApiResult<Json<Va
         "guests": guests,
         "revenue": revenue,
     })))
+}
+
+/// How long the versions of the external tools are remembered: the admin page polls
+/// `/admin/stats`, and every look starts two processes.
+const TOOL_VERSIONS_TTL: Duration = Duration::from_secs(10 * 60);
+
+#[derive(Clone)]
+struct ToolVersions {
+    ffmpeg: Option<String>,
+    ytdlp: Option<String>,
+}
+
+/// The last look at the external tools and when it was taken.
+#[derive(Default)]
+pub struct ToolVersionCache(tokio::sync::Mutex<Option<(Instant, ToolVersions)>>);
+
+/// The tools' versions, looked up at most once per [`TOOL_VERSIONS_TTL`]; concurrent callers
+/// wait for the same look.
+async fn tool_versions(state: &AppState) -> ToolVersions {
+    let mut cached = state.tool_versions.0.lock().await;
+    if let Some((at, v)) = &*cached
+        && at.elapsed() < TOOL_VERSIONS_TTL
+    {
+        return v.clone();
+    }
+    let (ffmpeg, ytdlp) = tokio::join!(
+        tool_version(state, &state.config.ffmpeg_bin, "ffmpeg", "-version"),
+        tool_version(state, &state.config.ytdlp_bin, "yt-dlp", "--version")
+    );
+    let v = ToolVersions { ffmpeg, ytdlp };
+    *cached = Some((Instant::now(), v.clone()));
+    v
 }
 
 /// Version string of an external tool, or `None` if it is missing or misbehaves.

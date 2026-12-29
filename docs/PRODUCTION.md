@@ -1,12 +1,12 @@
-# Sameframe — Hosted edition
+# Sameframe — Production edition
 
-One codebase, one image, two modes. `SAMEFRAME_MODE=private` (default) is the invite-only
-server described in the other documents. `SAMEFRAME_MODE=hosted` turns the same server into
-a product somebody can put online and sell: open sign-up, plans the operator defines, quotas
-per plan, a demo for visitors, a landing page.
+One image, two modes. `SAMEFRAME_MODE=production` (default) is a product somebody can put
+online and sell: open sign-up, plans the operator defines, quotas per plan, a demo for
+visitors, a landing page. `SAMEFRAME_MODE=private` turns the same server into the invite-only
+one described in the other documents.
 
-This file is the contract for everything the hosted mode adds. Where it disagrees with
-`ARCHITECTURE.md`, `PROTOCOL.md` or `DESIGN.md` for hosted mode, this file wins; the private
+This file is the contract for everything production mode adds. Where it disagrees with
+`ARCHITECTURE.md`, `PROTOCOL.md` or `DESIGN.md` for production mode, this file wins; the private
 mode keeps its behaviour unless a section says "both modes".
 
 Words: the **operator** runs the server and is its `admin`. A **subscriber** is a user with
@@ -18,14 +18,15 @@ an active plan. A **guest** has no account and came in through a public room lin
 
 | Question | Decision | Why |
 |---|---|---|
-| Fork or flag? | One build; the mode is read once at start. | Two code lines would drift; every fix would be done twice. |
+| One edition or two? | Two editions on two branches with their own version numbers: `main` is the self-hosted edition and stays as it is; `production` is this one and contains `main` plus everything in this document. | The self-hosted edition must not carry the shop. Shared fixes are made on `main` and merged into `production`, never the other way. |
+| Mode switch | Inside this edition the mode is still read once at start: `production` by default, `private` for tests and for comparing behaviour. | The private behaviour is the base the product features are added to; keeping it runnable keeps it tested. |
 | Database | SQLite stays, in both modes. | The server is one process by design (rooms are in-memory actors), so it cannot be scaled out by adding a database server. SQLite in WAL mode carries this workload for thousands of accounts, has no second service to run or secure, and backs up as one file. A second SQL dialect would double the queries, migrations and tests. |
 | Who sells? | The operator. One shop, the operator's plans. | "Marketplace" here means the plan shop of one installation, not many vendors. |
 | Payments | Built in: free plans, manual payments (the operator confirms), voucher codes. Optional: Stripe Checkout. | Manual and vouchers work in every country and with any payment method; Stripe is the common card processor where it is available. All of them end in the same thing: a paid order. |
 | Billing model | Every purchase buys one period of one plan. No automatic renewal. | The same rule for every payment method; nothing is charged that nobody clicked. |
-| Library | Private per user in hosted mode. | Paying customers must not see each other's files. |
+| Library | Private per user in production mode. | Paying customers must not see each other's files. |
 | Public links | Per room, both modes: people without an account join as guests. | Asked for; also the natural way to fill the seats a plan pays for. |
-| Password minimum | Default 8 in hosted mode (still set by `SAMEFRAME_PASSWORD_MIN_LENGTH`). | A public site is guessed at; a private one is not. |
+| Password minimum | Default 8 in production mode (still set by `SAMEFRAME_PASSWORD_MIN_LENGTH`). | A public site is guessed at; a private one is not. |
 
 ---
 
@@ -33,7 +34,7 @@ an active plan. A **guest** has no account and came in through a public room lin
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SAMEFRAME_MODE` | `private` | `private` or `hosted`. Anything else stops the server at start. |
+| `SAMEFRAME_MODE` | `production` | `production` or `private`. Anything else stops the server at start. |
 | `SAMEFRAME_STRIPE_SECRET_KEY` | *(unset)* | Enables Stripe Checkout (§7.4) together with the next one. |
 | `SAMEFRAME_STRIPE_WEBHOOK_SECRET` | *(unset)* | Signing secret of the webhook endpoint. |
 
@@ -41,7 +42,7 @@ Amounts: `priceMinor` counts in the fraction digits that `Intl.NumberFormat` rep
 the currency (2 for USD and EUR, 0 for JPY, and 0 for IRR although ISO 4217 lists 2); the
 plan editor converts with the same rule.
 
-In hosted mode `SAMEFRAME_PUBLIC_URL` should be set (links in the UI, payment return URLs);
+In production mode `SAMEFRAME_PUBLIC_URL` should be set (links in the UI, payment return URLs);
 the server logs a warning at start when it is not. Everything else the operator sets in the
 admin UI (§8) and is stored in the database.
 
@@ -49,22 +50,22 @@ admin UI (§8) and is stored in the database.
 
 ## 3. Accounts
 
-### 3.1 Sign-up (hosted)
+### 3.1 Sign-up (production)
 
 - `POST /auth/signup` creates an account and signs it in. An e-mail address is required
   and unique (compared case-insensitively). It is shown only to its owner and to admins.
 - Sign-in accepts the username or the e-mail address.
 - Sign-up can be closed by the operator (`signupOpen`); accounts can then only be created by
-  an admin or by invite, as in private mode. Invites keep working in hosted mode.
+  an admin or by invite, as in private mode. Invites keep working in production mode.
 - Limit: 5 sign-ups per IP address per hour → `429`.
 - A user can delete their own account (`POST /account/delete`, password required). Their
   rooms, files, folders, orders' link to them and sessions go with it.
-- In hosted mode deleting a user (by themselves or an admin) deletes their files and
+- In production mode deleting a user (by themselves or an admin) deletes their files and
   folders from disk too. In private mode files are kept, as before.
 
-### 3.2 What an account may do (hosted, role `user`)
+### 3.2 What an account may do (production, role `user`)
 
-The capability flags on `User` are **derived** in hosted mode; the stored columns are
+The capability flags on `User` are **derived** in production mode; the stored columns are
 ignored for role `user`. `canManageLibrary` is always `false`.
 
 | | No active plan | Active plan |
@@ -101,7 +102,7 @@ Admins are never limited. In private mode nothing here applies.
   the link is reset (connected guests receive `kicked {reason:"guest_access_off"}`).
   A task removes leftover guests hourly.
 - Limits: 10 guest joins per IP per 10 minutes; a guest takes a seat (§5.2).
-- Who may switch it on: hosted — the room **owner's** plan has `publicLinks` (rooms owned
+- Who may switch it on: production — the room **owner's** plan has `publicLinks` (rooms owned
   by an admin always may); whoever flips the switch, the owner's plan decides. Private —
   the site setting `guestLinks` (default off) allows it for every room.
 - A link works only while that is still true: when the owner's plan loses `publicLinks` or
@@ -187,7 +188,7 @@ flips a flag. A film that is playing is not interrupted when the plan runs out.
 
 ---
 
-## 5. Limits (hosted)
+## 5. Limits (production)
 
 ### 5.1 Storage
 
@@ -220,7 +221,7 @@ A WebSocket upgrade that would exceed the capacity is refused with `403 room_ful
   limit_reached`.
 - Calls: when the owner's plan has no `calls`, `RoomInfo.calls` is false, nobody's effective
   `call` permission is true and `rtc.*` messages are refused.
-- `listed` does nothing in hosted mode: the setting is forced off and `GET /rooms` returns
+- `listed` does nothing in production mode: the setting is forced off and `GET /rooms` returns
   `listed: []`.
 - Ownership can be transferred only to somebody whose plan has room for one more room
   (active plan, fewer owned rooms than `maxRooms`); demo rooms cannot be transferred.
@@ -230,7 +231,7 @@ A WebSocket upgrade that would exceed the capacity is refused with `403 room_ful
 
 ### 5.4 Library privacy
 
-- Hosted: every user has their own library. Folders belong to a user; sibling names are
+- Production: every user has their own library. Folders belong to a user; sibling names are
   unique per owner. All library, folder, upload, download and subtitle endpoints act only
   on the caller's own items (`404` for anybody else's, admins included in the library
   views; admins manage users' storage by deleting the user or from the admin usage list).
@@ -241,7 +242,7 @@ A WebSocket upgrade that would exceed the capacity is refused with `403 room_ful
   a guest, (c) anyone connected to a room that is playing or has queued that file.
   `download` (attachment) is never served on ground (c) alone. A refusal answers `404`.
   Because of this rule `RoomInfo.nowPlaying.thumbnail` is `null` for a library file when
-  the reader could not load it (hosted mode: anyone but the room's owner and admins).
+  the reader could not load it (production mode: anyone but the room's owner and admins).
 
 ---
 
@@ -384,7 +385,8 @@ type SiteSettings = {
 };
 
 type SiteInfo = {               // GET /site — public
-  mode: "private" | "hosted";
+  mode: "private" | "production";
+  edition: "production";        // which build this is; absent on a self-hosted server
   version: string;
   passwordMinLength: number;
   siteName: string; tagline: string; heroTitle: string; heroText: string;
@@ -395,6 +397,7 @@ type SiteInfo = {               // GET /site — public
   hasTerms: boolean; hasPrivacy: boolean;
   payments: { manual: boolean; stripe: boolean };
   plans: Plan[];                // visible plans by sort, then price; [] in private mode
+  guestLinks: boolean;          // private mode: the site setting; production mode: true
 };
 ```
 
@@ -403,7 +406,7 @@ turn nothing into markup.
 
 ---
 
-## 9. Data model (migration `0005_hosted.sql`)
+## 9. Data model (migration `0005_production.sql`)
 
 ```
 users          + email TEXT NULL (unique, nocase, where not null)
@@ -428,7 +431,7 @@ voucher_uses   code →vouchers ON DELETE CASCADE, user_id →users ON DELETE CA
 ```
 
 An existing 0.1 database must migrate without loss: folders keep `owner_id NULL`. When a
-database that has shared folders or files is started in hosted mode, they stay visible to
+database that has shared folders or files is started in production mode, they stay visible to
 admins only (the admin's own library is "files I own plus the shared ones").
 
 ---
@@ -453,9 +456,11 @@ type RoomInfo   += { capacity: number | null;   // seats; null = unlimited
                      guestLink: string | null }; // "/g/{token}" — owner and admins only, when on
 ```
 
-`GET /meta` gains `mode`. `PATCH /auth/me` accepts `{ email, password }` together: a
-new address needs the current password (`400 wrong_password`), `409` when taken. `GET /rooms/:id` gains `full: boolean`. `kicked.reason` gains
-`"guest_access_off"`. `POST /auth/login` accepts an e-mail address in `username`.
+`GET /meta` gains `mode` and `edition` (`"production"`, a constant of this edition; a server
+that sends none is the self-hosted edition).
+`PATCH /auth/me` accepts `{ email, password }` together: a new address needs the current
+password (`400 wrong_password`), `409` when taken. `GET /rooms/:id` gains `full: boolean`.
+`kicked.reason` gains `"guest_access_off"`. `POST /auth/login` accepts an e-mail address in `username`.
 `PATCH /rooms/:id` with `settings.guestAccess: true` when not allowed → `403 forbidden`
 (`402 plan_required` when a plan without `publicLinks` is the reason).
 
@@ -465,10 +470,13 @@ new address needs the current password (`400 wrong_password`), `409` when taken.
 |---|---|---|---|
 | GET | `/site` | – | `SiteInfo` |
 | GET | `/site/legal/:doc` | `doc` = `terms` \| `privacy` | `{ text }`; `404` when empty |
-| POST | `/auth/signup` | `{ username, email, password, displayName? }` | `{ user }` + cookie, `201`. Hosted only (`404` in private mode). `403 signup_closed`; `409` when the username or the address is taken — the error object carries `field: "username" \| "email"` next to `code` and `message`; `429`. |
+| POST | `/auth/signup` | `{ username, email, password, displayName? }` | `{ user }` + cookie, `201`. Production only (`404` in private mode). `403 signup_closed`; `409` when the username or the address is taken — the error object carries `field: "username" \| "email"` next to `code` and `message`; `429`. |
 | GET | `/guest/:token` | – | `{ room: { id, name, owner: UserRef, online, capacity }, full }`; `404` for an unknown token or a room without guest access; `402 plan_required` when the room is suspended |
 | POST | `/guest/:token` | `{ displayName }` (1–40) | `{ user, roomId }` + cookie, `201`. `403 room_full`, `403 forbidden` when the room is locked, `402` when suspended, `429`. With an account session, or as a guest of this room already: `200` with that user, nothing created. A guest of another room is replaced. |
 | POST | `/billing/stripe/webhook` | Stripe event | `200` |
+
+`SiteInfo.guestLinks` tells the UI whether to offer the public link to room owners: the site
+setting in private mode, always `true` in production mode, where the owner's plan decides.
 
 ### 10.3 Account and billing (signed in, not a guest)
 
@@ -490,7 +498,7 @@ type Account = {
   email: string | null;
   subscription: Subscription | null;   // the last one, also when expired; null = never had one
   limits: Limits | null;               // what applies now; null = unlimited (private mode, admins)
-                                       // no active plan in hosted mode: all zero / false
+                                       // no active plan in production mode: all zero / false
   usage: { storageBytes: number; rooms: number };
   paymentInstructions: string;         // the operator's text for manual payments; "" when
                                        // manual payments are off or in private mode
@@ -522,9 +530,13 @@ Admin responses that carry a user (`GET/POST /admin/users`, `PATCH /admin/users/
 `POST /admin/users/:id/subscription`) use `AdminUser = User & { subscription: Subscription |
 null; storageBytes: number }` with `email` filled in; guests are left out of the list.
 `POST /admin/users` and `PATCH /admin/users/:id` accept `email` (`null` clears it in
-private mode; hosted accounts always have one).
-`GET /admin/stats` gains `mode`, `subscribers`, `pendingOrders`, `guests`, and
+private mode; accounts in production mode always have one).
+`GET /admin/stats` gains `mode`, `publicUrl` (boolean: `SAMEFRAME_PUBLIC_URL` is set), `subscribers`, `pendingOrders`, `guests`, and
 `revenue: { currency, last30Minor, totalMinor }[]` (paid orders, grouped by currency).
+Validation errors (`400`) of `PATCH /admin/site`, `POST/PATCH /admin/plans` and
+`POST /admin/vouchers` carry `error.field`: the JSON field name, dotted for nested ones
+(`demo.seats`). A plan or voucher body that is not of the documented JSON types is refused
+without it.
 All plan / order / voucher endpoints answer `404` in private mode; `/admin/site` works in
 both.
 
@@ -544,7 +556,7 @@ both.
   order.
 - Plain text everywhere: settings, plan texts, references and notes are never rendered as
   HTML.
-- Server-side downloads make the server fetch URLs for strangers in hosted mode. The
+- Server-side downloads make the server fetch URLs for strangers in production mode. The
   private-address check stays on; the operator should keep `downloads` for plans they
   trust, and the deployment guide says to isolate the container's network.
 
@@ -555,7 +567,7 @@ both.
 Tokens, components and tone as in `DESIGN.md`. Dark is the default; every page works at
 360 px. No external fonts, scripts or images (the CSP does not allow them).
 
-### 12.1 Landing page · `/` (hosted, signed out)
+### 12.1 Landing page · `/` (production, signed out)
 
 A signed-in visitor goes to the dashboard instead. One page, no blog, no carousel.
 
@@ -596,7 +608,7 @@ A signed-in visitor goes to the dashboard instead. One page, no blog, no carouse
   exist; "Already have an account? Sign in". Closed sign-up → a short notice instead of the
   form. After success: the demo room when the visitor came from "Try the demo", else
   `/billing`.
-- **Sign in** · `/login`: gains "Create account" in hosted mode; the field is labelled
+- **Sign in** · `/login`: gains "Create account" in production mode; the field is labelled
   "Username or e-mail".
 - **Terms / Privacy** · `/terms`, `/privacy`: the text, readable line length, a back link.
 - **Guest join** · `/g/[token]`: the room's name and who invites, a name field, "Join". A
@@ -604,7 +616,7 @@ A signed-in visitor goes to the dashboard instead. One page, no blog, no carouse
 
 ### 12.3 Signed in
 
-- **Navigation** (hosted): Rooms, Library, Downloads (only when allowed), Plans (the
+- **Navigation** (production): Rooms, Library, Downloads (only when allowed), Plans (the
   billing page). Admins also see Admin.
 - **Rooms** · `/`: without an active plan the page opens with a card — "You are on no
   plan" (or "Your plan ended on …"), "See plans", and "Try the demo" when there is one —
@@ -640,7 +652,7 @@ A signed-in visitor goes to the dashboard instead. One page, no blog, no carouse
 
 ### 12.5 Admin
 
-New tabs next to the existing ones; in hosted mode "Overview" starts with a setup checklist
+New tabs next to the existing ones; in production mode "Overview" starts with a setup checklist
 (public URL set · at least one visible plan · payment instructions or Stripe · demo set ·
 terms and privacy written), each line linking to where it is fixed.
 

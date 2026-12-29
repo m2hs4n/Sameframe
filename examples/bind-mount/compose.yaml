@@ -9,7 +9,7 @@ name: sameframe-bind
 services:
   sameframe:
     build: ../..
-    # image: ghcr.io/OWNER/sameframe:latest
+    # image: ghcr.io/OWNER/sameframe-production:latest
     restart: unless-stopped
     # Run as the owner of the host directory. 1000:1000 is the image default; set
     # SAMEFRAME_UID / SAMEFRAME_GID (e.g. in .env) to match `id -u` / `id -g` on the host.

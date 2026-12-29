@@ -14,8 +14,8 @@
 		aria-hidden="true"
 	></div>
 	<div class="relative flex w-full max-w-[360px] flex-col items-center gap-8">
-		<!-- Hosted: the wordmark leads back to the landing page. -->
-		<Wordmark size="lg" href={site.hosted ? '/' : null} label={site.name} />
+		<!-- Production: the wordmark leads back to the landing page. -->
+		<Wordmark size="lg" href={site.production ? '/' : null} label={site.name} />
 		{@render children()}
 	</div>
 </main>

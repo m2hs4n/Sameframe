@@ -6,7 +6,7 @@
 	import { planLines, type PlanAction } from '#lib/billing/plans.ts';
 
 	/**
-	 * One plan on a pricing grid (HOSTED §12.1, §12.3): name, price with period, description,
+	 * One plan on a pricing grid (PRODUCTION §12.1, §12.3): name, price with period, description,
 	 * what it includes, and one button. The highlighted plan carries the accent border and a
 	 * "Most popular" tag. All plan texts are the operator's and are rendered as text.
 	 */

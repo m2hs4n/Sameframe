@@ -1,4 +1,4 @@
-//! `plans` (HOSTED §4.1).
+//! `plans` (PRODUCTION §4.1).
 
 use std::collections::HashMap;
 

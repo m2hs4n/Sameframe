@@ -84,6 +84,9 @@ make lint         # cargo fmt --check, cargo clippy --all-targets -D warnings,
   npm run test:e2e          # in web/
   ```
 
+  The server must run in private mode (`SAMEFRAME_MODE=private make dev`): the specs use
+  accounts without a plan, the shared library and the stored permission flags.
+
   The media directory must contain `long.mp4` (≥ 90 s), `short.mp4` (≈ 8 s) and
   `tone.mp3`. The header of `web/scripts/e2e/room-sync.spec.ts` documents every `E2E_*`
   variable (accounts, optional live YouTube / HLS checks, headed mode, traces).
@@ -181,7 +184,7 @@ the Debian `runtime`. Build arguments are listed in
 
 ## Releasing
 
-Push a tag `vX.Y.Z`. `.github/workflows/docker.yml` builds `linux/amd64` and
-`linux/arm64` and pushes `ghcr.io/<owner>/<repo>` tagged `X.Y.Z`, `X.Y`, `X` (from 1.0)
+Push a tag `production-vX.Y.Z`. `.github/workflows/docker.yml` builds `linux/amd64` and
+`linux/arm64` and pushes `ghcr.io/<owner>/sameframe-production` tagged `X.Y.Z`, `X.Y`, `X` (from 1.0)
 and `latest`, using only the workflow's `GITHUB_TOKEN`. Bump the versions in
 `server/Cargo.toml` and `web/package.json` first; `/api/health` reports the server's.

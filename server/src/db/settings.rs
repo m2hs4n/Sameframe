@@ -1,4 +1,4 @@
-//! `settings`: JSON documents by key (HOSTED §8 stores the site settings under `site`).
+//! `settings`: JSON documents by key (PRODUCTION §8 stores the site settings under `site`).
 
 use sqlx::SqliteExecutor;
 

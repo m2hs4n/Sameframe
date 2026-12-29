@@ -1,11 +1,11 @@
 /**
- * Visual check of the hosted edition's pages (docs/HOSTED.md §12)
+ * Visual check of the production edition's pages (docs/PRODUCTION.md §12)
  * without a backend: every `/api/**` call and the room's WebSocket are answered from the
  * fixtures below.
  *
- *   npm run build && node scripts/screenshots-hosted.ts            # all scenarios
- *   node scripts/screenshots-hosted.ts landing billing             # name filters
- *   SHOTS_DIR=~/shots BASE_URL=http://127.0.0.1:5176 node scripts/screenshots-hosted.ts
+ *   npm run build && node scripts/screenshots-production.ts            # all scenarios
+ *   node scripts/screenshots-production.ts landing billing             # name filters
+ *   SHOTS_DIR=~/shots BASE_URL=http://127.0.0.1:5176 node scripts/screenshots-production.ts
  *
  * Serves the production build with `vite preview` on port 5176 unless BASE_URL is set, and
  * drives the system Google Chrome (one page at a time) in the dark theme at 1440×900 and
@@ -36,7 +36,7 @@ import type {
 import * as fx from './fixtures.ts';
 import * as lib from './library-fixtures.ts';
 
-const OUT = path.resolve(process.env.SHOTS_DIR ?? '.screenshots-hosted');
+const OUT = path.resolve(process.env.SHOTS_DIR ?? '.screenshots-production');
 const PORT = 5176;
 const filters = process.argv.slice(2);
 
@@ -107,7 +107,8 @@ const PLANS: Plan[] = [
 ];
 
 const SITE: SiteInfo = {
-	mode: 'hosted',
+	mode: 'production',
+	edition: 'production',
 	version: '0.2.0',
 	passwordMinLength: 8,
 	siteName: 'Sameframe',
@@ -122,7 +123,8 @@ const SITE: SiteInfo = {
 	hasTerms: true,
 	hasPrivacy: true,
 	payments: { manual: true, stripe: false },
-	plans: PLANS
+	plans: PLANS,
+	guestLinks: true
 };
 
 const INSTRUCTIONS =
@@ -355,7 +357,8 @@ const ADMIN_USERS: AdminUser[] = fx.users.map((u) => ({
 
 const STATS: AdminStats = {
 	...fx.stats,
-	mode: 'hosted',
+	mode: 'production',
+	publicUrl: true,
 	subscribers: 61,
 	pendingOrders: 2,
 	guests: 4,
@@ -780,7 +783,7 @@ const SCENARIOS: Scenario[] = [
 			await page.waitForTimeout(150);
 		}
 	},
-	{ name: 'login-hosted', path: '/login', ctx: { me: null }, viewports: [PHONE] },
+	{ name: 'login-production', path: '/login', ctx: { me: null }, viewports: [PHONE] },
 	{
 		name: 'billing-no-plan',
 		path: '/billing',
@@ -868,7 +871,7 @@ const SCENARIOS: Scenario[] = [
 		fullPage: true
 	},
 	{
-		name: 'settings-hosted',
+		name: 'settings-production',
 		path: '/settings',
 		ctx: { me: user, account: ACCOUNTS.active },
 		viewports: [PHONE],
@@ -945,7 +948,13 @@ async function mockApi(page: Page, ctx: Ctx) {
 			}
 			if (!ctx.me) return err(route, 401, 'unauthorized', 'Sign in first.');
 			if (p === '/admin/site' && m === 'PATCH') {
-				return err(route, 400, 'bad_request', 'tagline: at most 120 characters on one line.');
+				return json(route, 400, {
+					error: {
+						code: 'bad_request',
+						message: 'tagline: at most 120 characters on one line.',
+						field: 'tagline'
+					}
+				});
 			}
 			if (p === '/admin/site') {
 				return json(route, 200, { settings: { ...SETTINGS, ...ctx.settings } });

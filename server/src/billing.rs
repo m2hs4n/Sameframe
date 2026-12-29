@@ -1,4 +1,4 @@
-//! Orders → subscriptions (HOSTED §4.2, §7). Every way of paying (free, manual, voucher,
+//! Orders → subscriptions (PRODUCTION §4.2, §7). Every way of paying (free, manual, voucher,
 //! admin grant, later Stripe) ends here, in one database transaction.
 
 use sqlx::{SqliteConnection, SqlitePool};

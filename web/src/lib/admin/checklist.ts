@@ -1,4 +1,4 @@
-/** The setup checklist on the hosted Overview (HOSTED §12.5). Pure. */
+/** The setup checklist on the production Overview (PRODUCTION §12.5). Pure. */
 import type { SiteInfo, SiteSettings } from '../api/types';
 
 export type AdminTab = 'overview' | 'users' | 'plans' | 'orders' | 'codes' | 'invites' | 'site';
@@ -15,32 +15,23 @@ export type CheckItem = {
 	fix: { tab: AdminTab; group?: SiteGroup } | null;
 };
 
-const LOCAL = /^(localhost|.*\.localhost|127\.[\d.]+|\[?::1\]?|0\.0\.0\.0)$/i;
-
-/**
- * The server does not report SAMEFRAME_PUBLIC_URL. What the page can honestly tell is whether
- * it was itself opened at a public https address.
- */
-export function onPublicAddress(loc: { protocol: string; hostname: string }): boolean {
-	return loc.protocol === 'https:' && !LOCAL.test(loc.hostname);
-}
-
 export function setupChecklist(i: {
 	site: Pick<SiteInfo, 'plans' | 'payments'>;
 	settings: Pick<
 		SiteSettings,
 		'paymentInstructions' | 'manualPayments' | 'demo' | 'terms' | 'privacy'
 	>;
-	location: { protocol: string; hostname: string };
+	/** The server has SAMEFRAME_PUBLIC_URL (`/admin/stats`). */
+	publicUrl: boolean;
 }): CheckItem[] {
 	const { settings: s, site } = i;
 	const manual = s.manualPayments && !!s.paymentInstructions.trim();
 	return [
 		{
 			key: 'address',
-			label: 'Opened at a public https address',
-			done: onPublicAddress(i.location),
-			hint: 'Put an https proxy in front of the server and set SAMEFRAME_PUBLIC_URL to that address.',
+			label: 'Public address set',
+			done: i.publicUrl,
+			hint: 'Set SAMEFRAME_PUBLIC_URL in the server’s configuration to the https address people use.',
 			fix: null
 		},
 		{

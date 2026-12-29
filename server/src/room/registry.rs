@@ -26,7 +26,7 @@ pub struct NowPlaying {
     pub title: String,
     pub thumbnail: Option<String>,
     pub kind: MediaKind,
-    /// A library file: its thumbnail is only for those who may load it (HOSTED §5.4).
+    /// A library file: its thumbnail is only for those who may load it (PRODUCTION §5.4).
     #[serde(skip)]
     pub library: bool,
 }
@@ -46,11 +46,11 @@ impl From<&Media> for NowPlaying {
 #[derive(Default)]
 pub struct LiveInfo {
     pub online: AtomicUsize,
-    /// Connected people who take a seat (admins do not; HOSTED §5.2).
+    /// Connected people who take a seat (admins do not; PRODUCTION §5.2).
     pub seated: AtomicUsize,
     pub now_playing: Mutex<Option<NowPlaying>>,
     /// Who is connected and which library files are on air or queued: ground (c) of the
-    /// byte-serving rule (HOSTED §5.4), republished by the actor when either changes.
+    /// byte-serving rule (PRODUCTION §5.4), republished by the actor when either changes.
     pub access: Mutex<LiveAccess>,
 }
 
@@ -144,7 +144,7 @@ impl Registry {
             anyhow::bail!("server is shutting down");
         }
         let policy = RoomPolicy {
-            hosted: self.0.mode.is_hosted(),
+            production: self.0.mode.is_production(),
             // Every join brings the owner's current terms (`ActorMsg::Join::calls`).
             calls: true,
             // Set from the row in `load`.
@@ -188,7 +188,7 @@ impl Registry {
     }
 
     /// Whether `user_id` is connected to a live room that is playing or has queued the
-    /// library file `file_id` (HOSTED §5.4, ground c). Memory only: one pass over the live
+    /// library file `file_id` (PRODUCTION §5.4, ground c). Memory only: one pass over the live
     /// rooms, two set lookups each.
     pub fn plays_file_for(&self, user_id: &str, file_id: &str) -> bool {
         let map = self.0.rooms.lock().expect("registry lock");

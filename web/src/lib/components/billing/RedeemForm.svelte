@@ -3,7 +3,7 @@
 	import { account as accountApi, errorMessage, type Account, type Order } from '#lib/api';
 	import { Button, Field, Input, toast } from '#lib/ui';
 
-	/** "Have a code?" (HOSTED §7.3): one field; dashes and case don't matter. */
+	/** "Have a code?" (PRODUCTION §7.3): one field; dashes and case don't matter. */
 	type Props = { onredeemed: (order: Order, account: Account) => void };
 	let { onredeemed }: Props = $props();
 

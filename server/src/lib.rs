@@ -96,7 +96,7 @@ pub async fn build(config: Config) -> anyhow::Result<(Router, AppState)> {
             auth::ratelimit::MAX_ATTEMPTS,
             auth::ratelimit::WINDOW_MS,
         ),
-        events: events::EventBus::new(config.mode.is_hosted()),
+        events: events::EventBus::new(config.mode.is_production()),
         shutdown: CancellationToken::new(),
         tasks: TaskTracker::new(),
         process_slots: Semaphore::new(config.process_concurrency),
@@ -112,7 +112,7 @@ pub async fn build(config: Config) -> anyhow::Result<(Router, AppState)> {
     spawn_janitor(state.clone());
     spawn_hourly(state.clone());
 
-    // Every route, including ones added later, passes the guest guard (HOSTED §3.3): it is
+    // Every route, including ones added later, passes the guest guard (PRODUCTION §3.3): it is
     // a route layer so that it sees the matched route.
     let api = api::router(state.config.mode)
         .route_layer(from_fn_with_state(state.clone(), auth::guard::guest_guard))

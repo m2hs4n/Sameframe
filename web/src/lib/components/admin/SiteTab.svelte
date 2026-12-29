@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Site settings (HOSTED §8, §12.5), saved per group. Private mode shows the name and the
+	 * Site settings (PRODUCTION §8, §12.5), saved per group. Private mode shows the name and the
 	 * switch for public room links only.
 	 */
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
@@ -128,7 +128,7 @@
 	const TITLES: Record<SiteGroup, { title: string; text: string }> = $derived({
 		identity: {
 			title: 'Identity',
-			text: site.hosted
+			text: site.production
 				? 'The name and tagline of your site, and how people reach you.'
 				: 'The name in the header and in page titles.'
 		},
@@ -222,7 +222,7 @@
 				<Input {...a} bind:value={draft!.siteName} maxlength={40} autocomplete="off" />
 			{/snippet}
 		</Field>
-		{#if site.hosted}
+		{#if site.production}
 			<Field label="Tagline" error={errors.tagline}>
 				{#snippet children(a)}
 					<Input {...a} bind:value={draft!.tagline} maxlength={120} autocomplete="off" />

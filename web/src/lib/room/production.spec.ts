@@ -133,7 +133,7 @@ describe('public link switch', () => {
 		{ name: 'Club', publicLinks: true }
 	];
 	const base = {
-		mode: 'hosted' as const,
+		mode: 'production' as const,
 		guestLinks: null,
 		ownerLike: true,
 		demo: false,

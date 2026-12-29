@@ -15,7 +15,7 @@ name: sameframe-turn
 services:
   sameframe:
     build: ../..
-    # image: ghcr.io/OWNER/sameframe:latest
+    # image: ghcr.io/OWNER/sameframe-production:latest
     restart: unless-stopped
     ports:
       - "127.0.0.1:${SAMEFRAME_PORT:-8080}:8080"

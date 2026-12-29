@@ -5,7 +5,7 @@ screen and the chrome stays out of its way. One warm accent (marquee amber). Den
 people work (library, admin), spacious where they watch (room).
 
 The landing page, sign-up, plans, the admin shop, guest join and the room's public-link,
-seat and demo states are specified in [HOSTED.md](HOSTED.md) §12.
+seat and demo states are specified in [PRODUCTION.md](PRODUCTION.md) §12.
 
 ---
 

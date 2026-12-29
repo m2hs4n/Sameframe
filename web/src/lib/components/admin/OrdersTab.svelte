@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** Orders (HOSTED §12.5): who wants what, and "Mark paid" for manual payments. */
+	/** Orders (PRODUCTION §12.5): who wants what, and "Mark paid" for manual payments. */
 	import Check from '@lucide/svelte/icons/check';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
 	import Search from '@lucide/svelte/icons/search';

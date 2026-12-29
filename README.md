@@ -1,14 +1,22 @@
-# Sameframe
+# Sameframe Production
 
-Self-hosted, account-based "watch together" server. Create a room, send the link, and
-watch YouTube videos, direct video/audio links or files from your own server library in
-tight sync with friends — on phones and desktops.
+The edition of [Sameframe](https://github.com/m2hs4n/Sameframe) you can put online and sell:
+a "watch together" site where anyone signs up, tries a demo room and buys one of **your**
+plans. People create a room, send the link, and watch YouTube videos, video and audio links
+or their own uploaded files in tight sync with friends — on phones and desktops.
 
-Sameframe is for people who want a watch-party tool they run themselves, with the room
-owner firmly in control and nothing to configure. It is one small container with one data volume: no
-external database, no third party in the middle. Every viewer streams
-the media directly at their own best quality; the server only keeps everyone's playback
-position in step.
+You run it and you are the seller. You define the plans (price, period, storage, people
+per room, rooms, downloads, calls, public links), take payment by card through Stripe, by
+any method you confirm by hand, or with voucher codes, and the server enforces what each
+plan includes. It is one container with one data volume: no external database, no third
+party in the middle. Every viewer streams the media directly at their own best quality;
+the server only keeps everyone's playback position in step.
+
+> **Two editions, two version lines.** This branch, `production`, is Sameframe Production
+> (releases `production-v…`, image `sameframe-production`). The self-hosted edition for a
+> private group of friends — invite-only, no plans, one shared library — lives on the
+> [`main`](https://github.com/m2hs4n/Sameframe/tree/main) branch (releases `v…`). Fixes to
+> what both share are made on `main` and merged here.
 
 <!-- screenshots -->
 <p align="center">
@@ -54,7 +62,7 @@ Screenshots show scenes from Big Buck Bunny / Sintel / Tears of Steel / Elephant
   [sites yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md))
   and the server saves the video into the library — now, at a scheduled time, or on hold
   until you start it. Video only, with a quality cap, live progress, cancel and retry.
-- **Accounts, not guests.** No public sign-up: an admin creates users or invite links.
+- **Accounts, not guests.** In private mode there is no public sign-up: an admin creates users or invite links.
   Per-user permissions for creating rooms, uploading, downloading and managing the
   library.
 - **Fast and light.** Rust (axum/tokio) server, SQLite, a SvelteKit SPA with
@@ -62,38 +70,47 @@ Screenshots show scenes from Big Buck Bunny / Sintel / Tears of Steel / Elephant
 - **Responsive UI** designed for 360 px phones first, dark and light themes, keyboard
   shortcuts, Media Session (lock-screen controls).
 
-## Two ways to run it
+## What the seller gets
 
-| | **Private** (default) | **Hosted** (`SAMEFRAME_MODE=hosted`) |
-|---|---|---|
-| For | you and your friends | selling access to the public |
-| Accounts | created by the admin or by invite | anyone can sign up |
-| What an account may do | flags the admin sets per user | the plan it bought |
-| Library | one, shared by everyone | private, one per user, with a storage limit per plan |
-| Extras | – | landing page, plans you define, orders, voucher codes, optional Stripe, a demo room |
+- **A landing page** with your name, your texts and your plans, a sign-up form, and a
+  demo room visitors can try before buying.
+- **Plans you define**: price, currency and period; storage (or streaming only); people
+  per room; number of rooms; and whether downloads, calls and public links are included.
+  Free plans are plans with price 0.
+- **Three ways to be paid**: Stripe Checkout (optional), manual payments you confirm under
+  Admin → Orders, and voucher codes you can sell anywhere. Every purchase buys one period;
+  nothing renews by itself.
+- **Limits that hold**: a private library per customer with a storage quota, seats per
+  room, a room limit; rooms pause when a plan ends and come back when it is renewed.
+- **Public room links**: a customer's friends join without an account, as guests.
+- **Admin**: a setup checklist, orders, codes, revenue per currency, users with their plan
+  and storage, site texts, terms and privacy pages.
 
-Same code, same image; the mode is one environment variable. Selling with it is described
-in the [hosted example](examples/hosted/README.md). Both modes have **public room links**:
-the owner switches one on and friends join without an account (in private mode the admin
-allows it first under Admin → Site).
+Setting up the shop is described step by step in
+[examples/production](examples/production/README.md).
+
+`SAMEFRAME_MODE=private` makes this build behave like the self-hosted edition (accounts by
+invite, one shared library, no plans); it exists mainly for tests. For a private server
+use the [self-hosted edition](https://github.com/m2hs4n/Sameframe/tree/main).
 
 ## Quick start
 
 Requires Docker with Compose v2.
 
 ```sh
-git clone <this repository> sameframe && cd sameframe
+git clone -b production https://github.com/m2hs4n/Sameframe.git sameframe && cd sameframe
 docker compose up -d
 docker compose logs sameframe | grep -A3 "first admin"
 ```
 
-Open <http://localhost:8080> and sign in as **admin** with the password printed in the
-log (it is shown only once; change it under *Profile*). The first `up` builds the image,
-which takes a few minutes.
+Open <http://localhost:8080>: you see the landing page. Sign in as **admin** with the
+password printed in the log (it is shown only once; change it under *Profile*) and follow
+the checklist under **Admin → Overview**. The first `up` builds the image, which takes a
+few minutes.
 
-To change settings: `cp .env.example .env`, edit, `docker compose up -d`. For a real
-domain with HTTPS use the [Caddy example](examples/caddy/README.md) — it is two more
-commands.
+To change settings: `cp .env.example .env`, edit, `docker compose up -d`. To sell for
+real you need a domain with HTTPS: use the [production example](examples/production/README.md),
+which adds Caddy with automatic certificates.
 
 ## A short tour
 
@@ -123,7 +140,7 @@ Environment variables, all optional. The most important ones:
 | `SAMEFRAME_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` / `X-Forwarded-Host` from your proxy. |
 | `SAMEFRAME_ADMIN_USERNAME` | `admin` | First admin account (created only if no admin exists). |
 | `SAMEFRAME_ADMIN_PASSWORD` | *(generated, logged once)* | Its password. |
-| `SAMEFRAME_PASSWORD_MIN_LENGTH` | `1` | Shortest password accepted anywhere (1 = any non-empty password). |
+| `SAMEFRAME_PASSWORD_MIN_LENGTH` | `8` | Shortest password accepted anywhere (private mode: `1` = any non-empty password). |
 | `SAMEFRAME_MAX_UPLOAD_MB` | `20480` | Max size of one upload. |
 | `SAMEFRAME_MAX_DOWNLOAD_MB` | `20480` | Max size of one server-side download. |
 | `SAMEFRAME_DOWNLOAD_CONCURRENCY` | `2` | Parallel downloads. |
@@ -246,8 +263,8 @@ or downloaded by the server. Files placed in the data directory by hand are igno
 | [Architecture](docs/ARCHITECTURE.md) | how it works: sync design, permissions, media pipeline, data model |
 | [Protocol](docs/PROTOCOL.md) | the REST, SSE and WebSocket contract between server and web app |
 | [Design](docs/DESIGN.md) | the UI specification |
-| [Hosted edition](docs/HOSTED.md) | the specification of hosted mode: plans, orders, quotas, guests, its API and UI |
-| [Examples](examples/) | Caddy, Traefik, nginx, bind mount, TURN relay, [selling access (hosted mode)](examples/hosted/README.md) |
+| [Production edition](docs/PRODUCTION.md) | the specification of production mode: plans, orders, quotas, guests, its API and UI |
+| [Examples](examples/) | Caddy, Traefik, nginx, bind mount, TURN relay, [selling access (production mode)](examples/production/README.md) |
 
 ## Tech stack
 
@@ -287,7 +304,7 @@ Ideas, roughly in order of interest — contributions welcome:
 
 - More player adapters: Vimeo, Twitch, SoundCloud.
 - A "wait for everyone" mode that pauses the room while any viewer is buffering.
-- Password reset and e-mail verification by mail (SMTP) for hosted mode.
+- Password reset and e-mail verification by mail (SMTP) for production mode.
 - Recurring billing; more payment providers.
 - Importing an existing media directory into the library.
 - Larger calls via an SFU (a media server that forwards each camera once), beyond the

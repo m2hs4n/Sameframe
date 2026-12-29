@@ -47,12 +47,12 @@ pub async fn connect(path: &Path) -> anyhow::Result<SqlitePool> {
     Ok(pool)
 }
 
-/// Whose library items a query may see (HOSTED §5.4, §9). Enforced inside the SQL of every
+/// Whose library items a query may see (PRODUCTION §5.4, §9). Enforced inside the SQL of every
 /// library query that takes one, never by filtering rows afterwards.
 ///
 /// - Private mode: everything ([`Scope::ALL`], one shared library).
-/// - Hosted mode, role `user`: their own items ([`Scope::own`]).
-/// - Hosted mode, admins: their own items plus the shared ones (`owner_id NULL`) left from
+/// - Production mode, role `user`: their own items ([`Scope::own`]).
+/// - Production mode, admins: their own items plus the shared ones (`owner_id NULL`) left from
 ///   a private-mode database ([`Scope::own_and_shared`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scope<'a> {

@@ -1,4 +1,4 @@
-//! Demo rooms (HOSTED §6), hosted mode.
+//! Demo rooms (PRODUCTION §6), production mode.
 //!
 //! A demo room is a normal room with `rooms.demo = 1`, owned by the visitor, created with
 //! the operator's demo medium loaded and paused at 0. The room state locks it

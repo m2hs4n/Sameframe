@@ -1,7 +1,7 @@
 import { api, seg } from './client';
 import type { LegalDoc, LegalText, SiteInfo } from './types';
 
-/** GET /site (public, both modes): mode, name, texts, plans (HOSTED §8). */
+/** GET /site (public, both modes): mode, name, texts, plans (PRODUCTION §8). */
 export const getSite = (signal?: AbortSignal) =>
 	api.get<SiteInfo>('/site', { auth: false, signal });
 

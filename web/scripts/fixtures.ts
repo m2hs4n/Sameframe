@@ -91,8 +91,8 @@ const settings = {
 	guestAccess: false
 };
 
-/** The hosted-edition fields of a room (HOSTED §10.1), private-mode values. */
-const hostedRoom = {
+/** The production-edition fields of a room (PRODUCTION §10.1), private-mode values. */
+const productionRoom = {
 	capacity: null,
 	demo: false,
 	suspended: false,
@@ -110,7 +110,7 @@ export function roomsFor(me: User): { mine: RoomInfo[]; listed: RoomInfo[]; rece
 			settings: { ...settings, listed: true },
 			createdAt: NOW - 10 * DAY,
 			lastActiveAt: NOW - 1 * MIN,
-			...hostedRoom,
+			...productionRoom,
 			online: 3,
 			nowPlaying: {
 				title: 'Big Buck Bunny — 4K 60fps official release',
@@ -126,7 +126,7 @@ export function roomsFor(me: User): { mine: RoomInfo[]; listed: RoomInfo[]; rece
 			settings: { ...settings, locked: true },
 			createdAt: NOW - 30 * DAY,
 			lastActiveAt: NOW - 5 * HOUR,
-			...hostedRoom,
+			...productionRoom,
 			online: 0,
 			nowPlaying: { title: 'Rainy café — 2 hour mix', thumbnail: null, kind: 'audio' }
 		}
@@ -140,7 +140,7 @@ export function roomsFor(me: User): { mine: RoomInfo[]; listed: RoomInfo[]; rece
 			settings,
 			createdAt: NOW - 50 * DAY,
 			lastActiveAt: NOW - 2 * DAY,
-			...hostedRoom,
+			...productionRoom,
 			online: 0,
 			nowPlaying: null
 		}
@@ -154,7 +154,7 @@ export function roomsFor(me: User): { mine: RoomInfo[]; listed: RoomInfo[]; rece
 			settings: { ...settings, listed: true },
 			createdAt: NOW - 3 * DAY,
 			lastActiveAt: NOW - 10 * MIN,
-			...hostedRoom,
+			...productionRoom,
 			online: 12,
 			nowPlaying: { title: 'Monaco GP highlights', thumbnail: '/thumbs/f1.svg', kind: 'video' }
 		}

@@ -4,7 +4,7 @@
 //! the creator/owner, `canManageLibrary` and admins rename, move, delete and convert
 //! (ARCHITECTURE §6.1, §8).
 //!
-//! Hosted mode: every user has their own library (HOSTED §5.4). Every query is limited to
+//! Production mode: every user has their own library (PRODUCTION §5.4). Every query is limited to
 //! the caller's [`Scope`] in its SQL, so anybody else's ids answer `404`.
 
 use axum::extract::{Path, Query, State};
@@ -187,11 +187,11 @@ async fn create_folder(
     let parent = req.parent_id.as_deref();
     target_folder(&state, &auth, parent).await?;
     let id = util::new_id();
-    // Hosted: the folder belongs to its creator (HOSTED §9); private: the shared library.
+    // Production: the folder belongs to its creator (PRODUCTION §9); private: the shared library.
     let owner = state
         .config
         .mode
-        .is_hosted()
+        .is_production()
         .then_some(auth.user.id.as_str());
     let now = util::now_ms();
     match db::folders::insert(&state.db, &id, parent, &name, &auth.user.id, owner, now).await {

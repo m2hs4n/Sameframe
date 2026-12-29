@@ -40,7 +40,7 @@
 	const idle = $derived(!store.playback.media);
 	const url = $derived(asUrl(value));
 	const canDownload = $derived(session.can('download'));
-	/** Guests may queue links when allowed, but not ask the server about them (HOSTED §3.3). */
+	/** Guests may queue links when allowed, but not ask the server about them (PRODUCTION §3.3). */
 	const guest = $derived(!!session.user?.guest);
 
 	async function resolve(u: string) {

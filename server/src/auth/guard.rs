@@ -1,4 +1,4 @@
-//! The guest guard (HOSTED §3.3, §11): a guest session is deny-by-default.
+//! The guest guard (PRODUCTION §3.3, §11): a guest session is deny-by-default.
 //!
 //! This is the one place that decides what a guest may call. It runs as a route layer over
 //! the whole API (`lib.rs`), so every route — also one added later — passes it: a request

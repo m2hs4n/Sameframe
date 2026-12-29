@@ -80,13 +80,13 @@
 	const user = $derived(session.user);
 	const canUpload = $derived(session.can('upload'));
 	const canDownload = $derived(session.can('download'));
-	/** Hosted: what the plan's storage still allows (HOSTED §12.3). */
-	const storage = $derived(storageState(site.hosted ? account.data : null));
+	/** Production: what the plan's storage still allows (PRODUCTION §12.3). */
+	const storage = $derived(storageState(site.production ? account.data : null));
 	const noUpload = $derived(
 		storage.reason ??
 			(canUpload
 				? null
-				: site.hosted
+				: site.production
 					? 'Adding files needs a plan with storage.'
 					: 'Your account can’t upload files. Ask an administrator.')
 	);
@@ -95,13 +95,13 @@
 
 	$effect(() => {
 		const id = user?.id;
-		if (site.hosted && id) untrack(() => void account.ensure(id).then(() => usageChanged()));
+		if (site.production && id) untrack(() => void account.ensure(id).then(() => usageChanged()));
 		return () => clearTimeout(usageTimer);
 	});
 	let usageTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Something was added or removed: read the usage again (several events → one request). */
 	function usageChanged() {
-		if (!site.hosted || session.isAdmin) return;
+		if (!site.production || session.isAdmin) return;
 		clearTimeout(usageTimer);
 		usageTimer = setTimeout(() => void account.refresh(), 500);
 	}

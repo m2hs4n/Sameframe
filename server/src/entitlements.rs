@@ -1,10 +1,10 @@
-//! What a user may do (HOSTED §3.2, §4.2). This module is the single place that answers it:
+//! What a user may do (PRODUCTION §3.2, §4.2). This module is the single place that answers it:
 //! every capability check and every `User` / `Account` response goes through an
 //! [`Entitlement`].
 //!
 //! - Private mode and admins: unlimited (`limits: None`); capability flags come from the
-//!   stored columns (admins have all), exactly as before the hosted edition.
-//! - Hosted mode, role `user`: the limits of the active subscription, or [`Limits::NONE`]
+//!   stored columns (admins have all), exactly as before the production edition.
+//! - Production mode, role `user`: the limits of the active subscription, or [`Limits::NONE`]
 //!   without one; the capability flags are derived from those limits and the stored
 //!   columns are ignored.
 //!
@@ -39,7 +39,7 @@ pub struct Entitlement {
     /// The user's last subscription, also when expired; `None` in private mode and for
     /// users who never had one.
     pub subscription: Option<Subscription>,
-    /// The capability flags are derived from `limits` (hosted mode, role `user`).
+    /// The capability flags are derived from `limits` (production mode, role `user`).
     derived: bool,
     guest: bool,
 }
@@ -58,7 +58,7 @@ impl Entitlement {
     /// Builds the entitlement from the user and their subscription row as of `now`.
     pub fn resolve(mode: Mode, user: &UserRow, sub: Option<&SubscriptionRow>, now: i64) -> Self {
         let guest = user.is_guest();
-        if !mode.is_hosted() {
+        if !mode.is_production() {
             return Self {
                 guest,
                 ..Self::unlimited()
@@ -85,8 +85,8 @@ impl Entitlement {
         }
     }
 
-    /// The plan decides what this user may do (hosted mode, role `user`): a refusal is
-    /// `402 plan_required` rather than `403 forbidden` (HOSTED §5.3).
+    /// The plan decides what this user may do (production mode, role `user`): a refusal is
+    /// `402 plan_required` rather than `403 forbidden` (PRODUCTION §5.3).
     pub fn plan_decides(&self) -> bool {
         self.derived && !self.guest
     }
@@ -110,7 +110,7 @@ impl Entitlement {
         self.subscription.as_ref().is_some_and(|s| s.active)
     }
 
-    /// Unlimited, or on an active plan. A hosted user's rooms are suspended without one
+    /// Unlimited, or on an active plan. A user's rooms in production mode are suspended without one
     /// (§4.3).
     pub fn in_good_standing(&self) -> bool {
         self.is_unlimited() || self.has_active_plan()
@@ -178,7 +178,7 @@ impl Entitlement {
     }
 }
 
-/// What a room's owner's plan gives the room now (HOSTED §4.3, §5.2, §5.3, §6). Read when
+/// What a room's owner's plan gives the room now (PRODUCTION §4.3, §5.2, §5.3, §6). Read when
 /// somebody joins and for room responses, never cached for the room's lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomTerms {
@@ -188,7 +188,7 @@ pub struct RoomTerms {
     pub suspended: bool,
     /// Calls are available.
     pub calls: bool,
-    /// The owner's plan allows a public link (hosted; private mode: the site setting
+    /// The owner's plan allows a public link (production; private mode: the site setting
     /// decides and is not read here). Never for demo rooms.
     pub public_links: bool,
 }
@@ -222,7 +222,7 @@ impl RoomTerms {
     }
 }
 
-/// The current [`RoomTerms`] of `room` (two queries in hosted mode, none in private mode).
+/// The current [`RoomTerms`] of `room` (two queries in production mode, none in private mode).
 pub async fn room_terms(state: &AppState, room: &RoomRow) -> sqlx::Result<RoomTerms> {
     Ok(room_terms_many(state, std::slice::from_ref(room))
         .await?
@@ -236,7 +236,7 @@ pub async fn room_terms_many(
     rooms: &[RoomRow],
 ) -> sqlx::Result<HashMap<String, RoomTerms>> {
     let mode = state.config.mode;
-    if !mode.is_hosted() {
+    if !mode.is_production() {
         return Ok(rooms
             .iter()
             .map(|r| (r.id.clone(), RoomTerms::UNLIMITED))
@@ -268,9 +268,9 @@ pub async fn room_terms_many(
         .collect())
 }
 
-/// The entitlement of `user` now (one query in hosted mode, none in private mode).
+/// The entitlement of `user` now (one query in production mode, none in private mode).
 pub async fn of(db: &SqlitePool, mode: Mode, user: &UserRow) -> sqlx::Result<Entitlement> {
-    if !mode.is_hosted() {
+    if !mode.is_production() {
         return Ok(Entitlement::resolve(mode, user, None, 0));
     }
     let sub = db::subscriptions::get(db, &user.id).await?;
@@ -301,7 +301,7 @@ pub async fn of_many(
     mode: Mode,
     users: &[UserRow],
 ) -> sqlx::Result<HashMap<String, Entitlement>> {
-    let subs = if mode.is_hosted() {
+    let subs = if mode.is_production() {
         db::subscriptions::all(db).await?
     } else {
         HashMap::new()
@@ -321,7 +321,7 @@ pub async fn own_user_api(db: &SqlitePool, mode: Mode, user: &UserRow) -> sqlx::
     Ok(of(db, mode, user).await?.own_user_api(user))
 }
 
-/// Storage a user uses (HOSTED §5.1): their library files, the declared size of their open
+/// Storage a user uses (PRODUCTION §5.1): their library files, the declared size of their open
 /// uploads and the bytes on disk of their running downloads (from the worker's memory).
 pub async fn storage_used(
     db: &SqlitePool,
@@ -418,14 +418,14 @@ mod tests {
     }
 
     #[test]
-    fn hosted_flags_are_derived() {
+    fn production_flags_are_derived() {
         let u = user("user");
-        let none = Entitlement::resolve(Mode::Hosted, &u, None, 10);
+        let none = Entitlement::resolve(Mode::Production, &u, None, 10);
         assert_eq!(none.limits, Some(Limits::NONE));
         assert_eq!(none.caps(&u), NO_CAPS);
         assert!(!none.in_good_standing());
 
-        let active = Entitlement::resolve(Mode::Hosted, &u, Some(&sub(Some(11), 5, true)), 10);
+        let active = Entitlement::resolve(Mode::Production, &u, Some(&sub(Some(11), 5, true)), 10);
         assert!(active.has_active_plan());
         let c = active.caps(&u);
         assert!(c.create_rooms && c.upload && c.download && !c.manage_library);
@@ -433,19 +433,19 @@ mod tests {
         assert_eq!(active.storage_left(9), Some(0));
         assert_eq!(active.max_rooms(), Some(2));
 
-        let streaming = Entitlement::resolve(Mode::Hosted, &u, Some(&sub(None, 0, true)), 10);
+        let streaming = Entitlement::resolve(Mode::Production, &u, Some(&sub(None, 0, true)), 10);
         let c = streaming.caps(&u);
         assert!(c.create_rooms && !c.upload && !c.download);
 
         // Expired: the subscription is still reported, the limits are gone.
-        let expired = Entitlement::resolve(Mode::Hosted, &u, Some(&sub(Some(10), 5, true)), 10);
+        let expired = Entitlement::resolve(Mode::Production, &u, Some(&sub(Some(10), 5, true)), 10);
         assert!(!expired.has_active_plan());
         assert!(expired.subscription.is_some());
         assert_eq!(expired.limits, Some(Limits::NONE));
         assert_eq!(expired.caps(&u), NO_CAPS);
 
         let admin = user("admin");
-        let e = Entitlement::resolve(Mode::Hosted, &admin, None, 10);
+        let e = Entitlement::resolve(Mode::Production, &admin, None, 10);
         assert!(e.is_unlimited());
         assert!(e.caps(&admin).manage_library);
     }

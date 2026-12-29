@@ -45,12 +45,12 @@ struct RoomInfo {
     last_active_at: i64,
     online: usize,
     now_playing: Option<NowPlaying>,
-    /// Seats, the owner included; `null` = unlimited (HOSTED §5.2).
+    /// Seats, the owner included; `null` = unlimited (PRODUCTION §5.2).
     capacity: Option<i64>,
     demo: bool,
-    /// The owner's plan ended: nobody but admins can enter (HOSTED §4.3).
+    /// The owner's plan ended: nobody but admins can enter (PRODUCTION §4.3).
     suspended: bool,
-    /// Calls are available in this room (HOSTED §5.3).
+    /// Calls are available in this room (PRODUCTION §5.3).
     calls: bool,
     /// `"/g/{token}"` for the owner and admins while the public link is on and allowed.
     guest_link: Option<String>,
@@ -69,11 +69,11 @@ fn room_info(state: &AppState, row: &RoomRow, terms: RoomTerms, reader: &UserRow
         (0, np)
     });
     let privileged = reader.is_admin() || reader.id == row.owner_id;
-    // A library file's thumbnail only for those who could load it (HOSTED §5.4): admins,
+    // A library file's thumbnail only for those who could load it (PRODUCTION §5.4): admins,
     // in private mode any account, and the owner of a room that is not a demo (whose files
     // are their own). No query per room: who may read is decided by roles alone.
     let thumbnail_ok = reader.is_admin()
-        || (!state.config.mode.is_hosted() && !reader.is_guest())
+        || (!state.config.mode.is_production() && !reader.is_guest())
         || (reader.id == row.owner_id && !row.demo);
     if let Some(np) = now_playing
         .as_mut()
@@ -104,9 +104,9 @@ fn room_info(state: &AppState, row: &RoomRow, terms: RoomTerms, reader: &UserRow
     }
 }
 
-/// `listed` does nothing in hosted mode and reads as off (HOSTED §5.3).
+/// `listed` does nothing in production mode and reads as off (PRODUCTION §5.3).
 fn effective_settings(state: &AppState, mut s: RoomSettings) -> RoomSettings {
-    if state.config.mode.is_hosted() {
+    if state.config.mode.is_production() {
         s.listed = false;
     }
     s
@@ -118,19 +118,19 @@ async fn info_of(state: &AppState, row: &RoomRow, reader: &UserRow) -> ApiResult
     Ok(room_info(state, row, terms, reader))
 }
 
-/// Checks a settings patch against the server's rules; hosted mode drops `listed`.
+/// Checks a settings patch against the server's rules; production mode drops `listed`.
 /// Switching the public link on is checked by the caller (`guests::check_allowed`).
 fn check_patch(state: &AppState, patch: &mut RoomSettingsPatch) {
-    if state.config.mode.is_hosted() {
+    if state.config.mode.is_production() {
         patch.listed = None;
     }
 }
 
 async fn list(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
     let uid = &auth.user.id;
-    let hosted = state.config.mode.is_hosted();
+    let production = state.config.mode.is_production();
     let listed = async {
-        if hosted {
+        if production {
             Ok(Vec::new())
         } else {
             db::rooms::list_listed(&state.db, uid).await
@@ -139,7 +139,7 @@ async fn list(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<V
     let (mine, listed, recent) = tokio::try_join!(
         db::rooms::list_owned(&state.db, uid),
         listed,
-        db::rooms::list_recent(&state.db, uid, hosted),
+        db::rooms::list_recent(&state.db, uid, production),
     )?;
     let all: Vec<RoomRow> = mine.iter().chain(&listed).chain(&recent).cloned().collect();
     let terms: HashMap<String, RoomTerms> = entitlements::room_terms_many(&state, &all).await?;
@@ -188,7 +188,7 @@ async fn create(
     if settings.guest_access {
         guests::check_allowed_for(&state, &auth.user.id, false).await?;
     }
-    // The plan's room count (HOSTED §5.3), checked in the insert itself; demo rooms do not
+    // The plan's room count (PRODUCTION §5.3), checked in the insert itself; demo rooms do not
     // count.
     let opts = NewRoomOpts {
         max_rooms: auth.entitlement.max_rooms(),
@@ -230,7 +230,7 @@ async fn show(
         .await?
         .unwrap_or(false);
     let info = info_of(&state, &row, &auth.user).await?;
-    // Whether the caller would be refused a seat now (HOSTED §5.2). Admins and the owner
+    // Whether the caller would be refused a seat now (PRODUCTION §5.2). Admins and the owner
     // never are, nor somebody already here in another tab.
     let exempt = auth.user.is_admin() || row.owner_id == auth.user.id;
     let full = !exempt && would_be_full(&state, &id, &auth.user.id, info.capacity);
@@ -239,7 +239,7 @@ async fn show(
     ))
 }
 
-/// Whether `user_id` would be refused a seat in the room now (HOSTED §5.2); somebody
+/// Whether `user_id` would be refused a seat in the room now (PRODUCTION §5.2); somebody
 /// already connected keeps theirs.
 pub(super) fn would_be_full(
     state: &AppState,

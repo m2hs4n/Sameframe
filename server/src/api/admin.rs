@@ -42,7 +42,7 @@ fn parse_role(role: &str) -> ApiResult<&'static str> {
     }
 }
 
-/// A user as admins see it (HOSTED §10.4): `User` + subscription + storage used.
+/// A user as admins see it (PRODUCTION §10.4): `User` + subscription + storage used.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminUserView {
@@ -159,7 +159,7 @@ struct UpdateUser {
     can_manage_library: Option<bool>,
     disabled: Option<bool>,
     password: Option<String>,
-    /// `null` clears it (private mode only; hosted accounts always have one).
+    /// `null` clears it (private mode only; accounts in production mode always have one).
     #[serde(default, deserialize_with = "crate::room::protocol::present")]
     email: Option<Option<String>>,
 }
@@ -288,7 +288,7 @@ pub(super) async fn set_email(
 ) -> ApiResult<()> {
     let email = match email.map(str::trim).filter(|e| !e.is_empty()) {
         Some(e) => Some(validate_email(e)?),
-        None if state.config.mode.is_hosted() => {
+        None if state.config.mode.is_production() => {
             return Err(ApiError::bad_request(
                 "Accounts on this server need an e-mail address.",
             ));
@@ -305,7 +305,7 @@ pub(super) async fn set_email(
     }
 }
 
-/// Deletes an account (HOSTED §3.1): their rooms, sessions and, in hosted mode, their
+/// Deletes an account (PRODUCTION §3.1): their rooms, sessions and, in production mode, their
 /// library files, folders, uploads and downloads, from the database and from disk. Private
 /// mode keeps their files in the shared library, as before.
 pub(super) async fn delete_account(state: &AppState, user: &UserRow) -> ApiResult<()> {
@@ -313,7 +313,7 @@ pub(super) async fn delete_account(state: &AppState, user: &UserRow) -> ApiResul
     let mut doomed = Vec::new();
     let mut tracks = Vec::new();
     let mut uploads = Vec::new();
-    if state.config.mode.is_hosted() {
+    if state.config.mode.is_production() {
         // Stop their downloads first so no worker adds a file afterwards.
         for id in db::downloads::active_ids_of(&state.db, &user.id).await? {
             db::downloads::cancel(&state.db, &id, util::now_ms()).await?;
@@ -435,6 +435,7 @@ async fn stats(State(state): State<AppState>, _: AdminUser) -> ApiResult<Json<Va
         "ffmpegVersion": ffmpeg,
         "ytdlpVersion": ytdlp,
         "mode": state.config.mode,
+        "publicUrl": state.config.public_origin.is_some(),
         "subscribers": subscribers,
         "pendingOrders": pending_orders,
         "guests": guests,

@@ -1,4 +1,4 @@
-//! Guests and public room links (HOSTED §3.3), both modes.
+//! Guests and public room links (PRODUCTION §3.3), both modes.
 //!
 //! A guest is a `users` row with `guest_room_id` set; it goes with its room (`ON DELETE
 //! CASCADE`), and its sessions and membership go with it. What a guest session may call is
@@ -33,7 +33,7 @@ pub fn link(token: &str) -> String {
     format!("/g/{token}")
 }
 
-/// Whether `room` may have a public link now: never a demo room; hosted — the owner's
+/// Whether `room` may have a public link now: never a demo room; production — the owner's
 /// plan has `publicLinks` (admins always); private — the site setting `guestLinks`.
 /// The error is what `PATCH /rooms/:id` answers: `402 plan_required` when a plan without
 /// public links is the reason, else `403 forbidden`.
@@ -49,7 +49,7 @@ pub async fn check_allowed_for(state: &AppState, owner_id: &str, demo: bool) -> 
         ));
     }
     let mode = state.config.mode;
-    if mode.is_hosted() {
+    if mode.is_production() {
         let owner = entitlements::of_user_id(&state.db, mode, owner_id).await?;
         let ok = owner.is_some_and(|(_, e)| e.in_good_standing() && e.public_links_allowed());
         if !ok {

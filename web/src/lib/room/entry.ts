@@ -1,5 +1,5 @@
 /**
- * May this visitor enter the room, and if not, why (HOSTED §4.3, §5.2, §12.4)? Pure: the store
+ * May this visitor enter the room, and if not, why (PRODUCTION §4.3, §5.2, §12.4)? Pure: the store
  * asks `GET /rooms/:id` before connecting and again after a refused upgrade (a browser reports
  * no HTTP status for a failed WebSocket), and shows what this decides.
  */
@@ -15,7 +15,7 @@ export type EntryBlock =
 	/** the server wants a plan for another reason */
 	| 'plan_required'
 	| 'not_found'
-	/** a guest of another room (HOSTED §3.3) */
+	/** a guest of another room (PRODUCTION §3.3) */
 	| 'no_access';
 
 export type EntryOptions = {
@@ -53,7 +53,7 @@ export function entryErrorBlock(e: unknown): EntryBlock | null {
 	return null;
 }
 
-/** "3 / 5" with a capacity, else "3" (HOSTED §12.4). */
+/** "3 / 5" with a capacity, else "3" (PRODUCTION §12.4). */
 export function seatText(people: number, capacity: number | null | undefined): string {
 	return capacity == null ? String(people) : `${people} / ${capacity}`;
 }

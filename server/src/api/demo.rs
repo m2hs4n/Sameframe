@@ -1,4 +1,4 @@
-//! `POST /demo` (HOSTED §6, §10.3), hosted mode: the caller's demo room.
+//! `POST /demo` (PRODUCTION §6, §10.3), production mode: the caller's demo room.
 
 use axum::extract::State;
 use axum::routing::post;
@@ -9,7 +9,7 @@ use crate::auth::AuthUser;
 use crate::error::ApiResult;
 use crate::state::AppState;
 
-pub fn hosted_router() -> Router<AppState> {
+pub fn production_router() -> Router<AppState> {
     Router::new().route("/demo", post(open))
 }
 

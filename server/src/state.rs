@@ -25,11 +25,11 @@ pub struct Inner {
     /// Live rooms.
     pub rooms: Registry,
     pub login_limiter: LoginLimiter,
-    /// `POST /auth/signup`: 5 per IP per hour (HOSTED §3.1).
+    /// `POST /auth/signup`: 5 per IP per hour (PRODUCTION §3.1).
     pub signup_limiter: WindowLimiter,
-    /// `POST /billing/redeem`: 10 per user per 10 minutes (HOSTED §7.3).
+    /// `POST /billing/redeem`: 10 per user per 10 minutes (PRODUCTION §7.3).
     pub redeem_limiter: WindowLimiter,
-    /// `POST /guest/:token`: 10 joins per IP per 10 minutes (HOSTED §3.3).
+    /// `POST /guest/:token`: 10 joins per IP per 10 minutes (PRODUCTION §3.3).
     pub guest_limiter: WindowLimiter,
     /// Wrong current passwords (e-mail change, password change, account deletion): 10 per
     /// user per 5 minutes; only failures count.

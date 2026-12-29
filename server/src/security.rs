@@ -109,7 +109,7 @@ pub fn origin_allowed(config: &Config, headers: &HeaderMap) -> bool {
     host.is_some_and(|h| h.eq_ignore_ascii_case(authority))
 }
 
-/// The Stripe webhook (HOSTED §7.4): Stripe sends no `Origin`; the request is
+/// The Stripe webhook (PRODUCTION §7.4): Stripe sends no `Origin`; the request is
 /// authenticated by its signature instead. Matched exactly, as mounted under `/api`.
 pub const STRIPE_WEBHOOK_PATH: &str = "/billing/stripe/webhook";
 

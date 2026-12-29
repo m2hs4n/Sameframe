@@ -1,4 +1,4 @@
-//! `orders` (HOSTED §7).
+//! `orders` (PRODUCTION §7).
 
 use serde::Serialize;
 use sqlx::{FromRow, SqliteConnection, SqliteExecutor, SqlitePool};

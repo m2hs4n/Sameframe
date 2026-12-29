@@ -5,7 +5,7 @@
 	import { Badge, Button, ConfirmDialog, Field, Input, toast } from '#lib/ui';
 
 	/**
-	 * A pending order (HOSTED §7.2, §12.3): the operator's payment instructions, the amount, a
+	 * A pending order (PRODUCTION §7.2, §12.3): the operator's payment instructions, the amount, a
 	 * reference the buyer attaches ("I have paid"), and "Cancel order". A pending card order
 	 * (Stripe) only waits or can be cancelled. Instructions are plain text with line breaks.
 	 */

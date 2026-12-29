@@ -6,7 +6,7 @@
 	import { Button } from '#lib/ui';
 
 	/**
-	 * The dashboard's opening card without an active plan (HOSTED §12.3): what is missing, the
+	 * The dashboard's opening card without an active plan (PRODUCTION §12.3): what is missing, the
 	 * way to the plans, and the demo when there is one.
 	 */
 	type Props = { subscription: Subscription | null; demo: boolean; class?: string };

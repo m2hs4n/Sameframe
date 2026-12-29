@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** Create or edit a plan (HOSTED §12.5), with the pricing card as it will look. */
+	/** Create or edit a plan (PRODUCTION §12.5), with the pricing card as it will look. */
 	import Plus from '@lucide/svelte/icons/plus';
 	import X from '@lucide/svelte/icons/x';
 	import { admin, type Plan } from '#lib/api';

@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * What "Invite" opens for the owner when public links can be used here (HOSTED §12.4): the
+	 * What "Invite" opens for the owner when public links can be used here (PRODUCTION §12.4): the
 	 * room link for people with an account, then the public link with its switch, copy and reset.
 	 */
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';

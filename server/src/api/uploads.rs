@@ -122,7 +122,7 @@ async fn create(
         )));
     }
     super::library::target_folder(&state, &auth, req.folder_id.as_deref()).await?;
-    // The plan's storage (HOSTED §5.1): the per-file cap is what is left of it.
+    // The plan's storage (PRODUCTION §5.1): the per-file cap is what is left of it.
     let quota = auth.entitlement.storage_limit();
     let downloading = state.downloads.bytes_of(&auth.user.id);
     if let Some(limit) = quota {

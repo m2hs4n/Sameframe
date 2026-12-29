@@ -1,6 +1,6 @@
 //! Subtitle tracks of library files (PROTOCOL §2.6 "Subtitles", ARCHITECTURE §16).
 //!
-//! Tracks are listed and managed through the file, in the caller's library scope (HOSTED
+//! Tracks are listed and managed through the file, in the caller's library scope (PRODUCTION
 //! §5.4): the file's owner, `canManageLibrary` and admins add, rename, re-decode and delete
 //! them (the rights of `PATCH /files/:id`). The `.vtt` bytes follow the rule of
 //! `/files/:id/stream` (`stream::may_read`).

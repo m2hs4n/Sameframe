@@ -107,7 +107,7 @@ export class RoomStore {
 
 	self = $state<SelfInfo | null>(null);
 	room = $state<RoomMeta | null>(null);
-	/** What only REST knows: seats, demo, calls, the public link (HOSTED §10.1). */
+	/** What only REST knows: seats, demo, calls, the public link (PRODUCTION §10.1). */
 	info = $state<RoomInfo | null>(null);
 	members = $state<Member[]>([]);
 	playback = $state<Playback>(EMPTY_PLAYBACK);
@@ -254,7 +254,7 @@ export class RoomStore {
 		return this.playback.media;
 	}
 
-	/** A demo room: one fixed film (HOSTED §6). */
+	/** A demo room: one fixed film (PRODUCTION §6). */
 	get demo(): boolean {
 		return this.info?.demo ?? false;
 	}

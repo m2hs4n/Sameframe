@@ -32,11 +32,11 @@
 		}
 	];
 	const DEMO_ROWS: (keyof RoomSettings)[] = ['defaultControl', 'defaultChat', 'locked'];
-	// Hosted rooms are never listed (HOSTED §5.3); a demo room has one film and no calls.
+	// Rooms are never listed in production mode (PRODUCTION §5.3); a demo room has one film and no calls.
 	const ROWS = $derived(
 		ALL_ROWS.filter(
 			({ key }) =>
-				(key !== 'listed' || !site.hosted) &&
+				(key !== 'listed' || !site.production) &&
 				(key !== 'defaultCall' || store.callsAvailable) &&
 				(!store.demo || DEMO_ROWS.includes(key))
 		)

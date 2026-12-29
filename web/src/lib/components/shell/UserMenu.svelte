@@ -50,10 +50,10 @@
 		{ separator: true },
 		...(user?.guest
 			? [
-					...(site.hosted && site.info.signupOpen
+					...(site.production && site.info.signupOpen
 						? [
 								{
-									// /signup ends the guest session first (HOSTED §3.3).
+									// /signup ends the guest session first (PRODUCTION §3.3).
 									label: 'Create an account',
 									icon: UserPlus,
 									onSelect: () => void goto('/signup')

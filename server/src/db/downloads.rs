@@ -121,7 +121,7 @@ pub async fn get_for(
     .await
 }
 
-/// Statuses of a job that has not finished (HOSTED §5.1: at most 2 per user).
+/// Statuses of a job that has not finished (PRODUCTION §5.1: at most 2 per user).
 const UNFINISHED: &str = "('held', 'scheduled', 'queued', 'probing', 'downloading', 'processing')";
 
 /// Unfinished jobs of a user.
@@ -144,7 +144,7 @@ pub async fn active_ids_of(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<S
     .await
 }
 
-/// Cancels and deletes every job of a user (account deletion in hosted mode).
+/// Cancels and deletes every job of a user (account deletion in production mode).
 pub async fn delete_for_user(db: &SqlitePool, user_id: &str) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM downloads WHERE created_by = ?")
         .bind(user_id)

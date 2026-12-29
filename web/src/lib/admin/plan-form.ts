@@ -1,5 +1,5 @@
 /**
- * The plan editor's form ↔ the API's plan (HOSTED §4.1, §12.5). The form holds what is typed:
+ * The plan editor's form ↔ the API's plan (PRODUCTION §4.1, §12.5). The form holds what is typed:
  * the price in major units, storage in GB. Pure.
  */
 import type { Plan, PlanBody } from '../api/types';
@@ -178,7 +178,7 @@ export function formToPlan(f: PlanForm): PlanBody {
 		storageMb,
 		maxViewers: parseWhole(f.maxViewers) ?? 1,
 		maxRooms: parseWhole(f.maxRooms) ?? 1,
-		// Downloads land in the library: they need storage (HOSTED §3.2).
+		// Downloads land in the library: they need storage (PRODUCTION §3.2).
 		downloads: f.downloads && storageMb > 0,
 		calls: f.calls,
 		publicLinks: f.publicLinks,

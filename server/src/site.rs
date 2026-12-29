@@ -1,4 +1,4 @@
-//! Site settings (HOSTED §8): one JSON document in `settings` under the key `site`.
+//! Site settings (PRODUCTION §8): one JSON document in `settings` under the key `site`.
 //! `PATCH /admin/site` merges into it; `GET /site` publishes the public part as `SiteInfo`.
 
 use serde::{Deserialize, Serialize};
@@ -105,6 +105,7 @@ pub struct Payments {
 #[serde(rename_all = "camelCase")]
 pub struct SiteInfo {
     pub mode: crate::config::Mode,
+    pub edition: &'static str,
     pub version: &'static str,
     pub password_min_length: usize,
     pub site_name: String,
@@ -120,6 +121,9 @@ pub struct SiteInfo {
     pub has_privacy: bool,
     pub payments: Payments,
     pub plans: Vec<Plan>,
+    /// Room owners may use public links: the site setting in private mode; in production
+    /// mode `true` (the owner's plan decides).
+    pub guest_links: bool,
 }
 
 /// The stored settings (defaults when none are stored or the document is unreadable).
@@ -140,8 +144,8 @@ pub async fn save(db: &SqlitePool, s: &SiteSettings) -> sqlx::Result<()> {
 
 pub async fn info(state: &AppState) -> ApiResult<SiteInfo> {
     let s = load(&state.db).await?;
-    let hosted = state.config.mode.is_hosted();
-    let plans = if hosted {
+    let production = state.config.mode.is_production();
+    let plans = if production {
         db::plans::list_visible(&state.db)
             .await?
             .iter()
@@ -152,16 +156,18 @@ pub async fn info(state: &AppState) -> ApiResult<SiteInfo> {
     };
     Ok(SiteInfo {
         mode: state.config.mode,
+        edition: crate::config::EDITION,
         version: env!("CARGO_PKG_VERSION"),
         password_min_length: state.config.password_min_length,
         demo: s.demo_available(),
         has_terms: !s.terms.is_empty(),
         has_privacy: !s.privacy.is_empty(),
         payments: Payments {
-            manual: hosted && s.manual_payments,
-            stripe: hosted && state.config.stripe_enabled(),
+            manual: production && s.manual_payments,
+            stripe: production && state.config.stripe_enabled(),
         },
-        signup_open: hosted && s.signup_open,
+        signup_open: production && s.signup_open,
+        guest_links: production || s.guest_links,
         github_url: GITHUB_URL,
         site_name: s.site_name,
         tagline: s.tagline,
@@ -174,7 +180,7 @@ pub async fn info(state: &AppState) -> ApiResult<SiteInfo> {
 }
 
 fn field<T: serde::de::DeserializeOwned>(name: &str, v: Value) -> ApiResult<T> {
-    serde_json::from_value(v).map_err(|_| ApiError::bad_request(format!("{name}: invalid value.")))
+    serde_json::from_value(v).map_err(|_| ApiError::invalid(name.to_owned(), "invalid value."))
 }
 
 /// One line of plain text: trimmed, `max` characters, no control characters.
@@ -183,11 +189,12 @@ fn line(name: &str, v: Value, min: usize, max: usize) -> ApiResult<String> {
     let s = s.trim().to_owned();
     let n = s.chars().count();
     if n < min || n > max || s.chars().any(char::is_control) {
-        return Err(ApiError::bad_request(if min > 0 {
-            format!("{name}: {min}–{max} characters on one line.")
+        let what = if min > 0 {
+            format!("{min}–{max} characters on one line.")
         } else {
-            format!("{name}: at most {max} characters on one line.")
-        }));
+            format!("at most {max} characters on one line.")
+        };
+        return Err(ApiError::invalid(name.to_owned(), what));
     }
     Ok(s)
 }
@@ -199,11 +206,16 @@ fn text(name: &str, v: Value, max: usize) -> ApiResult<String> {
     let s = s.replace("\r\n", "\n").replace('\r', "\n");
     let s = s.trim().to_owned();
     if s.chars().count() > max || s.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
-        return Err(ApiError::bad_request(format!(
-            "{name}: at most {max} characters of plain text."
-        )));
+        return Err(ApiError::invalid(
+            name.to_owned(),
+            format!("at most {max} characters of plain text."),
+        ));
     }
     Ok(s)
+}
+
+fn unknown(name: String) -> ApiError {
+    ApiError::bad_request(format!("Unknown setting {name}.")).with_field(name)
 }
 
 /// Applies a partial `SiteSettings` (as JSON) to `s`. Every error names the field. The
@@ -225,7 +237,7 @@ pub fn apply_patch(s: &mut SiteSettings, patch: Map<String, Value>) -> ApiResult
             "guestLinks" => s.guest_links = field(&k, v)?,
             "demo" => {
                 let Value::Object(demo) = v else {
-                    return Err(ApiError::bad_request("demo: invalid value."));
+                    return Err(ApiError::invalid("demo", "invalid value."));
                 };
                 for (dk, dv) in demo {
                     let name = format!("demo.{dk}");
@@ -235,18 +247,18 @@ pub fn apply_patch(s: &mut SiteSettings, patch: Map<String, Value>) -> ApiResult
                             let n: i64 = field(&name, dv)?;
                             let (lo, hi) = DEMO_SEATS;
                             if !(lo..=hi).contains(&n) {
-                                return Err(ApiError::bad_request(format!("{name}: {lo}–{hi}.")));
+                                return Err(ApiError::invalid(name, format!("{lo}–{hi}.")));
                             }
                             s.demo.seats = n;
                         }
                         "media" => s.demo.media = field(&name, dv)?,
                         _ => {
-                            return Err(ApiError::bad_request(format!("Unknown setting {name}.")));
+                            return Err(unknown(name));
                         }
                     }
                 }
             }
-            _ => return Err(ApiError::bad_request(format!("Unknown setting {k}."))),
+            _ => return Err(unknown(k)),
         }
     }
     Ok(())
@@ -258,16 +270,17 @@ pub fn apply_patch(s: &mut SiteSettings, patch: Map<String, Value>) -> ApiResult
 pub async fn check_demo_media(db: &SqlitePool, m: DemoMedia) -> ApiResult<DemoMedia> {
     match m {
         DemoMedia::Url { url } => {
-            let c = resolve::classify(&url)
-                .map_err(|e| ApiError::bad_request(format!("demo.media.url: {}", e.0)))?;
+            let c =
+                resolve::classify(&url).map_err(|e| ApiError::invalid("demo.media.url", e.0))?;
             let playable = match c.media.source {
                 MediaSource::Youtube | MediaSource::Hls => true,
                 MediaSource::Direct => c.embeddable,
                 MediaSource::File => false,
             };
             if !playable {
-                return Err(ApiError::bad_request(
-                    "demo.media.url: use a YouTube link, an HLS playlist (.m3u8) or a link \
+                return Err(ApiError::invalid(
+                    "demo.media.url",
+                    "use a YouTube link, an HLS playlist (.m3u8) or a link \
                      to a media file.",
                 ));
             }
@@ -282,8 +295,9 @@ pub async fn check_demo_media(db: &SqlitePool, m: DemoMedia) -> ApiResult<DemoMe
             .fetch_optional(db)
             .await?;
             if ok != Some(true) {
-                return Err(ApiError::bad_request(
-                    "demo.media.fileId: choose a ready file from an admin's library.",
+                return Err(ApiError::invalid(
+                    "demo.media.fileId",
+                    "choose a ready file from an admin's library.",
                 ));
             }
             Ok(DemoMedia::File { file_id })
@@ -335,6 +349,7 @@ mod tests {
         ] {
             let e = patch(&mut s, bad.clone()).unwrap_err();
             assert!(e.message.contains(field), "{bad}: {}", e.message);
+            assert_eq!(e.field.as_deref(), Some(field), "{bad}");
         }
     }
 }

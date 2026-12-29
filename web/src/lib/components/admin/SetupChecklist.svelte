@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** What is still missing before the site can sell (HOSTED §12.5). */
+	/** What is still missing before the site can sell (PRODUCTION §12.5). */
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import Circle from '@lucide/svelte/icons/circle';
@@ -8,7 +8,12 @@
 	import { setupChecklist, type AdminTab, type SiteGroup } from '#lib/admin/checklist.ts';
 	import { site } from '#lib/site.svelte.ts';
 
-	let { onopen }: { onopen: (tab: AdminTab, group?: SiteGroup) => void } = $props();
+	type Props = {
+		/** From `/admin/stats`; null while it loads. */
+		publicUrl: boolean | null;
+		onopen: (tab: AdminTab, group?: SiteGroup) => void;
+	};
+	let { publicUrl, onopen }: Props = $props();
 
 	let settings = $state<SiteSettings | null>(null);
 	let loadError = $state<string | null>(null);
@@ -25,7 +30,7 @@
 	});
 
 	const items = $derived(
-		settings ? setupChecklist({ site: site.info, settings, location: window.location }) : []
+		settings && publicUrl !== null ? setupChecklist({ site: site.info, settings, publicUrl }) : []
 	);
 	const done = $derived(items.filter((i) => i.done).length);
 </script>
@@ -33,13 +38,13 @@
 <Card>
 	<div class="flex items-baseline justify-between gap-3">
 		<h2 class="text-md font-semibold">Setup</h2>
-		{#if settings}
+		{#if items.length}
 			<span class="text-sm text-muted tabular">{done} of {items.length} done</span>
 		{/if}
 	</div>
 	{#if loadError}
 		<ErrorState compact title="Couldn’t check the setup" message={loadError} onRetry={load} />
-	{:else if !settings}
+	{:else if !items.length}
 		<div class="mt-4 flex flex-col gap-4" aria-busy="true" aria-label="Checking the setup">
 			{#each [0, 1, 2, 3, 4] as i (i)}<Skeleton class="h-4 w-64" />{/each}
 		</div>

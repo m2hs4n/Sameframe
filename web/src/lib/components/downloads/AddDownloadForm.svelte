@@ -62,7 +62,7 @@
 	let submitted = $state(false);
 	let busy = $state(false);
 	let submitError = $state<string | null>(null);
-	/** The error is a plan limit (HOSTED §5): explained calmly, with the way to the plans. */
+	/** The error is a plan limit (PRODUCTION §5): explained calmly, with the way to the plans. */
 	let planLimit = $state(false);
 	let pickerOpen = $state(false);
 	let urlEl = $state<HTMLInputElement | null>(null);

@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** The slim line above a demo room (HOSTED §12.4). */
+	/** The slim line above a demo room (PRODUCTION §12.4). */
 	import { account } from '#lib/account.svelte.ts';
 	import { PLANS_HREF } from '#lib/plan-required.ts';
 	import { session } from '#lib/session.svelte.ts';

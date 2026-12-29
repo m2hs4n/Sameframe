@@ -1,4 +1,4 @@
-//! Hosted edition, part 2b (HOSTED.md §3.3, §10): public room links and guests, both
+//! Production edition, part 2b (PRODUCTION.md §3.3, §10): public room links and guests, both
 //! modes — the deny-by-default guest session, seats, permissions, removal and cleanup.
 
 mod common;
@@ -24,8 +24,8 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-async fn hosted() -> TestApp {
-    common::spawn_with_env(&[("SAMEFRAME_MODE", "hosted")]).await
+async fn production() -> TestApp {
+    common::spawn_with_env(&[("SAMEFRAME_MODE", "production")]).await
 }
 
 /// A private server whose site setting allows public links.
@@ -254,8 +254,8 @@ async fn the_link_follows_the_site_setting_in_private_mode() {
 }
 
 #[tokio::test]
-async fn the_link_follows_the_plan_in_hosted_mode() {
-    let app = hosted().await;
+async fn the_link_follows_the_plan_in_production_mode() {
+    let app = production().await;
     let admin = app.admin().await;
     let without = plan(&admin, "Basic", json!({})).await;
     let with = plan(&admin, "Party", json!({ "publicLinks": true })).await;
@@ -449,7 +449,7 @@ async fn guest_joins_are_rate_limited() {
 
 #[tokio::test]
 async fn guests_take_seats() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let p = plan(
         &admin,
@@ -649,8 +649,8 @@ async fn every_route_refuses_a_guest_unless_allowlisted() {
         );
     }
 
-    // Hosted mode mounts every route.
-    let app = hosted().await;
+    // Production mode mounts every route.
+    let app = production().await;
     let admin = app.admin().await;
     let room = admin.create_room("Night").await;
     let other = admin.create_room("Other").await;
@@ -711,7 +711,7 @@ async fn every_route_refuses_a_guest_unless_allowlisted() {
 
 #[tokio::test]
 async fn a_guest_watches_what_the_room_plays_and_nothing_else() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let p = plan(&admin, "Party", json!({ "publicLinks": true })).await;
     let (alice, a_id) = signup(&app, "alice").await;

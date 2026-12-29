@@ -1,4 +1,4 @@
-/** Sign-up form rules (HOSTED §3.1, §10.2). */
+/** Sign-up form rules (PRODUCTION §3.1, §10.2). */
 import { ApiError } from './api/client';
 
 /** A plausible address; the server has the last word. */

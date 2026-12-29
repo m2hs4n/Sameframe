@@ -4,7 +4,7 @@
 	import { providerLabel } from '#lib/billing/orders.ts';
 	import { Badge, Time, type BadgeTone } from '#lib/ui';
 
-	/** Past orders as a compact list (HOSTED §12.3). */
+	/** Past orders as a compact list (PRODUCTION §12.3). */
 	let { orders }: { orders: Order[] } = $props();
 
 	const TONE: Record<Order['status'], BadgeTone> = {

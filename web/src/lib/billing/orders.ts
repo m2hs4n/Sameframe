@@ -1,6 +1,6 @@
 /**
  * After a card payment the buyer returns to `/billing?paid={orderId}` before the payment has
- * necessarily arrived: only the provider's webhook marks the order paid (HOSTED §7.4). The page
+ * necessarily arrived: only the provider's webhook marks the order paid (PRODUCTION §7.4). The page
  * polls the order for up to a minute.
  */
 import type { Order, OrderProvider } from '../api/types';
@@ -66,7 +66,7 @@ export async function pollOrder(opts: PollOptions): Promise<PollOutcome> {
 	}
 }
 
-/** The newest pending order, if any (a user has at most one; HOSTED §7.2). */
+/** The newest pending order, if any (a user has at most one; PRODUCTION §7.2). */
 export function pendingOrder(orders: Order[]): Order | null {
 	return orders.find((o) => o.status === 'pending') ?? null;
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** The library's storage line (HOSTED §12.3): a bar, or why nothing can be added. */
+	/** The library's storage line (PRODUCTION §12.3): a bar, or why nothing can be added. */
 	import HardDrive from '@lucide/svelte/icons/hard-drive';
 	import { Button } from '#lib/ui';
 	import { formatBytes } from '#lib/format.ts';

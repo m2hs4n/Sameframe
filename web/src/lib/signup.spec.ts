@@ -29,8 +29,9 @@ describe('sign-up', () => {
 });
 
 describe('navigation', () => {
-	const labels = (can: boolean, hosted: boolean) => navItems(() => can, hosted).map((i) => i.label);
-	it('shows Plans in hosted mode only', () => {
+	const labels = (can: boolean, production: boolean) =>
+		navItems(() => can, production).map((i) => i.label);
+	it('shows Plans in production mode only', () => {
 		expect(labels(false, true)).toEqual(['Rooms', 'Library', 'Plans']);
 		expect(labels(false, false)).toEqual(['Rooms', 'Library']);
 		expect(labels(true, true)).toEqual(['Rooms', 'Library', 'Downloads', 'Plans', 'Admin']);

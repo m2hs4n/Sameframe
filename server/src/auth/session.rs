@@ -35,7 +35,7 @@ pub fn token_from_headers(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// A guest session lasts this long, whatever `SAMEFRAME_SESSION_DAYS` says, and does not
-/// slide (HOSTED §3.3).
+/// slide (PRODUCTION §3.3).
 pub const GUEST_LIFETIME_MS: i64 = DAY_MS;
 
 pub fn lifetime_ms(state: &AppState) -> i64 {

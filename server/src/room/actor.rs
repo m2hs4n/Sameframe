@@ -32,7 +32,7 @@ const MAILBOX: usize = 1024;
 const FLUSH_INTERVAL_MS: i64 = 5_000;
 /// An empty room's actor unloads after this long.
 const IDLE_UNLOAD_MS: i64 = 60_000;
-/// How long a seat granted to a WebSocket upgrade is held for its `Join` (HOSTED §5.2).
+/// How long a seat granted to a WebSocket upgrade is held for its `Join` (PRODUCTION §5.2).
 const SEAT_HOLD_MS: i64 = 10_000;
 
 static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
@@ -113,11 +113,11 @@ pub enum ActorMsg {
         user: UserBrief,
         session: [u8; 32],
         out: Outbox,
-        /// Calls are available: the owner's plan as of this join (HOSTED §5.3).
+        /// Calls are available: the owner's plan as of this join (PRODUCTION §5.3).
         calls: bool,
         reply: oneshot::Sender<bool>,
     },
-    /// A WebSocket upgrade asks for a seat (HOSTED §5.2): `true` when `user_id` is already
+    /// A WebSocket upgrade asks for a seat (PRODUCTION §5.2): `true` when `user_id` is already
     /// here, is the owner, or a seat is free (then it is held for [`SEAT_HOLD_MS`] until the
     /// `Join` arrives). Admins never ask.
     Admit {
@@ -623,7 +623,7 @@ impl Actor {
         }
     }
 
-    /// Hosted mode: whether `target` may own one more room (HOSTED §5.3), off the actor.
+    /// Production mode: whether `target` may own one more room (PRODUCTION §5.3), off the actor.
     fn spawn_check_transfer(&self, conn: ConnId, id: Option<Number>, target: String) {
         let me = self.me.clone();
         let db = self.registry.db().clone();
@@ -663,11 +663,11 @@ impl Actor {
         let me = self.me.clone();
         let db = self.registry.db().clone();
         let http = self.registry.http().clone();
-        // Only your own files can be added to a room (HOSTED §5.4).
-        let hosted = self.registry.mode().is_hosted();
+        // Only your own files can be added to a room (PRODUCTION §5.4).
+        let production = self.registry.mode().is_production();
         let admin = self.state.is_admin(&user.id);
         self.registry.tasks().spawn(async move {
-            let scope = match (hosted, admin) {
+            let scope = match (production, admin) {
                 (false, _) => Scope::ALL,
                 (true, true) => Scope::own_and_shared(&user.id),
                 (true, false) => Scope::own(&user.id),

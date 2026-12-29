@@ -1,4 +1,4 @@
-//! Stripe Checkout (HOSTED §7.4): creating a Checkout Session and verifying webhook
+//! Stripe Checkout (PRODUCTION §7.4): creating a Checkout Session and verifying webhook
 //! signatures. Written from Stripe's public documentation:
 //! - <https://docs.stripe.com/api/checkout/sessions/create>
 //! - <https://docs.stripe.com/webhooks#verify-manually>

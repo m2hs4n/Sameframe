@@ -141,7 +141,7 @@ fn attachment(name: &str) -> HeaderValue {
 }
 
 /// Who may read a library file's bytes (`stream`, `thumb`, `download`, subtitle tracks),
-/// both modes (HOSTED §5.4):
+/// both modes (PRODUCTION §5.4):
 ///
 /// a. its owner and admins;
 /// b. in private mode, any account that is not a guest;
@@ -161,7 +161,7 @@ pub(super) fn may_read(
     if user.is_admin() || owner == Some(user.id.as_str()) {
         return true;
     }
-    if !state.config.mode.is_hosted() && !user.is_guest() {
+    if !state.config.mode.is_production() && !user.is_guest() {
         return true;
     }
     !attachment && state.rooms.plays_file_for(&user.id, file_id)

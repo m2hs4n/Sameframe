@@ -1,5 +1,5 @@
-//! Hosted-only admin endpoints (HOSTED §10.4): plans, orders, vouchers and plan grants.
-//! The router is mounted only in hosted mode, so all of this answers `404` in private mode.
+//! Production-only admin endpoints (PRODUCTION §10.4): plans, orders, vouchers and plan grants.
+//! The router is mounted only in production mode, so all of this answers `404` in private mode.
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -64,16 +64,16 @@ fn plain_line(s: &str) -> bool {
     !s.chars().any(char::is_control)
 }
 
-/// Checks every field of a plan (HOSTED §4.1); errors name the field.
+/// Checks every field of a plan (PRODUCTION §4.1); errors carry the field.
 pub fn validate_plan(mut f: PlanFields) -> ApiResult<PlanFields> {
-    let bad = |m: &str| Err(ApiError::bad_request(m.to_owned()));
+    let bad = |field: &'static str, what: &str| Err(ApiError::invalid(field, what));
     f.name = f.name.trim().to_owned();
     if !(1..=40).contains(&f.name.chars().count()) || !plain_line(&f.name) {
-        return bad("name: 1–40 characters on one line.");
+        return bad("name", "1–40 characters on one line.");
     }
     f.description = f.description.trim().to_owned();
     if f.description.chars().count() > 200 || !plain_line(&f.description) {
-        return bad("description: at most 200 characters on one line.");
+        return bad("description", "at most 200 characters on one line.");
     }
     f.perks = f.perks.iter().map(|p| p.trim().to_owned()).collect();
     if f.perks.len() > 8
@@ -81,29 +81,32 @@ pub fn validate_plan(mut f: PlanFields) -> ApiResult<PlanFields> {
             .iter()
             .any(|p| !(1..=80).contains(&p.chars().count()) || !plain_line(p))
     {
-        return bad("perks: at most 8 lines of 1–80 characters.");
+        return bad("perks", "at most 8 lines of 1–80 characters.");
     }
     if f.price_minor < 0 {
-        return bad("priceMinor: a whole number ≥ 0 in the currency's smallest unit.");
+        return bad(
+            "priceMinor",
+            "a whole number ≥ 0 in the currency's smallest unit.",
+        );
     }
     f.currency = f.currency.trim().to_ascii_uppercase();
     if f.currency.len() != 3 || !f.currency.bytes().all(|b| b.is_ascii_uppercase()) {
-        return bad("currency: a three-letter ISO 4217 code such as USD.");
+        return bad("currency", "a three-letter ISO 4217 code such as USD.");
     }
     if !(f.period_days == 0 || (1..=3650).contains(&f.period_days)) {
-        return bad("periodDays: 0 (never expires) or 1–3650.");
+        return bad("periodDays", "0 (never expires) or 1–3650.");
     }
     if !(0..=PLAN_STORAGE_MB_MAX).contains(&f.storage_mb) {
-        return bad("storageMb: 0–10000000.");
+        return bad("storageMb", "0–10000000.");
     }
     if !(1..=500).contains(&f.max_viewers) {
-        return bad("maxViewers: 1–500.");
+        return bad("maxViewers", "1–500.");
     }
     if !(1..=100).contains(&f.max_rooms) {
-        return bad("maxRooms: 1–100.");
+        return bad("maxRooms", "1–100.");
     }
     if !(-1_000_000..=1_000_000).contains(&f.sort) {
-        return bad("sort: −1000000–1000000.");
+        return bad("sort", "−1000000–1000000.");
     }
     Ok(f)
 }
@@ -150,7 +153,7 @@ async fn create_plan(
     _: AdminUser,
     Body(req): Body<PlanInput>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let missing = |f: &str| ApiError::bad_request(format!("{f}: required."));
+    let missing = |f: &'static str| ApiError::invalid(f, "required.");
     let base = PlanFields {
         name: req.name.clone().ok_or_else(|| missing("name"))?,
         description: String::new(),
@@ -267,9 +270,10 @@ fn validate_note(note: Option<String>) -> ApiResult<Option<String>> {
     let Some(n) = note else { return Ok(None) };
     let n = n.trim().to_owned();
     if n.chars().count() > NOTE_MAX {
-        return Err(ApiError::bad_request(format!(
-            "note: at most {NOTE_MAX} characters."
-        )));
+        return Err(ApiError::invalid(
+            "note",
+            format!("at most {NOTE_MAX} characters."),
+        ));
     }
     Ok((!n.is_empty()).then_some(n))
 }
@@ -337,23 +341,24 @@ async fn create_vouchers(
         .ok_or_else(|| ApiError::not_found("No such plan."))?;
     let count = req.count.unwrap_or(1);
     if !(1..=500).contains(&count) {
-        return Err(ApiError::bad_request("count: 1–500."));
+        return Err(ApiError::invalid("count", "1–500."));
     }
     let max_uses = req.max_uses.unwrap_or(1);
     if !(1..=100_000).contains(&max_uses) {
-        return Err(ApiError::bad_request("maxUses: 1–100000."));
+        return Err(ApiError::invalid("maxUses", "1–100000."));
     }
     if let Some(p) = req.period_days
         && !(p == 0 || (1..=3650).contains(&p))
     {
-        return Err(ApiError::bad_request(
-            "periodDays: 0 (never expires) or 1–3650.",
+        return Err(ApiError::invalid(
+            "periodDays",
+            "0 (never expires) or 1–3650.",
         ));
     }
     if let Some(d) = req.expires_in_days
         && !(1..=3650).contains(&d)
     {
-        return Err(ApiError::bad_request("expiresInDays: 1–3650."));
+        return Err(ApiError::invalid("expiresInDays", "1–3650."));
     }
     let note = validate_note(req.note)?;
     let now = util::now_ms();
@@ -440,7 +445,7 @@ async fn grant(
                 None => (plan.period_days > 0).then(|| now + plan.period_days * DAY_MS),
             };
             if expires_at.is_some_and(|e| e < 0) {
-                return Err(ApiError::bad_request("expiresAt: epoch milliseconds."));
+                return Err(ApiError::invalid("expiresAt", "epoch milliseconds."));
             }
             // The order records the period granted, in whole days (0 = never expires).
             let period_days = expires_at.map_or(0, |e| ((e - now).max(0) + DAY_MS - 1) / DAY_MS);

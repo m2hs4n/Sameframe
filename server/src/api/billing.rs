@@ -1,4 +1,4 @@
-//! `/account` (both modes) and `/billing/*` (hosted only) — HOSTED §7, §10.3.
+//! `/account` (both modes) and `/billing/*` (production only) — PRODUCTION §7, §10.3.
 
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::header::SET_COOKIE;
@@ -32,7 +32,7 @@ pub fn router() -> Router<AppState> {
     )
 }
 
-pub fn hosted_router() -> Router<AppState> {
+pub fn production_router() -> Router<AppState> {
     Router::new()
         .route("/billing/orders", get(list_orders).post(create_order))
         .route("/billing/orders/{id}", get(get_order).patch(set_reference))
@@ -53,7 +53,7 @@ pub struct Account {
     pub subscription: Option<Subscription>,
     pub limits: Option<Limits>,
     pub usage: Usage,
-    /// The operator's manual-payment text (HOSTED §7.2); `""` when manual payments are off
+    /// The operator's manual-payment text (PRODUCTION §7.2); `""` when manual payments are off
     /// or in private mode.
     pub payment_instructions: String,
 }
@@ -70,7 +70,7 @@ pub async fn account_of(state: &AppState, user: &UserRow, ent: &Entitlement) -> 
         entitlements::storage_used(&state.db, &state.downloads, &user.id),
         entitlements::rooms_owned(&state.db, &user.id)
     )?;
-    let payment_instructions = if state.config.mode.is_hosted() {
+    let payment_instructions = if state.config.mode.is_production() {
         let site = crate::site::load(&state.db).await?;
         if site.manual_payments {
             site.payment_instructions
@@ -113,7 +113,7 @@ struct DeleteAccount {
     password: String,
 }
 
-/// `POST /account/delete` (HOSTED §3.1, §10.3): the password confirms it; the last admin
+/// `POST /account/delete` (PRODUCTION §3.1, §10.3): the password confirms it; the last admin
 /// cannot leave.
 async fn delete_account(
     State(state): State<AppState>,
@@ -208,7 +208,7 @@ async fn create_order(
     ))
 }
 
-/// The provider of a paid plan's order (HOSTED §7, §10.3): the one asked for if it is
+/// The provider of a paid plan's order (PRODUCTION §7, §10.3): the one asked for if it is
 /// available; otherwise Stripe when it is configured, else manual payment when it is on.
 fn choose_provider(
     state: &AppState,
@@ -422,7 +422,7 @@ async fn redeem(
 
 // ------------------------------------------------------------------- Stripe webhook
 
-/// `POST /billing/stripe/webhook` (HOSTED §7.4): no session, no `Origin`; the
+/// `POST /billing/stripe/webhook` (PRODUCTION §7.4): no session, no `Origin`; the
 /// `Stripe-Signature` header authenticates the raw body. The only thing that marks a
 /// Stripe order paid.
 ///

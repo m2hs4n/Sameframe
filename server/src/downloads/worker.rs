@@ -31,16 +31,16 @@ const IDLE_RECHECK: Duration = Duration::from_secs(60);
 /// How often a running download checks that the disk keeps its free-space floor.
 const DISK_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
-/// A download that grows past what is left of its creator's storage (HOSTED §5.1).
+/// A download that grows past what is left of its creator's storage (PRODUCTION §5.1).
 pub const NO_ROOM: &str = "This download does not fit in your storage.";
 
 const MIB: u64 = 1024 * 1024;
 
-/// Bytes `user` may still store, in hosted mode; `None` = no limit (private mode, admins,
+/// Bytes `user` may still store, in production mode; `None` = no limit (private mode, admins,
 /// a job whose creator is gone).
 async fn quota_left(state: &AppState, user: Option<&str>) -> sqlx::Result<Option<u64>> {
     let mode = state.config.mode;
-    let Some(uid) = user.filter(|_| mode.is_hosted()) else {
+    let Some(uid) = user.filter(|_| mode.is_production()) else {
         return Ok(None);
     };
     let Some((_, ent)) = entitlements::of_user_id(&state.db, mode, uid).await? else {
@@ -109,7 +109,7 @@ impl Downloads {
         self.wake();
     }
 
-    /// Records the bytes a running job has on disk (HOSTED §5.1 counts them as used).
+    /// Records the bytes a running job has on disk (PRODUCTION §5.1 counts them as used).
     fn track(&self, id: &str, user: Option<&str>, bytes: u64) {
         if let Some(job) = self.running.lock().expect("poisoned").get_mut(id) {
             job.user = user.map(str::to_owned);
@@ -460,7 +460,7 @@ async fn job(
 struct Cap {
     /// Handed to yt-dlp: `SAMEFRAME_MAX_DOWNLOAD_MB`, or less when the storage left is less.
     bytes: u64,
-    /// What was left of the creator's storage when the job started (hosted mode).
+    /// What was left of the creator's storage when the job started (production mode).
     quota: Option<u64>,
 }
 

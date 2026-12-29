@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** "Set plan…" on a user (HOSTED §7.5): grants a plan as given, or ends it now. */
+	/** "Set plan…" on a user (PRODUCTION §7.5): grants a plan as given, or ends it now. */
 	import { admin, errorMessage, type AdminUser, type Plan } from '#lib/api';
 	import { Button, Field, Input, Modal, Segmented, Select, Skeleton, toast } from '#lib/ui';
 	import {

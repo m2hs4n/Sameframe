@@ -1,4 +1,4 @@
-/** Voucher codes in the admin's Codes tab (HOSTED §7.3, §12.5). Pure. */
+/** Voucher codes in the admin's Codes tab (PRODUCTION §7.3, §12.5). Pure. */
 import type { CreateVouchersBody, Voucher } from '../api/types';
 import { formatDuration } from '../billing/price';
 import { checkWhole, parseWhole } from './fields';

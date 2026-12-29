@@ -58,7 +58,7 @@
 	const seats = $derived(seatText(users.length, store.capacity));
 	const seatsLabel = $derived(`People in this room: ${seatLabel(users.length, store.capacity)}`);
 
-	/* ---- public link (HOSTED §12.4) ---- */
+	/* ---- public link (PRODUCTION §12.4) ---- */
 
 	let inviteOpen = $state(false);
 	let inviteSheet = $state(false);
@@ -68,7 +68,7 @@
 	// Private mode: `/site` may not say whether links are allowed; an admin can look it up.
 	let adminGuestLinks = $state<boolean | null>(null);
 	$effect(() => {
-		if (site.hosted || !session.isAdmin || site.info.guestLinks !== undefined) return;
+		if (site.production || !session.isAdmin || site.info.guestLinks !== undefined) return;
 		admin
 			.getSiteSettings()
 			.then((s) => (adminGuestLinks = s.guestLinks))
@@ -141,7 +141,7 @@
 		{ separator: true },
 		...(guest
 			? [
-					...(site.hosted && site.info.signupOpen
+					...(site.production && site.info.signupOpen
 						? [
 								{
 									label: 'Create an account',

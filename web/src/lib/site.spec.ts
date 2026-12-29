@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './api/client';
 import type { SiteInfo } from './api/types';
-import { DEFAULT_SITE, fetchSiteInfo, GITHUB_URL, normalizeSite } from './site.svelte';
+import { DEFAULT_SITE, fetchSiteInfo, GITHUB_URL, normalizeSite, productName } from './site.svelte';
 
-const hosted: SiteInfo = {
-	mode: 'hosted',
+const production: SiteInfo = {
+	mode: 'production',
+	edition: 'production',
 	version: '0.2.0',
 	passwordMinLength: 8,
 	siteName: 'Cinema Club',
@@ -23,8 +24,8 @@ const hosted: SiteInfo = {
 };
 
 describe('normalizeSite', () => {
-	it('keeps a complete hosted answer', () => {
-		expect(normalizeSite(hosted)).toEqual(hosted);
+	it('keeps a complete production answer', () => {
+		expect(normalizeSite(production)).toEqual(production);
 	});
 	it('fills what is missing with private-mode defaults', () => {
 		const s = normalizeSite({ mode: 'private', siteName: 'Home' });
@@ -39,7 +40,7 @@ describe('normalizeSite', () => {
 	});
 	it('never offers sign-up, demo, payments or plans in private mode', () => {
 		const s = normalizeSite({
-			...hosted,
+			...production,
 			mode: 'private',
 			plans: [{ id: 'x' }]
 		});
@@ -47,6 +48,12 @@ describe('normalizeSite', () => {
 		expect(s.demo).toBe(false);
 		expect(s.payments).toEqual({ manual: false, stripe: false });
 		expect(s.plans).toEqual([]);
+	});
+	it('reads a server that names no edition as self-hosted', () => {
+		expect(normalizeSite({ mode: 'private' }).edition).toBe('self-hosted');
+		expect(normalizeSite({ mode: 'private', edition: 'production' }).edition).toBe('production');
+		expect(productName('self-hosted')).toBe('Sameframe');
+		expect(productName('production')).toBe('Sameframe Production');
 	});
 	it('rejects junk: unknown mode, blank name, bad minimum', () => {
 		const s = normalizeSite({ mode: 'evil', siteName: '   ', passwordMinLength: -3 });
@@ -60,11 +67,11 @@ describe('normalizeSite', () => {
 describe('fetchSiteInfo', () => {
 	it('uses /site when it answers', async () => {
 		const r = await fetchSiteInfo({
-			site: () => Promise.resolve(hosted),
+			site: () => Promise.resolve(production),
 			meta: () => Promise.reject(new Error('not called'))
 		});
 		expect(r.fallback).toBe(false);
-		expect(r.info.mode).toBe('hosted');
+		expect(r.info.mode).toBe('production');
 	});
 	it('falls back to private mode with the /meta password minimum (older server)', async () => {
 		const r = await fetchSiteInfo({

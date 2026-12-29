@@ -140,7 +140,7 @@
 				location.assign(res.checkoutUrl);
 				return;
 			}
-			// Creating an order cancels an earlier pending one (HOSTED §7.2).
+			// Creating an order cancels an earlier pending one (PRODUCTION §7.2).
 			if (orders) {
 				orders = orders.map((o) =>
 					o.status === 'pending' && o.id !== res.order.id ? { ...o, status: 'cancelled' } : o

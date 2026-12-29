@@ -236,7 +236,7 @@
 			</Button>
 		</div>
 	</Card>
-	{#if site.hosted}
+	{#if site.production}
 		<DeleteAccountCard />
 	{/if}
 </div>

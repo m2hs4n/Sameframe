@@ -1,4 +1,4 @@
-//! `subscriptions` (HOSTED §4.2): at most one per user, with a copy of the plan's limits.
+//! `subscriptions` (PRODUCTION §4.2): at most one per user, with a copy of the plan's limits.
 
 use std::collections::HashMap;
 
@@ -20,7 +20,7 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// What applies without an active plan in hosted mode: nothing.
+    /// What applies without an active plan in production mode: nothing.
     pub const NONE: Limits = Limits {
         storage_bytes: 0,
         max_viewers: 0,

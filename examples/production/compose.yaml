@@ -1,4 +1,4 @@
-# Sameframe in hosted mode behind Caddy: open sign-up, plans you define, automatic HTTPS.
+# Sameframe in production mode behind Caddy: open sign-up, plans you define, automatic HTTPS.
 #
 #   1. Point a DNS record (e.g. watch.example.com) at this host; open ports 80 and 443.
 #   2. cp .env.example .env   and set SAMEFRAME_DOMAIN (and Stripe keys if you use Stripe).
@@ -7,15 +7,15 @@
 #
 # Full guide: README.md in this directory.
 
-name: sameframe-hosted
+name: sameframe-production-caddy
 
 services:
   sameframe:
     build: ../..
-    # image: ghcr.io/OWNER/sameframe:latest
+    # image: ghcr.io/OWNER/sameframe-production:latest
     restart: unless-stopped
     environment:
-      SAMEFRAME_MODE: hosted
+      SAMEFRAME_MODE: production
       SAMEFRAME_PUBLIC_URL: https://${SAMEFRAME_DOMAIN:-watch.example.com}
       SAMEFRAME_TRUST_PROXY: "true"
       SAMEFRAME_STRIPE_SECRET_KEY: ${SAMEFRAME_STRIPE_SECRET_KEY:-}

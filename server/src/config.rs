@@ -13,26 +13,31 @@ pub const CALL_MAX_RANGE: (u64, u64) = (2, 16);
 /// `SAMEFRAME_PASSWORD_MIN_LENGTH` bounds (characters). The maximum password length is fixed.
 pub const PASSWORD_MIN_RANGE: (u64, u64) = (1, 64);
 
-/// `SAMEFRAME_MODE` (HOSTED §2): read once at start.
+/// The edition this build is: a constant of the branch, not a setting (`GET /meta`, `GET /site`).
+pub const EDITION: &str = "production";
+/// The edition's name in logs.
+pub const PRODUCT_NAME: &str = "Sameframe Production";
+
+/// `SAMEFRAME_MODE` (PRODUCTION §2): read once at start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
-    /// Invite-only server (the default).
-    #[default]
+    /// Invite-only server.
     Private,
-    /// Open sign-up, plans, quotas (HOSTED.md).
-    Hosted,
+    /// Open sign-up, plans, quotas (PRODUCTION.md); the default.
+    #[default]
+    Production,
 }
 
 impl Mode {
     pub fn as_str(self) -> &'static str {
         match self {
             Mode::Private => "private",
-            Mode::Hosted => "hosted",
+            Mode::Production => "production",
         }
     }
 
-    pub fn is_hosted(self) -> bool {
-        self == Mode::Hosted
+    pub fn is_production(self) -> bool {
+        self == Mode::Production
     }
 }
 
@@ -42,12 +47,12 @@ impl serde::Serialize for Mode {
     }
 }
 
-/// Password minimum in hosted mode when `SAMEFRAME_PASSWORD_MIN_LENGTH` is unset.
-pub const HOSTED_PASSWORD_MIN: usize = 8;
+/// Password minimum in production mode when `SAMEFRAME_PASSWORD_MIN_LENGTH` is unset.
+pub const PRODUCTION_PASSWORD_MIN: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// `SAMEFRAME_MODE`: `private` (default) or `hosted`.
+    /// `SAMEFRAME_MODE`: `production` (default) or `private`.
     pub mode: Mode,
     pub bind: SocketAddr,
     pub data_dir: PathBuf,
@@ -57,7 +62,7 @@ pub struct Config {
     pub admin_username: String,
     pub admin_password: Option<String>,
     /// `SAMEFRAME_PASSWORD_MIN_LENGTH`: shortest password accepted, in characters (1–64,
-    /// default 1: any non-empty password).
+    /// default 8 in production mode, 1 in private mode: any non-empty password).
     pub password_min_length: usize,
     pub session_days: i64,
     pub max_upload_mb: u64,
@@ -79,7 +84,7 @@ pub struct Config {
     pub call_max: usize,
     /// `SAMEFRAME_ICE_SERVERS`, `SAMEFRAME_TURN_URLS`, `SAMEFRAME_TURN_SECRET`.
     pub ice: IceConfig,
-    /// `SAMEFRAME_STRIPE_SECRET_KEY` and `SAMEFRAME_STRIPE_WEBHOOK_SECRET` (HOSTED §7.4);
+    /// `SAMEFRAME_STRIPE_SECRET_KEY` and `SAMEFRAME_STRIPE_WEBHOOK_SECRET` (PRODUCTION §7.4);
     /// Stripe Checkout is available only when both are set.
     pub stripe_secret_key: Option<String>,
     pub stripe_webhook_secret: Option<String>,
@@ -118,10 +123,11 @@ impl Config {
             .map(|m| m.to_ascii_lowercase())
             .as_deref()
         {
-            None | Some("private") => Mode::Private,
-            Some("hosted") => Mode::Hosted,
+            None => Mode::default(),
+            Some("production") => Mode::Production,
+            Some("private") => Mode::Private,
             Some(_) => bail!(
-                "SAMEFRAME_MODE must be private or hosted, got {:?}",
+                "SAMEFRAME_MODE must be production or private, got {:?}",
                 var("SAMEFRAME_MODE").unwrap_or_default()
             ),
         };
@@ -135,7 +141,7 @@ impl Config {
         };
         let (pw_lo, pw_hi) = PASSWORD_MIN_RANGE;
         let password_min_length = match var("SAMEFRAME_PASSWORD_MIN_LENGTH") {
-            None if mode.is_hosted() => HOSTED_PASSWORD_MIN as u64,
+            None if mode.is_production() => PRODUCTION_PASSWORD_MIN as u64,
             None => pw_lo,
             Some(v) => match v.parse::<u64>() {
                 Ok(n) if (pw_lo..=pw_hi).contains(&n) => n,
@@ -201,7 +207,7 @@ impl Config {
         self.stripe_secret_key.is_some() && self.stripe_webhook_secret.is_some()
     }
 
-    /// Stripe Checkout is active (HOSTED §7.4): both Stripe variables and
+    /// Stripe Checkout is active (PRODUCTION §7.4): both Stripe variables and
     /// `SAMEFRAME_PUBLIC_URL` are set (Checkout needs absolute return addresses).
     pub fn stripe_enabled(&self) -> bool {
         self.stripe_configured() && self.public_origin.is_some()
@@ -337,7 +343,9 @@ mod tests {
 
     #[test]
     fn password_min_length() {
-        assert_eq!(cfg(&[]).unwrap().password_min_length, 1);
+        assert_eq!(cfg(&[]).unwrap().password_min_length, 8);
+        let c = cfg(&[("SAMEFRAME_MODE", "private")]).unwrap();
+        assert_eq!(c.password_min_length, 1);
         let c = cfg(&[("SAMEFRAME_PASSWORD_MIN_LENGTH", " 10 ")]).unwrap();
         assert_eq!(c.password_min_length, 10);
         assert_eq!(
@@ -358,23 +366,25 @@ mod tests {
     #[test]
     fn mode() {
         let c = cfg(&[]).unwrap();
-        assert_eq!(c.mode, Mode::Private);
+        assert_eq!(c.mode, Mode::Production);
         assert!(!c.stripe_enabled());
         assert_eq!(
-            cfg(&[("SAMEFRAME_MODE", " Hosted ")]).unwrap().mode,
-            Mode::Hosted
+            cfg(&[("SAMEFRAME_MODE", " Production ")]).unwrap().mode,
+            Mode::Production
         );
         assert_eq!(
             cfg(&[("SAMEFRAME_MODE", "private")]).unwrap().mode,
             Mode::Private
         );
-        let e = cfg(&[("SAMEFRAME_MODE", "public")]).unwrap_err();
-        assert!(format!("{e:#}").contains("SAMEFRAME_MODE"), "{e:#}");
-        // Hosted mode raises the default password minimum; an explicit value still wins.
-        let c = cfg(&[("SAMEFRAME_MODE", "hosted")]).unwrap();
+        for bad in ["public", "saas"] {
+            let e = cfg(&[("SAMEFRAME_MODE", bad)]).unwrap_err();
+            assert!(format!("{e:#}").contains("SAMEFRAME_MODE"), "{bad}: {e:#}");
+        }
+        // Production mode raises the default password minimum; an explicit value still wins.
+        let c = cfg(&[("SAMEFRAME_MODE", "production")]).unwrap();
         assert_eq!(c.password_min_length, 8);
         let c = cfg(&[
-            ("SAMEFRAME_MODE", "hosted"),
+            ("SAMEFRAME_MODE", "production"),
             ("SAMEFRAME_PASSWORD_MIN_LENGTH", "3"),
         ])
         .unwrap();

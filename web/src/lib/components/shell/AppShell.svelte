@@ -9,7 +9,7 @@
 
 	let { children }: { children: Snippet } = $props();
 
-	const items = $derived(navItems((cap) => session.can(cap), site.hosted));
+	const items = $derived(navItems((cap) => session.can(cap), site.production));
 	const path = $derived(page.url.pathname);
 </script>
 

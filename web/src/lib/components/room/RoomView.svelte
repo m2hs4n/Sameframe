@@ -55,7 +55,8 @@
 		if (import.meta.env.DEV || (window as unknown as { __sameframeE2E?: boolean }).__sameframeE2E)
 			(window as unknown as { __sameframeRoom?: RoomStore }).__sameframeRoom = store;
 		void store.enter();
-		if (site.hosted && session.user && !session.user.guest) void account.ensure(session.user.id);
+		if (site.production && session.user && !session.user.guest)
+			void account.ensure(session.user.id);
 		return () => store.destroy();
 	});
 

@@ -1,5 +1,5 @@
 //! `/downloads` (PROTOCOL §2.8). Everything needs `canDownload`; non-admins see and
-//! manage only their own jobs, and in hosted mode admins too (HOSTED §5.4). Hosted mode
+//! manage only their own jobs, and in production mode admins too (PRODUCTION §5.4). Production mode
 //! also limits the storage a job may fill and the unfinished jobs per user (§5.1).
 
 use std::time::Duration;
@@ -26,8 +26,8 @@ use crate::util;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_QUALITY: &str = "1080";
-/// Unfinished jobs one user may have in hosted mode (HOSTED §5.1).
-pub const MAX_UNFINISHED_HOSTED: i64 = 2;
+/// Unfinished jobs one user may have in production mode (PRODUCTION §5.1).
+pub const MAX_UNFINISHED_PRODUCTION: i64 = 2;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -60,20 +60,20 @@ fn require_ytdlp(state: &AppState) -> ApiResult<()> {
 
 /// Whose jobs the caller sees: `None` = everyone's (admins in private mode).
 fn creator_filter<'a>(state: &AppState, auth: &'a AuthUser) -> Option<&'a str> {
-    let all = auth.user.is_admin() && !state.config.mode.is_hosted();
+    let all = auth.user.is_admin() && !state.config.mode.is_production();
     (!all).then_some(auth.user.id.as_str())
 }
 
-/// The unfinished-job limit for the caller's new or retried jobs (hosted mode; admins are
+/// The unfinished-job limit for the caller's new or retried jobs (production mode; admins are
 /// never limited).
 fn unfinished_limit(state: &AppState, auth: &AuthUser) -> Option<i64> {
-    (state.config.mode.is_hosted() && !auth.entitlement.is_unlimited())
-        .then_some(MAX_UNFINISHED_HOSTED)
+    (state.config.mode.is_production() && !auth.entitlement.is_unlimited())
+        .then_some(MAX_UNFINISHED_PRODUCTION)
 }
 
 fn too_many_jobs() -> ApiError {
     ApiError::conflict(format!(
-        "You can have at most {MAX_UNFINISHED_HOSTED} unfinished downloads. \
+        "You can have at most {MAX_UNFINISHED_PRODUCTION} unfinished downloads. \
          Wait for one to finish or cancel it."
     ))
 }
@@ -178,7 +178,7 @@ async fn create(
         ));
     }
     super::library::target_folder(&state, &auth, req.folder_id.as_deref()).await?;
-    // The plan's storage must have room left (HOSTED §5.1); the worker caps the job at it.
+    // The plan's storage must have room left (PRODUCTION §5.1); the worker caps the job at it.
     if let Some(limit) = auth.entitlement.storage_limit() {
         let used = entitlements::storage_used(&state.db, &state.downloads, &auth.user.id).await?;
         if used >= limit {

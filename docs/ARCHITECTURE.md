@@ -8,12 +8,12 @@ Sameframe server) at their own best quality; the server only synchronises *playb
 This document is the source of truth for structure and behaviour. The wire contract
 (REST + WebSocket) lives in [PROTOCOL.md](PROTOCOL.md); the UI spec in [DESIGN.md](DESIGN.md).
 
-The server has a second mode, `SAMEFRAME_MODE=hosted`, that adds open sign-up, plans,
+The server has two modes. The default, `SAMEFRAME_MODE=production`, adds open sign-up, plans,
 orders, quotas, private libraries and a landing page, and both modes have guests who join
-through a public room link. All of that is specified in [HOSTED.md](HOSTED.md), which wins
-over this document where they differ. Statements below such as "there is no
-self-registration" or "one library shared by all accounts" describe the default, private
-mode.
+through a public room link. All of that is specified in [PRODUCTION.md](PRODUCTION.md), which
+wins over this document where they differ. Statements below such as "there is no
+self-registration" or "one library shared by all accounts" describe private mode
+(`SAMEFRAME_MODE=private`).
 
 ---
 
@@ -523,7 +523,7 @@ the Docker image's values; the bare binary defaults to `./data` and `./public`.
 | `SAMEFRAME_PUBLIC_URL` | *(unset)* | e.g. `https://watch.example.com`; enables `Secure` cookies and strict origin checks |
 | `SAMEFRAME_ADMIN_USERNAME` | `admin` | first-run admin |
 | `SAMEFRAME_ADMIN_PASSWORD` | *(generated)* | first-run admin password |
-| `SAMEFRAME_PASSWORD_MIN_LENGTH` | `1` | shortest password accepted (1–64); raise it on public installs |
+| `SAMEFRAME_PASSWORD_MIN_LENGTH` | `8` (private mode: `1`) | shortest password accepted (1–64) |
 | `SAMEFRAME_SESSION_DAYS` | `30` | session lifetime |
 | `SAMEFRAME_MAX_UPLOAD_MB` | `20480` | per-file upload cap |
 | `SAMEFRAME_MAX_DOWNLOAD_MB` | `20480` | per-download cap |
@@ -535,8 +535,8 @@ the Docker image's values; the bare binary defaults to `./data` and `./public`.
 | `SAMEFRAME_MIN_FREE_MB` | 1 GiB or 1 % of the disk | free space always kept in reserve |
 | `SAMEFRAME_ALLOW_PRIVATE_DOWNLOADS` | `false` | allow downloads from private addresses |
 | `SAMEFRAME_TRUST_PROXY` | `false` | read client IP from `X-Forwarded-For` |
-| `SAMEFRAME_MODE` | `private` | `private` or `hosted` ([HOSTED.md](HOSTED.md)) |
-| `SAMEFRAME_STRIPE_SECRET_KEY` / `SAMEFRAME_STRIPE_WEBHOOK_SECRET` | *(unset)* | hosted mode: Stripe Checkout |
+| `SAMEFRAME_MODE` | `production` | `production` or `private` ([PRODUCTION.md](PRODUCTION.md)) |
+| `SAMEFRAME_STRIPE_SECRET_KEY` / `SAMEFRAME_STRIPE_WEBHOOK_SECRET` | *(unset)* | production mode: Stripe Checkout |
 | `SAMEFRAME_LOG` | `info` | log level |
 
 ---

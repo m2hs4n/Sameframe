@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * The landing page's hero picture (HOSTED §12.1): a laptop and a phone showing the same frame,
+	 * The landing page's hero picture (PRODUCTION §12.1): a laptop and a phone showing the same frame,
 	 * one shared progress position and an "In sync" pill, on a soft accent glow. Drawn with
 	 * HTML/SVG and the theme tokens, so it is sharp at any size and follows the theme. The
 	 * progress creeps forward slowly — not at all when the visitor prefers reduced motion.

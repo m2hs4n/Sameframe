@@ -699,7 +699,7 @@ async fn password_paths(app: &common::TestApp, password: &str, tag: &str) -> Vec
 
 #[tokio::test]
 async fn password_minimum_is_configurable() {
-    // Default: any non-empty password, even "1234" or "a".
+    // Default in private mode: any non-empty password, even "1234" or "a".
     let app = common::spawn().await;
     let (s, v) = app.client().get("/api/meta").await;
     assert_eq!(s, StatusCode::OK);
@@ -755,6 +755,8 @@ async fn admin_bootstrap_password_follows_the_minimum() {
             "SAMEFRAME_STATIC_DIR" => Some(format!("{data}/web")),
             "SAMEFRAME_ADMIN_PASSWORD" => Some(pw.clone()),
             "SAMEFRAME_PASSWORD_MIN_LENGTH" => min.clone(),
+            // The default minimum below is private mode's.
+            "SAMEFRAME_MODE" => Some("private".into()),
             _ => None,
         })
         .unwrap()

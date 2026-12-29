@@ -6,7 +6,7 @@
 	import PasswordInput from '#lib/components/PasswordInput.svelte';
 
 	/**
-	 * The account's e-mail address (HOSTED §10.1, §12.3). A new address needs the current
+	 * The account's e-mail address (PRODUCTION §10.1, §12.3). A new address needs the current
 	 * password; a taken one is a 409.
 	 */
 	const user = $derived(session.user!);

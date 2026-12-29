@@ -310,6 +310,7 @@ async function main() {
 	await mkdir(OUT, { recursive: true });
 	const data = await mkdtemp(path.join(TMP, 'sameframe-data-'));
 	start(BIN, [], {
+		SAMEFRAME_MODE: 'private',
 		SAMEFRAME_BIND: '127.0.0.1:18082',
 		SAMEFRAME_DATA_DIR: data,
 		SAMEFRAME_ADMIN_PASSWORD: 'changeme123'

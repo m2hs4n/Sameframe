@@ -20,7 +20,7 @@ pub enum Audience {
     Everyone,
     /// The given user (if any) and every admin.
     UserAndAdmins(Option<String>),
-    /// The given user only; without one (a shared item), the admins (HOSTED §5.4).
+    /// The given user only; without one (a shared item), the admins (PRODUCTION §5.4).
     Owner(Option<String>),
 }
 
@@ -47,7 +47,7 @@ impl Event {
 #[derive(Clone)]
 pub struct EventBus {
     tx: broadcast::Sender<Arc<Event>>,
-    /// Hosted mode: libraries and downloads are private (HOSTED §5.4).
+    /// Production mode: libraries and downloads are private (PRODUCTION §5.4).
     private_libraries: bool,
 }
 

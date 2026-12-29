@@ -112,12 +112,12 @@ class Session {
 			/* signed out locally regardless */
 		}
 		this.set(null);
-		// Hosted: back to the landing page; private: to sign in, as before.
-		await goto(site.hosted ? '/' : '/login', { replace: true });
+		// Production: back to the landing page; private: to sign in, as before.
+		await goto(site.production ? '/' : '/login', { replace: true });
 	}
 
 	/**
-	 * A guest session cannot sign in or sign up (the server answers 403, HOSTED §3.3): end it
+	 * A guest session cannot sign in or sign up (the server answers 403, PRODUCTION §3.3): end it
 	 * quietly first, which also deletes the guest.
 	 */
 	async endGuest(): Promise<void> {

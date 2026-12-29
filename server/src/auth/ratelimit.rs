@@ -177,7 +177,7 @@ impl LoginLimiter {
 }
 
 /// A plain sliding-window counter per key: at most `max` hits per `window_ms`. Used for
-/// sign-ups (per IP) and voucher redemption (per user) (HOSTED §3.1, §7.3).
+/// sign-ups (per IP) and voucher redemption (per user) (PRODUCTION §3.1, §7.3).
 pub struct WindowLimiter {
     max: usize,
     window_ms: i64,

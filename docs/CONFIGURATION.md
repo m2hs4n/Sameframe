@@ -27,7 +27,7 @@ Read by the `sameframe-server` binary (`server/src/config.rs`).
 | `SAMEFRAME_TRUST_PROXY` | `false` | `false` | Trust `X-Forwarded-For` (client IP for login rate limiting) and `X-Forwarded-Host` (origin check). Enable only behind a reverse proxy that sets them. |
 | `SAMEFRAME_ADMIN_USERNAME` | `admin` | `admin` | Username of the first admin, created when **no admin exists**. 3–32 chars `[a-zA-Z0-9_.-]`. |
 | `SAMEFRAME_ADMIN_PASSWORD` | *(generated)* | *(generated)* | Password for that first admin (length per `SAMEFRAME_PASSWORD_MIN_LENGTH`, at most 200 chars). If unset, a random 20-character password is generated and printed **once** in the log. Ignored once an admin exists. |
-| `SAMEFRAME_PASSWORD_MIN_LENGTH` | `1` | `1` | Shortest password accepted anywhere a password is set (1–64). The default accepts any non-empty password; raise it (for example to `10`) when the server is reachable from the internet. |
+| `SAMEFRAME_PASSWORD_MIN_LENGTH` | `8` | `8` | Shortest password accepted anywhere a password is set (1–64). In private mode the default is `1`, which accepts any non-empty password; raise it there (for example to `10`) when the server is reachable from the internet. |
 | `SAMEFRAME_SESSION_DAYS` | `30` | `30` | Session lifetime in days (sliding; clamped to 1–3650). |
 | `SAMEFRAME_MAX_UPLOAD_MB` | `20480` | `20480` | Maximum size of one uploaded file, MiB. Uploads are also refused when the disk lacks the space. |
 | `SAMEFRAME_MAX_DOWNLOAD_MB` | `20480` | `20480` | Maximum size of one server-side download, MiB (passed to yt-dlp as `--max-filesize`). |
@@ -39,9 +39,9 @@ Read by the `sameframe-server` binary (`server/src/config.rs`).
 | `SAMEFRAME_ICE_SERVERS` | Google public STUN | same | JSON array of WebRTC ICE servers handed to call participants; `[]` for none. See [calls](#voice-and-video-calls). |
 | `SAMEFRAME_TURN_URLS` | *(unset)* | *(unset)* | Comma-separated `turn:` / `turns:` URLs of a TURN relay that accepts short-lived credentials (coturn `use-auth-secret`). Needs `SAMEFRAME_TURN_SECRET`. |
 | `SAMEFRAME_TURN_SECRET` | *(unset)* | *(unset)* | The relay's shared secret (coturn `static-auth-secret`). Needs `SAMEFRAME_TURN_URLS`. Used exactly as written (not trimmed). |
-| `SAMEFRAME_MODE` | `private` | `private` | `private`: invite-only, as described in most of these documents. `hosted`: open sign-up, plans, orders, quotas and a landing page — see [hosted mode](#hosted-mode). Any other value stops the server. |
-| `SAMEFRAME_STRIPE_SECRET_KEY` | *(unset)* | *(unset)* | Hosted mode: Stripe secret key (`sk_…`). Card payments are offered when this, the next variable and `SAMEFRAME_PUBLIC_URL` are all set. |
-| `SAMEFRAME_STRIPE_WEBHOOK_SECRET` | *(unset)* | *(unset)* | Hosted mode: signing secret (`whsec_…`) of the Stripe webhook endpoint `{public URL}/api/billing/stripe/webhook`. |
+| `SAMEFRAME_MODE` | `production` | `production` | `production`: open sign-up, plans, orders, quotas and a landing page — see [production mode](#production-mode). `private`: invite-only, as described in most of these documents. Any other value stops the server. |
+| `SAMEFRAME_STRIPE_SECRET_KEY` | *(unset)* | *(unset)* | Production mode: Stripe secret key (`sk_…`). Card payments are offered when this, the next variable and `SAMEFRAME_PUBLIC_URL` are all set. |
+| `SAMEFRAME_STRIPE_WEBHOOK_SECRET` | *(unset)* | *(unset)* | Production mode: signing secret (`whsec_…`) of the Stripe webhook endpoint `{public URL}/api/billing/stripe/webhook`. |
 | `SAMEFRAME_LOG` | `info` | `info` | Log filter: `error`, `warn`, `info`, `debug`, `trace`, or a [tracing filter](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html) such as `info,sameframe_server=debug`. |
 | `SAMEFRAME_FFMPEG_BIN` | `ffmpeg` | `ffmpeg` | ffmpeg executable: a name looked up on `PATH` or a path. |
 | `SAMEFRAME_FFPROBE_BIN` | `ffprobe` | `ffprobe` | ffprobe executable. |
@@ -70,11 +70,11 @@ SAMEFRAME_PUBLIC_URL=https://watch.example.com   # behind an HTTPS reverse proxy
 SAMEFRAME_PUBLIC_URL=http://192.168.1.20:8080      # fixed LAN address, plain http
 ```
 
-### Hosted mode
+### Production mode
 
-`SAMEFRAME_MODE=hosted` is the only switch. Everything else about the shop — plans,
+`SAMEFRAME_MODE=production` is the default; nothing has to be set for it. Everything else about the shop — plans,
 payment instructions, the demo, texts, terms — is set in the admin UI and stored in the
-database. What changes with the variable:
+database. What differs from private mode:
 
 - Sign-up is open (it can be closed again under Admin → Site), and accounts have an
   e-mail address.
@@ -84,11 +84,11 @@ database. What changes with the variable:
   missing.
 - `SAMEFRAME_MAX_UPLOAD_MB` and `SAMEFRAME_MAX_DOWNLOAD_MB` stay per-file caps; a
   subscriber's storage is limited by their plan on top of that.
-- A database from private mode can be switched to hosted mode: accounts and rooms stay,
+- A database from private mode can be switched to production mode: accounts and rooms stay,
   the shared library becomes visible to admins only, and existing users need a plan (grant
   one under Admin → Users). Switching back is possible too; private mode ignores plans.
 
-The walkthrough is [examples/hosted](../examples/hosted/README.md).
+The walkthrough is [examples/production](../examples/production/README.md).
 
 ### Voice and video calls
 

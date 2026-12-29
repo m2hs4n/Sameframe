@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** Plans (HOSTED §12.5): what is for sale. */
+	/** Plans (PRODUCTION §12.5): what is for sale. */
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import Eye from '@lucide/svelte/icons/eye';
 	import Pencil from '@lucide/svelte/icons/pencil';

@@ -47,20 +47,20 @@
 	const userId = $derived(session.user?.id);
 	const isAdmin = $derived(session.isAdmin);
 
-	// Hosted (HOSTED §12.3): the plan decides; the account says how many rooms are used.
-	const hosted = $derived(site.hosted);
+	// Production (PRODUCTION §12.3): the plan decides; the account says how many rooms are used.
+	const production = $derived(site.production);
 	$effect(() => {
-		if (hosted && userId && !isAdmin) void account.ensure(userId);
+		if (production && userId && !isAdmin) void account.ensure(userId);
 	});
-	const limits = $derived(hosted && !isAdmin ? (account.data?.limits ?? null) : null);
+	const limits = $derived(production && !isAdmin ? (account.data?.limits ?? null) : null);
 	const roomsUsed = $derived(account.data?.usage.rooms ?? 0);
-	/** Shown in hosted mode without an active plan (once the account is known). */
-	const noPlan = $derived(hosted && !isAdmin && !!account.data && !account.hasPlan);
+	/** Shown in production mode without an active plan (once the account is known). */
+	const noPlan = $derived(production && !isAdmin && !!account.data && !account.hasPlan);
 	const atLimit = $derived(!!limits && limits.maxRooms > 0 && roomsUsed >= limits.maxRooms);
 	const canCreate = $derived(session.can('createRooms') && !atLimit);
-	/** Hosted: the button stays and says why it can't be used (DESIGN §1.4). */
+	/** Production: the button stays and says why it can't be used (DESIGN §1.4). */
 	const createReason = $derived(
-		!hosted || isAdmin || canCreate
+		!production || isAdmin || canCreate
 			? null
 			: atLimit
 				? `Your plan allows ${limits!.maxRooms} ${limits!.maxRooms === 1 ? 'room' : 'rooms'}. Delete one, or choose a bigger plan.`
@@ -105,7 +105,7 @@
 		await roomsApi.deleteRoom(target.id);
 		removeRoom(target.id);
 		toast.success(`Deleted “${target.name}”`);
-		if (hosted) void account.refresh();
+		if (production) void account.refresh();
 	}
 </script>
 
@@ -193,7 +193,7 @@
 	{/if}
 </div>
 
-<NewRoomModal bind:open={newOpen} oncreated={hosted ? onCreated : undefined} />
+<NewRoomModal bind:open={newOpen} oncreated={production ? onCreated : undefined} />
 <RenameRoomModal bind:open={renameOpen} room={target} onrenamed={patchRoom} />
 <ConfirmDialog
 	bind:open={deleteOpen}

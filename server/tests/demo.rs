@@ -1,4 +1,4 @@
-//! Hosted edition, part 2b (HOSTED.md §5.3, §6): demo rooms, and the corrections to the
+//! Production edition, part 2b (PRODUCTION.md §5.3, §6): demo rooms, and the corrections to the
 //! earlier parts — ownership transfer, the atomic room count, password-check limits and
 //! the room list's thumbnails.
 
@@ -24,8 +24,8 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-async fn hosted() -> TestApp {
-    common::spawn_with_env(&[("SAMEFRAME_MODE", "hosted")]).await
+async fn production() -> TestApp {
+    common::spawn_with_env(&[("SAMEFRAME_MODE", "production")]).await
 }
 
 async fn signup(app: &TestApp, username: &str) -> (Client, String) {
@@ -131,7 +131,7 @@ fn find<'a>(seen: &'a [Value], t: &str) -> Option<&'a Value> {
 
 #[tokio::test]
 async fn no_demo_no_demo_room() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let (sam, _) = signup(&app, "sam").await;
     let (s, _) = sam.post("/api/demo", json!({})).await;
@@ -149,7 +149,7 @@ async fn no_demo_no_demo_room() {
 
 #[tokio::test]
 async fn a_demo_room_with_a_link() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     set_demo(
         &admin,
@@ -287,7 +287,7 @@ async fn a_demo_room_with_a_link() {
 
 #[tokio::test]
 async fn a_demo_room_with_a_library_file() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let admin_id = admin.get("/api/auth/me").await.1["user"]["id"]
         .as_str()
@@ -328,7 +328,7 @@ async fn a_demo_room_with_a_library_file() {
 
 #[tokio::test]
 async fn ownership_goes_only_to_a_plan_with_room_for_it() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let solo = plan(&admin, "Solo", json!({ "maxRooms": 1 })).await;
     let trio = plan(&admin, "Trio", json!({})).await;
@@ -363,7 +363,7 @@ async fn ownership_goes_only_to_a_plan_with_room_for_it() {
 
 #[tokio::test]
 async fn the_room_count_is_checked_with_the_insert() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let solo = plan(&admin, "Solo", json!({ "maxRooms": 2 })).await;
     let (alice, a_id) = signup(&app, "alice").await;
@@ -454,7 +454,7 @@ async fn wrong_passwords_are_rate_limited() {
 
 #[tokio::test]
 async fn room_list_thumbnails_follow_the_byte_rule() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let p = plan(&admin, "Plus", json!({})).await;
     let (alice, a_id) = signup(&app, "alice").await;

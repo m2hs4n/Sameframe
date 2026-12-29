@@ -3,10 +3,17 @@
 	import { formatBytes } from '#lib/format.ts';
 	import { formatMoney } from '#lib/billing/price.ts';
 	import { Card, ErrorState, Skeleton } from '#lib/ui';
+	import { productName, site } from '#lib/site.svelte.ts';
 	import type { Snippet } from 'svelte';
 
-	/** `top`: hosted mode puts the setup checklist above. */
-	let { top, hosted = false }: { top?: Snippet; hosted?: boolean } = $props();
+	type Props = {
+		/** Production mode puts the setup checklist above; it gets the stats once they are here. */
+		top?: Snippet<[AdminStats | null]>;
+		production?: boolean;
+		/** The stats arrived (the page reads the pending orders from them). */
+		onstats?: (stats: AdminStats) => void;
+	};
+	let { top, production = false, onstats }: Props = $props();
 
 	let stats = $state<AdminStats | null>(null);
 	let loadError = $state<string | null>(null);
@@ -14,7 +21,9 @@
 	async function load() {
 		loadError = null;
 		try {
-			stats = await admin.stats();
+			const s = await admin.stats();
+			stats = s;
+			onstats?.(s);
 		} catch (e) {
 			loadError = errorMessage(e);
 		}
@@ -41,7 +50,7 @@
 	});
 </script>
 
-{#if top}<div class="mb-4">{@render top()}</div>{/if}
+{#if top && !loadError}<div class="mb-4">{@render top(stats)}</div>{/if}
 {#if loadError}
 	<ErrorState title="Couldn’t load server status" message={loadError} onRetry={load} />
 {:else if !stats}
@@ -59,7 +68,7 @@
 	</div>
 {:else}
 	<div class="grid gap-4 lg:grid-cols-3">
-		{#if hosted}
+		{#if production}
 			<div class="grid grid-cols-3 gap-3 sm:gap-4 lg:col-span-3">
 				{#each [['Subscribers', stats.subscribers], ['Pending orders', stats.pendingOrders], ['Guests', stats.guests]] as [label, n] (label)}
 					{@render figure(String(label), Number(n ?? 0))}
@@ -141,7 +150,7 @@
 		<Card>
 			<h2 class="text-md font-semibold">Versions</h2>
 			<dl class="mt-3 flex flex-col divide-y divide-line text-sm">
-				{#each [['Sameframe', stats.version], ['ffmpeg', stats.ffmpegVersion], ['yt-dlp', stats.ytdlpVersion]] as [name, v] (name)}
+				{#each [[productName(site.info.edition), stats.version], ['ffmpeg', stats.ffmpegVersion], ['yt-dlp', stats.ytdlpVersion]] as [name, v] (name)}
 					<div class="flex items-center justify-between gap-3 py-2">
 						<dt class="text-muted">{name}</dt>
 						<dd class="truncate font-mono text-text">{v || 'not found'}</dd>

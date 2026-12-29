@@ -1,4 +1,4 @@
-//! `GET/POST /guest/{token}`: the public room link (HOSTED §3.3, §10.2), both modes.
+//! `GET/POST /guest/{token}`: the public room link (PRODUCTION §3.3, §10.2), both modes.
 
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::header::USER_AGENT;

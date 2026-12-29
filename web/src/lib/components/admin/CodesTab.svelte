@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** Voucher codes (HOSTED §7.3, §12.5). */
+	/** Voucher codes (PRODUCTION §7.3, §12.5). */
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
 	import Plus from '@lucide/svelte/icons/plus';

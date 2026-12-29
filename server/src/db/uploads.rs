@@ -49,7 +49,7 @@ pub struct NewUpload<'a> {
 
 /// Inserts an upload unless `user_id` already has `max_open` of them, or (with a `quota`)
 /// their library files, open uploads, `extra_used` bytes and this one would exceed it
-/// (HOSTED §5.1). Atomic: SQLite serialises writes. Returns whether it was inserted.
+/// (PRODUCTION §5.1). Atomic: SQLite serialises writes. Returns whether it was inserted.
 pub async fn insert(
     db: &SqlitePool,
     u: &NewUpload<'_>,

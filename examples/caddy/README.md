@@ -22,7 +22,7 @@ What the setup does:
 - Sameframe publishes no port of its own, so the proxy headers cannot be spoofed.
 
 The compose file builds the image from this repository (`build: ../..`). To use a
-published image, replace `build:` with `image: ghcr.io/OWNER/sameframe:latest`.
+published image, replace `build:` with `image: ghcr.io/OWNER/sameframe-production:latest`.
 
 An existing Caddy installation only needs the site block from [`Caddyfile`](Caddyfile)
 with `reverse_proxy 127.0.0.1:8080` (publish Sameframe's port on localhost only:

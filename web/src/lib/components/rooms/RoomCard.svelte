@@ -104,7 +104,7 @@
 				<Menu
 					label="Room options for {room.name}"
 					items={[
-						// A demo room's name is fixed (HOSTED §6).
+						// A demo room's name is fixed (PRODUCTION §6).
 						...(room.demo
 							? []
 							: [{ label: 'Rename', icon: Pencil, onSelect: () => onRename?.(room) }]),

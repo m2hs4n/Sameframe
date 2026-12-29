@@ -15,7 +15,7 @@ const GROUPS: Record<SiteGroup, Key[]> = {
 	guests: ['guestLinks']
 };
 
-/** The groups each mode shows (HOSTED §8: private mode uses two settings only). */
+/** The groups each mode shows (PRODUCTION §8: private mode uses two settings only). */
 export function siteGroups(mode: SiteMode): SiteGroup[] {
 	return mode === 'private'
 		? ['identity', 'guests']

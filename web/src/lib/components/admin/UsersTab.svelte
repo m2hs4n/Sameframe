@@ -49,7 +49,7 @@
 	});
 
 	const meId = $derived(session.user?.id);
-	const hosted = $derived(site.hosted);
+	const production = $derived(site.production);
 	const filtered = $derived.by(() => {
 		if (!users) return [];
 		const q = query.trim().toLowerCase();
@@ -58,7 +58,7 @@
 					(u) =>
 						u.username.toLowerCase().includes(q) ||
 						u.displayName.toLowerCase().includes(q) ||
-						(hosted && !!u.email?.toLowerCase().includes(q))
+						(production && !!u.email?.toLowerCase().includes(q))
 				)
 			: users;
 		// Admins first, then by name; disabled accounts last.
@@ -137,7 +137,7 @@
 					formOpen = true;
 				}
 			},
-			...(hosted && u.role !== 'admin'
+			...(production && u.role !== 'admin'
 				? [
 						{
 							label: 'Set plan…',
@@ -238,7 +238,7 @@
 		<div class="hidden overflow-hidden rounded-card border border-line bg-surface lg:block">
 			<table class="w-full table-fixed text-left">
 				<colgroup>
-					{#if hosted}
+					{#if production}
 						<col class="w-[28%]" /><col class="w-[25%]" /><col class="w-[18%]" /><col
 							class="w-[11%]"
 						/>
@@ -252,7 +252,7 @@
 				<thead class="border-b border-line text-sm text-muted">
 					<tr>
 						<th scope="col" class="px-4 py-2.5 font-medium">Person</th>
-						{#if hosted}
+						{#if production}
 							<th scope="col" class="px-2 py-2.5 font-medium">E-mail</th>
 							<th scope="col" class="px-2 py-2.5 font-medium">Plan</th>
 							<th scope="col" class="px-2 py-2.5 font-medium">Storage</th>
@@ -276,7 +276,7 @@
 							<td class="px-4 py-3">
 								{@render person(u)}
 							</td>
-							{#if hosted}
+							{#if production}
 								<td class="truncate px-2 py-3 text-sm" title={u.email}>{u.email ?? '–'}</td>
 								<td class="px-2 py-3">{@render plan(u)}</td>
 								<td class="px-2 py-3 text-sm whitespace-nowrap tabular">
@@ -319,7 +319,7 @@
 						<Menu items={menuFor(u)} label="Actions for {u.displayName}" />
 					</div>
 					<div class="border-t border-line px-4 py-2">
-						{#if hosted}
+						{#if production}
 							<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 py-2 text-sm">
 								<dt class="text-muted">E-mail</dt>
 								<dd class="truncate">{u.email ?? '–'}</dd>
@@ -392,12 +392,12 @@
 	onsaved={(u) =>
 		(users = editing ? users!.map((x) => (x.id === u.id ? u : x)) : [...(users ?? []), u])}
 />
-{#if hosted}<SetPlanModal bind:open={planOpen} user={target} onsaved={replace} />{/if}
+{#if production}<SetPlanModal bind:open={planOpen} user={target} onsaved={replace} />{/if}
 <ResetPasswordModal bind:open={resetOpen} user={target} />
 <ConfirmDialog
 	bind:open={deleteOpen}
 	title="Delete {target?.displayName ?? ''} (@{target?.username ?? ''})?"
-	message={hosted
+	message={production
 		? 'Their rooms, files and folders are deleted with the account. This can’t be undone.'
 		: 'Their rooms are deleted; files they uploaded stay in the library. This can’t be undone.'}
 	confirmLabel="Delete account"

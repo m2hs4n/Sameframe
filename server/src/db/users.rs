@@ -22,7 +22,7 @@ pub struct UserRow {
     pub created_at: i64,
     pub last_seen_at: Option<i64>,
     pub email: Option<String>,
-    /// Set for guests (HOSTED §3.3): the room they belong to.
+    /// Set for guests (PRODUCTION §3.3): the room they belong to.
     pub guest_room_id: Option<String>,
 }
 
@@ -67,7 +67,7 @@ impl UserRow {
         self.guest_room_id.is_some()
     }
 
-    /// Capabilities from the stored flags (admins have all). In hosted mode the flags of
+    /// Capabilities from the stored flags (admins have all). In production mode the flags of
     /// role `user` are derived instead: use `entitlements::Entitlement::caps`.
     pub fn caps(&self) -> Caps {
         let a = self.is_admin();
@@ -100,7 +100,7 @@ impl UserRow {
         }
     }
 
-    /// The user's own wire shape: as `to_api`, plus `guestRoomId` (HOSTED §10.1).
+    /// The user's own wire shape: as `to_api`, plus `guestRoomId` (PRODUCTION §10.1).
     pub fn to_own_api(&self, caps: Caps) -> User {
         User {
             guest_room_id: self.guest_room_id.clone(),
@@ -336,7 +336,7 @@ pub async fn delete(db: &SqlitePool, id: &str) -> sqlx::Result<bool> {
 /// A password hash that no password verifies against (it is not a PHC string).
 pub const NO_PASSWORD: &str = "!guest";
 
-/// Inserts a guest of `room_id` (HOSTED §3.3): generated username, no usable password,
+/// Inserts a guest of `room_id` (PRODUCTION §3.3): generated username, no usable password,
 /// role `user`, no capabilities.
 pub async fn insert_guest(
     db: impl SqliteExecutor<'_>,

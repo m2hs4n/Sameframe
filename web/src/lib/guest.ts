@@ -1,5 +1,5 @@
 /**
- * What `/g/{token}` shows (HOSTED §3.3, §12.2). Pure: the page gathers the facts, this decides.
+ * What `/g/{token}` shows (PRODUCTION §3.3, §12.2). Pure: the page gathers the facts, this decides.
  */
 import { ApiError } from './api/client';
 import type { GuestLookup, User } from './api/types';

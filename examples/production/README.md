@@ -1,9 +1,9 @@
-# Sameframe as a product (hosted mode)
+# Sameframe as a product (production mode)
 
-`SAMEFRAME_MODE=hosted` turns Sameframe into a site you can put online and sell access to:
+In production mode, the default, Sameframe is a site you can put online and sell access to:
 anyone can create an account, try a demo room, and buy one of **your** plans. This example
-runs it behind Caddy with automatic HTTPS. The private (invite-only) mode is the default
-everywhere else in this repository; nothing here is needed for it.
+runs it behind Caddy with automatic HTTPS. The private (invite-only) mode is a setting,
+`SAMEFRAME_MODE=private`; nothing here is needed for it.
 
 ```sh
 # from this directory
@@ -102,7 +102,7 @@ and you either refund it in Stripe or grant the plan under Admin → Users → S
   are refused, but the check cannot see every redirect. Keep the Sameframe container on a
   network of its own, as this compose file does, and include *Downloads* only in plans you
   are comfortable with.
-- **Passwords.** Hosted mode requires 8 characters by default
+- **Passwords.** Production mode requires 8 characters by default
   (`SAMEFRAME_PASSWORD_MIN_LENGTH`). There is no "forgot password" e-mail yet: a user who
   is locked out writes to you, and you set a new password under Admin → Users.
 - **Abuse.** Sign-up is limited to 5 accounts per address per hour, and you can close
@@ -113,4 +113,4 @@ and you either refund it in Stripe or grant the plan under Admin → Users → S
   server would add a service to run without adding capacity. SQLite carries thousands of
   accounts for this workload and backs up as one file.
 
-The full specification of this mode is [docs/HOSTED.md](../../docs/HOSTED.md).
+The full specification of this mode is [docs/PRODUCTION.md](../../docs/PRODUCTION.md).

@@ -43,7 +43,7 @@
 			<Button variant="primary" icon={RotateCw} onclick={() => location.reload()}>Try again</Button>
 		{/if}
 		{#if session.user?.guest}
-			<!-- A guest has one room and nothing else (HOSTED §3.3). -->
+			<!-- A guest has one room and nothing else (PRODUCTION §3.3). -->
 			{#if session.user.guestRoomId}
 				<Button href="/room/{encodeURIComponent(session.user.guestRoomId)}" icon={ArrowLeft}>
 					Back to your room

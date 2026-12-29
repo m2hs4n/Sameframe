@@ -1,5 +1,5 @@
 /**
- * `402 plan_required` (HOSTED §5.3): what the account's plan does not allow. Shown the same way
+ * `402 plan_required` (PRODUCTION §5.3): what the account's plan does not allow. Shown the same way
  * everywhere — a calm notice with a way to the plans — instead of a red error toast.
  * A private-mode server never answers 402, so none of this ever shows there.
  */

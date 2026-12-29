@@ -112,10 +112,10 @@
 		goneActions(known ? reason : 'kick', {
 			guest,
 			owner,
-			canSignUp: site.hosted && site.info.signupOpen
+			canSignUp: site.production && site.info.signupOpen
 		})
 	);
-	// Being removed deletes a guest: only the link leads back (HOSTED §3.3).
+	// Being removed deletes a guest: only the link leads back (PRODUCTION §3.3).
 	const description = $derived(
 		guest && (reason === 'kick' || reason === 'signed_out' || !known)
 			? 'To come back, open the link you were given again.'

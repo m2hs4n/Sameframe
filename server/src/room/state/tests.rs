@@ -2735,7 +2735,7 @@ fn a_demo_room_is_locked() {
         call_max: CALL_MAX,
         new_peer_id: peer_id,
         policy: RoomPolicy {
-            hosted: true,
+            production: true,
             calls: false,
             demo: true,
         },

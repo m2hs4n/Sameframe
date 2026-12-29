@@ -1,5 +1,5 @@
 /**
- * What a pricing card says and offers (HOSTED §12.1, §12.3). Pure, so the landing page, the
+ * What a pricing card says and offers (PRODUCTION §12.1, §12.3). Pure, so the landing page, the
  * billing page and the admin preview agree.
  */
 import type { Account, Limits, Plan, SiteInfo, Subscription } from '../api/types';

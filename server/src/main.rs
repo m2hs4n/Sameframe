@@ -1,7 +1,7 @@
 use std::io::{IsTerminal, Write};
 
 use anyhow::Context;
-use sameframe_server::config::Config;
+use sameframe_server::config::{Config, PRODUCT_NAME};
 use tracing_subscriber::EnvFilter;
 
 #[global_allocator]
@@ -85,10 +85,10 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let bind = config.bind;
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), mode = config.mode.as_str(), data_dir = %config.data_dir.display(), "starting Sameframe");
-    if config.mode.is_hosted() && config.public_origin.is_none() {
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), mode = config.mode.as_str(), data_dir = %config.data_dir.display(), "starting {PRODUCT_NAME}");
+    if config.mode.is_production() && config.public_origin.is_none() {
         tracing::warn!(
-            "SAMEFRAME_MODE=hosted without SAMEFRAME_PUBLIC_URL: links in the UI and payment \
+            "SAMEFRAME_PUBLIC_URL is not set: links in the UI and payment \
              return URLs cannot be built; set it to the address people use"
         );
     }

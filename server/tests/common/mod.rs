@@ -41,6 +41,9 @@ impl Drop for TestApp {
     }
 }
 
+/// A server in **private** mode: what most tests are about. This build's own default is
+/// production mode, so the harness always sets the mode; tests of production mode pass
+/// `SAMEFRAME_MODE` themselves.
 pub async fn spawn() -> TestApp {
     spawn_full(&[], &[]).await
 }
@@ -50,7 +53,7 @@ pub async fn spawn_with_web(files: &[(&str, &[u8])]) -> TestApp {
     spawn_full(files, &[]).await
 }
 
-/// Like [`spawn`], with extra `SAMEFRAME_*` settings.
+/// Like [`spawn`], with extra `SAMEFRAME_*` settings (`SAMEFRAME_MODE` among them).
 pub async fn spawn_with_env(env: &[(&str, &str)]) -> TestApp {
     spawn_full(&[], env).await
 }
@@ -85,7 +88,8 @@ async fn spawn_inner(
         _ => env
             .iter()
             .find(|(name, _)| *name == k)
-            .map(|(_, v)| (*v).to_owned()),
+            .map(|(_, v)| (*v).to_owned())
+            .or_else(|| (k == "SAMEFRAME_MODE").then(|| "private".to_owned())),
     })
     .unwrap();
     let mut config = config;

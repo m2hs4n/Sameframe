@@ -4,7 +4,7 @@ import { decideGuestEntry, type GuestEntry } from '#lib/guest.ts';
 import { session } from '#lib/session.svelte.ts';
 import type { PageLoad } from './$types';
 
-// A public room link (HOSTED §3.3, §12.2). Accounts go straight to the room; visitors type a
+// A public room link (PRODUCTION §3.3, §12.2). Accounts go straight to the room; visitors type a
 // name; a full room or a dead link say so.
 export const load: PageLoad = async ({ params }) => {
 	const token = params.token;
@@ -15,7 +15,7 @@ export const load: PageLoad = async ({ params }) => {
 			.then((lookup) => ({ lookup, error: null as unknown }))
 			.catch((error: unknown) => ({ lookup: null, error }))
 	]);
-	// A guest session knows its own room (HOSTED §10.1 `guestRoomId`).
+	// A guest session knows its own room (PRODUCTION §10.1 `guestRoomId`).
 	const guestOfThisRoom =
 		!!user?.guest && !!looked.lookup && user.guestRoomId === looked.lookup.room.id;
 	const entry: GuestEntry = decideGuestEntry({

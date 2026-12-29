@@ -8,7 +8,7 @@
 	import PasswordInput from '#lib/components/PasswordInput.svelte';
 
 	/**
-	 * "Delete my account" (HOSTED §3.1): behind a confirmation that asks for the password. Rooms,
+	 * "Delete my account" (PRODUCTION §3.1): behind a confirmation that asks for the password. Rooms,
 	 * files and sessions go with the account.
 	 */
 	const user = $derived(session.user!);
@@ -40,7 +40,7 @@
 			open = false;
 			session.set(null);
 			toast.info('Your account was deleted.');
-			await goto(site.hosted ? '/' : '/login', { replace: true });
+			await goto(site.production ? '/' : '/login', { replace: true });
 		} catch (err) {
 			error =
 				isApiError(err) && err.code === 'wrong_password'

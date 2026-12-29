@@ -11,19 +11,19 @@ export type NavItem = {
 	label: string;
 	icon: LucideIcon;
 	requires?: Capability;
-	/** Only in hosted mode (HOSTED §12.3). */
-	hostedOnly?: boolean;
+	/** Only in production mode (PRODUCTION §12.3). */
+	productionOnly?: boolean;
 };
 
 /**
- * App-shell navigation (DESIGN §4, HOSTED §12.3). Items with `requires` appear only with that
- * capability, `hostedOnly` ones only in hosted mode.
+ * App-shell navigation (DESIGN §4, PRODUCTION §12.3). Items with `requires` appear only with that
+ * capability, `productionOnly` ones only in production mode.
  */
 export const NAV_ITEMS: NavItem[] = [
 	{ href: '/', label: 'Rooms', icon: Tv },
 	{ href: '/library', label: 'Library', icon: FolderOpen },
 	{ href: '/downloads', label: 'Downloads', icon: CloudDownload, requires: 'download' },
-	{ href: '/billing', label: 'Plans', icon: CreditCard, hostedOnly: true },
+	{ href: '/billing', label: 'Plans', icon: CreditCard, productionOnly: true },
 	{ href: '/admin', label: 'Admin', icon: Shield, requires: 'admin' }
 ];
 
@@ -32,6 +32,8 @@ export function isActive(href: string, pathname: string): boolean {
 }
 
 /** The items one user sees. */
-export function navItems(can: (cap: Capability) => boolean, hosted: boolean): NavItem[] {
-	return NAV_ITEMS.filter((i) => (!i.requires || can(i.requires)) && (!i.hostedOnly || hosted));
+export function navItems(can: (cap: Capability) => boolean, production: boolean): NavItem[] {
+	return NAV_ITEMS.filter(
+		(i) => (!i.requires || can(i.requires)) && (!i.productionOnly || production)
+	);
 }

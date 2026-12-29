@@ -6,7 +6,7 @@
 	import Wordmark from '#lib/components/shell/Wordmark.svelte';
 
 	/**
-	 * Terms / Privacy (HOSTED §12.2): the operator's plain text with its line breaks, nothing
+	 * Terms / Privacy (PRODUCTION §12.2): the operator's plain text with its line breaks, nothing
 	 * turned into markup, at a readable line length, with a way back.
 	 */
 	type Props = { doc: LegalDoc; text: string };

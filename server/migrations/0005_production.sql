@@ -1,9 +1,9 @@
--- Hosted edition (HOSTED.md §9): e-mail addresses, guests, public room links, demo rooms,
+-- Production edition (PRODUCTION.md §9): e-mail addresses, guests, public room links, demo rooms,
 -- per-user libraries, site settings, plans, subscriptions, orders and vouchers.
 -- Existing rows keep their meaning: folders get `owner_id NULL` (the shared library).
 
 ALTER TABLE users ADD COLUMN email TEXT NULL;
--- A guest (HOSTED §3.3) belongs to one room and goes with it.
+-- A guest (PRODUCTION §3.3) belongs to one room and goes with it.
 ALTER TABLE users ADD COLUMN guest_room_id TEXT NULL REFERENCES rooms (id) ON DELETE CASCADE;
 
 -- E-mail addresses are unique, compared case-insensitively.
@@ -25,7 +25,7 @@ CREATE UNIQUE INDEX folders_sibling_name
     ON folders (ifnull(owner_id, ''), ifnull(parent_id, ''), name COLLATE NOCASE);
 CREATE INDEX files_owner ON files (owner_id);
 
--- Key/value store of JSON documents; one row, key 'site' (HOSTED §8).
+-- Key/value store of JSON documents; one row, key 'site' (PRODUCTION §8).
 CREATE TABLE settings (
     key   TEXT PRIMARY KEY NOT NULL,
     value TEXT NOT NULL
@@ -55,7 +55,7 @@ CREATE TABLE plans (
     created_at   INTEGER NOT NULL
 );
 
--- One per user; a copy of the plan's limits taken when it was paid (HOSTED §4.2).
+-- One per user; a copy of the plan's limits taken when it was paid (PRODUCTION §4.2).
 CREATE TABLE subscriptions (
     user_id       TEXT    PRIMARY KEY NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     plan_id       TEXT    REFERENCES plans (id) ON DELETE SET NULL,

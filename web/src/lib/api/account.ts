@@ -12,7 +12,7 @@ import type {
 	RedeemResult
 } from './types';
 
-/* HOSTED §10.2 and §10.3: account, billing, demo and guest links. */
+/* PRODUCTION §10.2 and §10.3: account, billing, demo and guest links. */
 
 /** GET /account — plan, limits and usage (both modes; private: no plan, no limits). */
 export const getAccount = (signal?: AbortSignal) => api.get<Account>('/account', { signal });

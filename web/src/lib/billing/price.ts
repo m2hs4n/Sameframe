@@ -1,5 +1,5 @@
 /**
- * Money, periods and storage for plans and orders (HOSTED §4.1, §12.1).
+ * Money, periods and storage for plans and orders (PRODUCTION §4.1, §12.1).
  *
  * Amounts travel in the currency's smallest unit (`priceMinor`). How many fraction digits a
  * currency has comes from `Intl` (CLDR) — the same source the admin's plan editor uses to turn

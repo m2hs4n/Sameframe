@@ -1,4 +1,4 @@
-//! `/site`, `/site/legal/{doc}` (public) and `/admin/site` (HOSTED §8, §10.2, §10.4).
+//! `/site`, `/site/legal/{doc}` (public) and `/admin/site` (PRODUCTION §8, §10.2, §10.4).
 //! Both modes.
 
 use axum::extract::{Path, State};
@@ -57,7 +57,7 @@ async fn admin_update(
         s.demo.media = Some(site::check_demo_media(&state.db, m).await?);
     }
     site::save(&state.db, &s).await?;
-    // Demo rooms go when the demo is switched off or its medium changes (HOSTED §6).
+    // Demo rooms go when the demo is switched off or its medium changes (PRODUCTION §6).
     if !s.demo_available() || s.demo.media != before.demo.media {
         crate::demo::delete_all(&state).await?;
     }

@@ -1,20 +1,21 @@
 /**
- * What the server is (HOSTED §8): mode, site name, texts, plans, payments, demo — from the public
- * `GET /api/site`, loaded once before the first page renders (root `+layout.ts`).
+ * What the server is (PRODUCTION §8): mode, site name, texts, plans, payments, demo — from the
+ * public `GET /api/site`, loaded once before the first page renders (root `+layout.ts`).
  *
- * If `/api/site` fails (a server older than the hosted edition, or a hiccup) the app runs with
+ * If `/api/site` fails (a server older than the production edition, or a hiccup) the app runs with
  * private-mode defaults, and the password minimum still comes from `GET /api/meta` when that
  * answers. The server validates everything again, so a stale value is never a hole.
  */
 import { getSite } from './api/site';
 import { meta as fetchMeta } from './api/auth';
-import type { Meta, Plan, SiteInfo } from './api/types';
+import type { Edition, Meta, Plan, SiteInfo } from './api/types';
 
 export const DEFAULT_SITE_NAME = 'Sameframe';
 export const GITHUB_URL = 'https://github.com/m2hs4n/Sameframe';
 
 export const DEFAULT_SITE: Readonly<SiteInfo> = {
 	mode: 'private',
+	edition: 'self-hosted',
 	version: '',
 	passwordMinLength: 1,
 	siteName: DEFAULT_SITE_NAME,
@@ -35,6 +36,13 @@ export const DEFAULT_SITE: Readonly<SiteInfo> = {
 const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback);
 const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback);
 
+/** Which edition a server is; one that does not say is self-hosted. */
+const editionOf = (v: unknown): Edition => (v === 'production' ? 'production' : 'self-hosted');
+
+/** The product's name next to its version (Admin → Overview). */
+export const productName = (edition: Edition) =>
+	edition === 'production' ? 'Sameframe Production' : 'Sameframe';
+
 function minLength(v: unknown): number | null {
 	const n = Math.floor(Number(v));
 	return Number.isFinite(n) && n >= 1 ? n : null;
@@ -47,8 +55,8 @@ function minLength(v: unknown): number | null {
 export function normalizeSite(raw: unknown): SiteInfo {
 	const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof SiteInfo, unknown>>;
 	const d = DEFAULT_SITE;
-	const mode = r.mode === 'hosted' ? 'hosted' : 'private';
-	const hosted = mode === 'hosted';
+	const mode = r.mode === 'production' ? 'production' : 'private';
+	const production = mode === 'production';
 	const payments = (r.payments && typeof r.payments === 'object' ? r.payments : {}) as Record<
 		string,
 		unknown
@@ -56,6 +64,7 @@ export function normalizeSite(raw: unknown): SiteInfo {
 	const name = str(r.siteName, '').trim();
 	return {
 		mode,
+		edition: editionOf(r.edition),
 		version: str(r.version, d.version),
 		passwordMinLength: minLength(r.passwordMinLength) ?? d.passwordMinLength,
 		siteName: name || d.siteName,
@@ -65,15 +74,15 @@ export function normalizeSite(raw: unknown): SiteInfo {
 		showGithub: bool(r.showGithub, d.showGithub),
 		githubUrl: str(r.githubUrl, '') || d.githubUrl,
 		contact: str(r.contact, d.contact),
-		signupOpen: hosted && bool(r.signupOpen, false),
-		demo: hosted && bool(r.demo, false),
+		signupOpen: production && bool(r.signupOpen, false),
+		demo: production && bool(r.demo, false),
 		hasTerms: bool(r.hasTerms, false),
 		hasPrivacy: bool(r.hasPrivacy, false),
 		payments: {
-			manual: hosted && bool(payments.manual, false),
-			stripe: hosted && bool(payments.stripe, false)
+			manual: production && bool(payments.manual, false),
+			stripe: production && bool(payments.stripe, false)
 		},
-		plans: hosted && Array.isArray(r.plans) ? (r.plans as Plan[]) : [],
+		plans: production && Array.isArray(r.plans) ? (r.plans as Plan[]) : [],
 		...(typeof r.guestLinks === 'boolean' ? { guestLinks: r.guestLinks } : {})
 	};
 }
@@ -92,7 +101,7 @@ const defaultFetchers: SiteFetchers = {
 
 /**
  * Resolves the site facts, never throws: `/site` when it answers, else private-mode defaults
- * with the password minimum from `/meta` (servers before the hosted edition).
+ * with the password minimum from `/meta` (servers before the production edition).
  */
 export async function fetchSiteInfo(
 	fetchers: SiteFetchers = defaultFetchers
@@ -106,7 +115,7 @@ export async function fetchSiteInfo(
 		const m = await fetchers.meta();
 		const n = minLength(m.passwordMinLength);
 		return {
-			info: { ...normalizeSite(null), ...(n ? { passwordMinLength: n } : {}) },
+			info: { ...normalizeSite({ edition: m.edition }), ...(n ? { passwordMinLength: n } : {}) },
 			fallback: true
 		};
 	} catch {
@@ -122,8 +131,8 @@ class Site {
 	fallback = $state(false);
 	#loading: Promise<void> | null = null;
 
-	get hosted(): boolean {
-		return this.info.mode === 'hosted';
+	get production(): boolean {
+		return this.info.mode === 'production';
 	}
 	get name(): string {
 		return this.info.siteName;

@@ -34,7 +34,7 @@ services:
 
   sameframe:
     build: ../..
-    # image: ghcr.io/OWNER/sameframe:latest
+    # image: ghcr.io/OWNER/sameframe-production:latest
     restart: unless-stopped
     environment:
       SAMEFRAME_PUBLIC_URL: https://${SAMEFRAME_DOMAIN:-watch.example.com}

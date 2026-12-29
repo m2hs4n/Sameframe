@@ -1,5 +1,5 @@
 /**
- * The public-link switch in the invite popover (HOSTED §3.3, §12.4). Pure: what to show for this
+ * The public-link switch in the invite popover (PRODUCTION §3.3, §12.4). Pure: what to show for this
  * visitor, room and plan. The server has the last word (`402` / `403` → `denied`).
  */
 import type { Limits, Plan, SiteMode } from '../api/types';

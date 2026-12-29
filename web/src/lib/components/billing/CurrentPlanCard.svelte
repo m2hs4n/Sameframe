@@ -6,7 +6,7 @@
 	import UsageBar from './UsageBar.svelte';
 
 	/**
-	 * "Your plan" (HOSTED §12.3): name, what it includes, when it ends, storage and rooms used.
+	 * "Your plan" (PRODUCTION §12.3): name, what it includes, when it ends, storage and rooms used.
 	 */
 	type Props = { account: Account; now?: number };
 	let { account, now = Date.now() }: Props = $props();

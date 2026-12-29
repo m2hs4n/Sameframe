@@ -21,7 +21,7 @@ pub struct RoomRow {
     pub guest_access: bool,
     /// The public link's token (kept while the link is off, replaced by a reset).
     pub guest_token: Option<String>,
-    /// A demo room (HOSTED §6).
+    /// A demo room (PRODUCTION §6).
     pub demo: bool,
     pub playback: Option<String>,
     pub created_at: i64,
@@ -110,7 +110,7 @@ pub async fn list_listed(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<Roo
 }
 
 /// Rooms the user joined before (not owned, not banned), by last visit; listed rooms only
-/// with `include_listed` (hosted mode, where nothing is listed).
+/// with `include_listed` (production mode, where nothing is listed).
 pub async fn list_recent(
     db: &SqlitePool,
     user_id: &str,
@@ -147,7 +147,7 @@ pub struct NewRoomOpts<'a> {
     /// Refuse when the owner already owns this many rooms (demo rooms not counted); checked
     /// in the same statement as the insert, so concurrent creations cannot both pass.
     pub max_rooms: Option<i64>,
-    /// A demo room (HOSTED §6): refused when the owner already has one.
+    /// A demo room (PRODUCTION §6): refused when the owner already has one.
     pub demo: bool,
     /// Initial playback snapshot (JSON).
     pub playback: Option<&'a str>,

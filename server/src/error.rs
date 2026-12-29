@@ -1,5 +1,7 @@
 //! REST error type, rendered as `{ "error": { "code", "message" } }` (PROTOCOL conventions),
-//! plus `field` when an error names the request field it is about (HOSTED §10.2).
+//! plus `field` when an error names the request field it is about (PRODUCTION §10.2).
+
+use std::borrow::Cow;
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -12,8 +14,8 @@ pub struct ApiError {
     pub code: &'static str,
     pub message: String,
     /// The request field the error is about (e.g. the taken `"username"` / `"email"` of a
-    /// `409`); rendered only when set.
-    pub field: Option<&'static str>,
+    /// `409`), dotted for nested ones (`demo.seats`); rendered only when set.
+    pub field: Option<Cow<'static, str>>,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -28,12 +30,17 @@ impl ApiError {
         }
     }
     /// Names the request field the error is about.
-    pub fn with_field(mut self, field: &'static str) -> Self {
-        self.field = Some(field);
+    pub fn with_field(mut self, field: impl Into<Cow<'static, str>>) -> Self {
+        self.field = Some(field.into());
         self
     }
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
+    }
+    /// `400` for a bad value of `field`: `"{field}: {what}"`, with `field` set.
+    pub fn invalid(field: impl Into<Cow<'static, str>>, what: impl std::fmt::Display) -> Self {
+        let field = field.into();
+        Self::bad_request(format!("{field}: {what}")).with_field(field)
     }
     pub fn unauthorized() -> Self {
         Self::new(
@@ -64,7 +71,7 @@ impl ApiError {
     pub fn rate_limited(message: impl Into<String>) -> Self {
         Self::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", message)
     }
-    /// `402 plan_required` (HOSTED §10): needs an active plan, or one that includes this.
+    /// `402 plan_required` (PRODUCTION §10): needs an active plan, or one that includes this.
     pub fn plan_required(message: impl Into<String>) -> Self {
         Self::new(StatusCode::PAYMENT_REQUIRED, "plan_required", message)
     }

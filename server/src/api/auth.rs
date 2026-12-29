@@ -39,8 +39,8 @@ pub fn router() -> Router<AppState> {
         .route("/invites/{code}", get(invite_valid))
 }
 
-/// Routes that exist only in hosted mode (absent → `404` in private mode).
-pub fn hosted_router() -> Router<AppState> {
+/// Routes that exist only in production mode (absent → `404` in private mode).
+pub fn production_router() -> Router<AppState> {
     Router::new().route(
         "/auth/signup",
         post(signup).layer(DefaultBodyLimit::max(CREDENTIALS_BODY_LIMIT)),
@@ -79,7 +79,7 @@ async fn login(
 ) -> ApiResult<impl IntoResponse> {
     let now = util::now_ms();
     let login = req.username.trim();
-    // The username or the e-mail address (HOSTED §3.1). No account can have an invalid
+    // The username or the e-mail address (PRODUCTION §3.1). No account can have an invalid
     // name or address: refuse it before it costs a limiter entry or an Argon2 run.
     let by_email = login.contains('@');
     let valid = if by_email {
@@ -127,7 +127,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<
         let hash = session::hash_token(token);
         if let Some(found) = db::sessions::lookup(&state.db, &hash, util::now_ms()).await? {
             if found.user.is_guest() {
-                // A guest ends with their session (HOSTED §3.3).
+                // A guest ends with their session (PRODUCTION §3.3).
                 crate::guests::remove(&state, &found.user, KickReason::SignedOut).await?;
                 let mut h = HeaderMap::new();
                 h.insert(SET_COOKIE, session::clear_cookie(&state));
@@ -197,7 +197,7 @@ pub(super) async fn check_password(
 struct UpdateMe {
     display_name: Option<String>,
     avatar_color: Option<String>,
-    /// A new address needs `password` (HOSTED §10.1); `null` clears it in private mode.
+    /// A new address needs `password` (PRODUCTION §10.1); `null` clears it in private mode.
     #[serde(default, deserialize_with = "crate::room::protocol::present")]
     email: Option<Option<String>>,
     password: Option<String>,
@@ -343,7 +343,7 @@ struct SignupReq {
     display_name: Option<String>,
 }
 
-/// `POST /auth/signup` (hosted only, HOSTED §3.1): open sign-up with an e-mail address.
+/// `POST /auth/signup` (production only, PRODUCTION §3.1): open sign-up with an e-mail address.
 async fn signup(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
@@ -381,7 +381,7 @@ async fn signup(
     }
     let hash = password::hash(req.password).await?;
     let color = db::users::pick_avatar_color();
-    // The stored flags are ignored for role `user` in hosted mode (derived from the plan).
+    // The stored flags are ignored for role `user` in production mode (derived from the plan).
     let new = NewUser {
         username,
         display_name: &display_name,

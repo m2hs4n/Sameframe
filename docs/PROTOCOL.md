@@ -3,11 +3,11 @@
 The contract between `server/` and `web/`. If the two disagree, this file wins; change it
 first, then the code.
 
-Hosted mode, guests, plans, orders and the fields they add to the shapes below (`User.email`,
+Production mode, guests, plans, orders and the fields they add to the shapes below (`User.email`,
 `User.guest`, `UserRef.guest`, `RoomSettings.guestAccess`, `RoomInfo.capacity` / `demo` /
 `suspended` / `calls` / `guestLink`, `GET /site`, `GET /account`, the error codes
 `plan_required`, `quota_exceeded`, `limit_reached`, `room_full`, `signup_closed`,
-`bad_gateway`) are specified in [HOSTED.md](HOSTED.md) §10.
+`bad_gateway`) are specified in [PRODUCTION.md](PRODUCTION.md) §10.
 
 Conventions
 
@@ -208,8 +208,8 @@ type DownloadJob = {
 | POST | `/auth/register` | `{ code, username, password, displayName? }` | `{ user: User }` + cookie (public; needs a valid invite) |
 
 Validation: `username` 3–32 chars `[a-zA-Z0-9_.-]`, unique case-insensitively; `password`
-`SAMEFRAME_PASSWORD_MIN_LENGTH`–200 chars (default minimum 1: any non-empty password; the
-same rule applies everywhere a password is set, including `SAMEFRAME_ADMIN_PASSWORD`); `displayName` 1–40 chars (defaults to username); `avatarColor` `#rrggbb`.
+`SAMEFRAME_PASSWORD_MIN_LENGTH`–200 chars (default minimum 8; in private mode 1, any
+non-empty password; the same rule applies everywhere a password is set, including `SAMEFRAME_ADMIN_PASSWORD`); `displayName` 1–40 chars (defaults to username); `avatarColor` `#rrggbb`.
 
 ### 2.3 Admin (role `admin` only → `403` otherwise)
 

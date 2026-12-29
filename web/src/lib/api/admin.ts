@@ -61,7 +61,7 @@ export const stats = (signal?: AbortSignal) => api.get<AdminStats>('/admin/stats
 export const inviteLink = (code: string, origin = location.origin) =>
 	`${origin}/invite/${encodeURIComponent(code)}`;
 
-/* Hosted edition (HOSTED §10.4). Users in admin responses are `AdminUser` there. */
+/* Production edition (PRODUCTION §10.4). Users in admin responses are `AdminUser` there. */
 
 /** GET /admin/site (both modes) */
 export async function getSiteSettings(signal?: AbortSignal): Promise<SiteSettings> {

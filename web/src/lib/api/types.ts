@@ -25,17 +25,17 @@ export type User = {
 	disabled: boolean;
 	createdAt: number;
 	lastSeenAt: number | null;
-	/** Own user and admin responses; null otherwise (HOSTED §10.1). */
+	/** Own user and admin responses; null otherwise (PRODUCTION §10.1). */
 	email: string | null;
-	/** Came in through a public room link (HOSTED §3.3). */
+	/** Came in through a public room link (PRODUCTION §3.3). */
 	guest: boolean;
-	/** Own user only: the room a guest belongs to (HOSTED §10.1); null for accounts. */
+	/** Own user only: the room a guest belongs to (PRODUCTION §10.1); null for accounts. */
 	guestRoomId?: string | null;
 };
 
 /**
- * `name` is the user's displayName. `guest` (HOSTED §10.1) is absent from servers older than
- * the hosted edition: read it as false.
+ * `name` is the user's displayName. `guest` (PRODUCTION §10.1) is absent from servers older than
+ * the production edition: read it as false.
  */
 export type UserRef = { id: string; name: string; avatarColor: string; guest?: boolean };
 
@@ -50,7 +50,7 @@ export type RoomSettings = {
 	/** microphone / camera */
 	defaultCall: boolean;
 	autoplayNext: boolean;
-	/** a public link lets people without an account in (HOSTED §3.3) */
+	/** a public link lets people without an account in (PRODUCTION §3.3) */
 	guestAccess: boolean;
 };
 
@@ -69,11 +69,11 @@ export type RoomInfo = {
 	/** connected users right now */
 	online: number;
 	nowPlaying: NowPlaying | null;
-	/** seats (HOSTED §5.2); null = unlimited */
+	/** seats (PRODUCTION §5.2); null = unlimited */
 	capacity: number | null;
-	/** a demo room (HOSTED §6) */
+	/** a demo room (PRODUCTION §6) */
 	demo: boolean;
-	/** the owner's plan ended: nobody can enter (HOSTED §4.3) */
+	/** the owner's plan ended: nobody can enter (PRODUCTION §4.3) */
 	suspended: boolean;
 	/** calls are available in this room */
 	calls: boolean;
@@ -283,7 +283,7 @@ export type ErrorCode =
 	| 'no_cues'
 	| 'unavailable'
 	| 'internal'
-	// HOSTED §10
+	// PRODUCTION §10
 	| 'plan_required'
 	| 'quota_exceeded'
 	| 'limit_reached'
@@ -291,7 +291,7 @@ export type ErrorCode =
 	| 'signup_closed'
 	| 'bad_gateway';
 
-/** `field` names the offending field on some 400 / 409 answers (HOSTED §10.2, §10.4). */
+/** `field` names the offending field on some 400 / 409 answers (PRODUCTION §10.2, §10.4). */
 export type ErrorBody = { error: { code: ErrorCode; message: string; field?: string } };
 
 /* ------------------------------------------------------------------------------------------ */
@@ -300,13 +300,19 @@ export type ErrorBody = { error: { code: ErrorCode; message: string; field?: str
 
 // 2.1 Health
 export type Health = { status: 'ok'; version: string };
-export type Meta = { version: string; passwordMinLength: number; mode?: SiteMode };
+export type Meta = {
+	version: string;
+	passwordMinLength: number;
+	mode?: SiteMode;
+	/** PRODUCTION §10.1; absent = a self-hosted or older server */
+	edition?: Edition;
+};
 
 // 2.2 Auth
-/** `username` may also be an e-mail address (HOSTED §10.1). */
+/** `username` may also be an e-mail address (PRODUCTION §10.1). */
 export type LoginBody = { username: string; password: string };
 export type UserResponse = { user: User };
-/** A new `email` needs the current `password` (HOSTED §10.1). */
+/** A new `email` needs the current `password` (PRODUCTION §10.1). */
 export type UpdateMeBody = {
 	displayName?: string;
 	avatarColor?: string;
@@ -337,7 +343,7 @@ export type CreateUserBody = {
 	password: string;
 	displayName?: string;
 	role?: Role;
-	/** HOSTED §10.4 */
+	/** PRODUCTION §10.4 */
 	email?: string | null;
 } & Partial<Capabilities>;
 
@@ -347,7 +353,7 @@ export type UpdateUserBody = Partial<
 		role: Role;
 		disabled: boolean;
 		password: string;
-		/** HOSTED §10.4: `null` clears it (private mode) */
+		/** PRODUCTION §10.4: `null` clears it (private mode) */
 		email: string | null;
 	} & Capabilities
 >;
@@ -377,15 +383,17 @@ export type AdminStats = {
 	version: string;
 	ffmpegVersion: string;
 	ytdlpVersion: string;
-	/** HOSTED §10.4 — absent from servers before the hosted edition */
+	/** PRODUCTION §10.4 — absent from servers before the production edition */
 	mode?: SiteMode;
+	/** `SAMEFRAME_PUBLIC_URL` is set */
+	publicUrl?: boolean;
 	subscribers?: number;
 	pendingOrders?: number;
 	guests?: number;
 	revenue?: Revenue[];
 };
 
-/** Paid orders of one currency (HOSTED §10.4). */
+/** Paid orders of one currency (PRODUCTION §10.4). */
 export type Revenue = { currency: string; last30Minor: number; totalMinor: number };
 
 // 2.4 Rooms
@@ -396,7 +404,7 @@ export type RoomResponse = { room: RoomInfo };
 export type RoomLookup = {
 	room: RoomInfo;
 	banned: boolean;
-	/** every seat is taken (HOSTED §5.2) */
+	/** every seat is taken (PRODUCTION §5.2) */
 	full?: boolean;
 };
 
@@ -617,10 +625,13 @@ export const WS_CLOSE = {
 } as const;
 
 /* ------------------------------------------------------------------------------------------ */
-/* Hosted edition (docs/HOSTED.md)                                                            */
+/* Production edition (docs/PRODUCTION.md)                                                    */
 /* ------------------------------------------------------------------------------------------ */
 
-export type SiteMode = 'private' | 'hosted';
+export type SiteMode = 'private' | 'production';
+
+/** Which build the server is; a server that does not say is the self-hosted edition. */
+export type Edition = 'self-hosted' | 'production';
 
 /** §4.1 */
 export type Plan = {
@@ -717,6 +728,7 @@ export type Order = {
 /** §8 — `GET /site`, public. */
 export type SiteInfo = {
 	mode: SiteMode;
+	edition: Edition;
 	version: string;
 	passwordMinLength: number;
 	siteName: string;
@@ -738,8 +750,9 @@ export type SiteInfo = {
 	/** visible plans by sort, then price; [] in private mode */
 	plans: Plan[];
 	/**
-	 * Not in HOSTED §8 (yet): private mode, whether room owners may use public links. Without it
-	 * only admins can tell (`GET /admin/site`).
+	 * Whether room owners may use public links: the site setting in private mode, `true` in
+	 * production mode (the plan decides). Absent from older servers, where only admins can tell
+	 * (`GET /admin/site`).
 	 */
 	guestLinks?: boolean;
 };
@@ -768,7 +781,7 @@ export type OrderResponse = { order: Order };
 export type RedeemResult = { order: Order; account: Account };
 export type DemoResult = { roomId: string };
 
-/* Admin (HOSTED §10.4) ---------------------------------------------------------------------- */
+/* Admin (PRODUCTION §10.4) ------------------------------------------------------------------ */
 
 export type DemoMedia = { kind: 'url'; url: string } | { kind: 'file'; fileId: string };
 

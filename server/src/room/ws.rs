@@ -64,7 +64,7 @@ pub async fn upgrade(
     if room.locked && membership.is_none() && !privileged {
         return Err(ApiError::forbidden("This room is locked."));
     }
-    // The owner's plan as of now (HOSTED §4.3, §5.2, §5.3): read on every join, never cached
+    // The owner's plan as of now (PRODUCTION §4.3, §5.2, §5.3): read on every join, never cached
     // for the room's lifetime, never per playback command.
     let terms = entitlements::room_terms(&state, &room).await?;
     if terms.suspended && !auth.user.is_admin() {

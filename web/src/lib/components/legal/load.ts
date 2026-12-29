@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { ApiError, site as siteApi, type LegalDoc } from '#lib/api';
 
-/** Loads a legal page's text (HOSTED §8, §12.2); none written → the 404 page. */
+/** Loads a legal page's text (PRODUCTION §8, §12.2); none written → the 404 page. */
 export async function loadLegal(doc: LegalDoc) {
 	try {
 		return { doc, text: await siteApi.legal(doc) };

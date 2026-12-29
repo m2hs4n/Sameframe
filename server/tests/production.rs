@@ -1,4 +1,4 @@
-//! Hosted edition, part 1 (HOSTED.md): mode, sign-up, site settings, plans, orders,
+//! Production edition, part 1 (PRODUCTION.md): mode, sign-up, site settings, plans, orders,
 //! vouchers, entitlements, account, admin additions, migration 0005.
 
 mod common;
@@ -23,8 +23,8 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-async fn hosted() -> TestApp {
-    common::spawn_with_env(&[("SAMEFRAME_MODE", "hosted")]).await
+async fn production() -> TestApp {
+    common::spawn_with_env(&[("SAMEFRAME_MODE", "production")]).await
 }
 
 /// `POST /auth/signup`; on success the client carries the new session.
@@ -110,12 +110,13 @@ fn mode_parsing() {
             _ => None,
         })
     };
-    assert_eq!(cfg(None).unwrap().mode, Mode::Private);
+    assert_eq!(cfg(None).unwrap().mode, Mode::Production);
     assert_eq!(cfg(Some("private")).unwrap().mode, Mode::Private);
-    assert_eq!(cfg(Some("HOSTED")).unwrap().mode, Mode::Hosted);
+    assert_eq!(cfg(Some("PRODUCTION")).unwrap().mode, Mode::Production);
     assert!(cfg(Some("saas")).is_err());
-    assert_eq!(cfg(Some("hosted")).unwrap().password_min_length, 8);
-    assert_eq!(cfg(None).unwrap().password_min_length, 1);
+    assert_eq!(cfg(Some("production")).unwrap().password_min_length, 8);
+    assert_eq!(cfg(None).unwrap().password_min_length, 8);
+    assert_eq!(cfg(Some("private")).unwrap().password_min_length, 1);
 }
 
 #[tokio::test]
@@ -125,8 +126,9 @@ async fn private_mode_keeps_billing_out() {
     let anon = app.client();
     let (s, v) = anon.get("/api/meta").await;
     assert_eq!((s, v["mode"].as_str()), (StatusCode::OK, Some("private")));
+    assert_eq!(v["edition"], "production");
 
-    // Hosted-only endpoints do not exist, for anyone.
+    // Production-only endpoints do not exist, for anyone.
     for c in [&anon, &admin] {
         for (m, path) in [
             (Method::POST, "/api/auth/signup"),
@@ -175,6 +177,8 @@ async fn private_mode_keeps_billing_out() {
     let (s, site) = anon.get("/api/site").await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(site["mode"], "private");
+    assert_eq!(site["edition"], "production");
+    assert_eq!(site["guestLinks"], false);
     assert_eq!(site["signupOpen"], false);
     assert_eq!(site["plans"], json!([]));
     assert_eq!(
@@ -182,14 +186,20 @@ async fn private_mode_keeps_billing_out() {
         json!({ "manual": false, "stripe": false })
     );
     let (s, _) = admin
-        .patch("/api/admin/site", json!({ "siteName": "Den" }))
+        .patch(
+            "/api/admin/site",
+            json!({ "siteName": "Den", "guestLinks": true }),
+        )
         .await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(anon.get("/api/site").await.1["siteName"], "Den");
+    let (_, site) = anon.get("/api/site").await;
+    assert_eq!(site["siteName"], "Den");
+    assert_eq!(site["guestLinks"], true);
 
     let (s, stats) = admin.get("/api/admin/stats").await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(stats["mode"], "private");
+    assert_eq!(stats["publicUrl"], false);
     assert_eq!(stats["subscribers"], 0);
     assert_eq!(stats["guests"], 0);
     assert_eq!(stats["revenue"], json!([]));
@@ -197,10 +207,15 @@ async fn private_mode_keeps_billing_out() {
 
 #[tokio::test]
 async fn signup_rules_and_login_by_email() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let (s, v) = app.client().get("/api/meta").await;
-    assert_eq!((s, v["mode"].as_str()), (StatusCode::OK, Some("hosted")));
+    assert_eq!(
+        (s, v["mode"].as_str()),
+        (StatusCode::OK, Some("production"))
+    );
+    assert_eq!(v["edition"], "production");
+    assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(v["passwordMinLength"], 8);
 
     let mut c = app.client();
@@ -337,7 +352,7 @@ async fn signup_rules_and_login_by_email() {
 
 #[tokio::test]
 async fn signup_rate_limit() {
-    let app = hosted().await;
+    let app = production().await;
     // Five attempts that reach the database per IP and hour (the two conflicts count);
     // malformed requests do not.
     for i in 0..3 {
@@ -370,7 +385,7 @@ async fn signup_rate_limit() {
 
 #[tokio::test]
 async fn plans_crud_and_validation() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let anon = app.client();
 
@@ -399,6 +414,7 @@ async fn plans_crud_and_validation() {
             v["error"]["message"].as_str().unwrap().contains(field),
             "{v}"
         );
+        assert_eq!(v["error"]["field"], field, "{v}");
     }
     let (s, v) = admin
         .post("/api/admin/plans", json!({ "name": "No price" }))
@@ -410,6 +426,7 @@ async fn plans_crud_and_validation() {
             .unwrap()
             .contains("priceMinor")
     );
+    assert_eq!(v["error"]["field"], "priceMinor");
     let (user, _) = app.user(&admin, "sam", json!({})).await;
     let (s, _) = user.post("/api/admin/plans", plan_body("X", 0, 0)).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
@@ -521,7 +538,7 @@ async fn plans_crud_and_validation() {
 
 #[tokio::test]
 async fn free_plan_and_derived_capabilities() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let user = signup(&app, "sam").await;
 
@@ -626,7 +643,7 @@ async fn free_plan_and_derived_capabilities() {
 
 #[tokio::test]
 async fn manual_order_lifecycle() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let user = signup(&app, "sam").await;
     let other = signup(&app, "eve").await;
@@ -724,7 +741,7 @@ async fn manual_order_lifecycle() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (_, stats) = admin.get("/api/admin/stats").await;
     assert_eq!(stats["pendingOrders"], 1);
-    assert_eq!(stats["mode"], "hosted");
+    assert_eq!(stats["mode"], "production");
 
     // Paid by the admin → subscription; paying again changes nothing.
     let paid_path = format!("/api/admin/orders/{second_id}/paid");
@@ -810,7 +827,7 @@ async fn manual_order_lifecycle() {
 
 #[tokio::test]
 async fn renewals_replacements_and_limit_copies() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let user = signup(&app, "sam").await;
     let uid = me(&user).await["id"].as_str().unwrap().to_owned();
@@ -952,7 +969,7 @@ async fn renewals_replacements_and_limit_copies() {
 
 #[tokio::test]
 async fn vouchers() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let a = signup(&app, "anna").await;
     let b = signup(&app, "bert").await;
@@ -980,6 +997,7 @@ async fn vouchers() {
             v["error"]["message"].as_str().unwrap().contains(field),
             "{v}"
         );
+        assert_eq!(v["error"]["field"], field, "{v}");
     }
     let (s, _) = admin
         .post("/api/admin/vouchers", json!({ "planId": "nope" }))
@@ -1136,7 +1154,7 @@ async fn vouchers() {
 
 #[tokio::test]
 async fn payment_instructions_are_for_accounts_only() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let user = signup(&app, "sam").await;
     assert_eq!(account(&user).await["paymentInstructions"], "");
@@ -1162,14 +1180,17 @@ async fn payment_instructions_are_for_accounts_only() {
 
 #[tokio::test]
 async fn site_settings() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let anon = app.client();
     let user = signup(&app, "sam").await;
 
     let (s, site) = anon.get("/api/site").await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(site["mode"], "hosted");
+    assert_eq!(site["mode"], "production");
+    assert_eq!(site["edition"], "production");
+    // The owner's plan decides, not the private-mode setting (off by default).
+    assert_eq!(site["guestLinks"], true);
     assert_eq!(site["siteName"], "Sameframe");
     assert_eq!(site["tagline"], "Watch together, in sync.");
     assert_eq!(site["githubUrl"], "https://github.com/m2hs4n/Sameframe");
@@ -1228,6 +1249,7 @@ async fn site_settings() {
             v["error"]["message"].as_str().unwrap().contains(field),
             "{patch}: {v}"
         );
+        assert_eq!(v["error"]["field"], field, "{v}");
     }
     // Nothing of a refused patch was stored.
     assert_eq!(anon.get("/api/site").await.1["siteName"], "Sameframe");

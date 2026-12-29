@@ -1,4 +1,4 @@
-//! `vouchers` and `voucher_uses` (HOSTED §7.3).
+//! `vouchers` and `voucher_uses` (PRODUCTION §7.3).
 
 use serde::Serialize;
 use sqlx::{FromRow, SqliteConnection, SqliteExecutor, SqlitePool};

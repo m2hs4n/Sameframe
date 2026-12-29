@@ -1,4 +1,4 @@
-/** Which ways out a full-page room state offers (DESIGN §6.7, HOSTED §12.4). */
+/** Which ways out a full-page room state offers (DESIGN §6.7, PRODUCTION §12.4). */
 import type { GoneReason } from './room.svelte';
 
 export type GoneActions = {

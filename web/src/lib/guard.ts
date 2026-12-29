@@ -36,7 +36,7 @@ export async function requireUser(url: URL): Promise<User> {
 }
 
 /**
- * Signed in with an account. A guest (HOSTED §3.3) may only be in the room of its link; every
+ * Signed in with an account. A guest (PRODUCTION §3.3) may only be in the room of its link; every
  * other page explains that instead of failing on 403s from the server.
  */
 export async function requireAccount(url: URL): Promise<User> {
@@ -59,7 +59,7 @@ export async function requireCapability(cap: Capability, url: URL): Promise<User
 			message:
 				cap === 'admin'
 					? 'Only administrators can open this page.'
-					: cap === 'download' && site.hosted
+					: cap === 'download' && site.production
 						? 'Your plan doesn’t include downloads. You can change it under Plans.'
 						: 'Your account doesn’t have access to this page. Ask an administrator.',
 			code: 'forbidden'

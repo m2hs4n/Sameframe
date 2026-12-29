@@ -51,7 +51,7 @@ export async function register(body: RegisterBody): Promise<User> {
 }
 
 /**
- * POST /auth/signup (hosted only) → user + session cookie, 201.
+ * POST /auth/signup (production only) → user + session cookie, 201.
  * `403 signup_closed`; `409` when the username or the address is taken; `429`.
  */
 export async function signup(body: SignupBody): Promise<User> {

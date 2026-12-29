@@ -1,4 +1,4 @@
-/** Built-in landing copy (HOSTED §12.1); the operator may replace the hero texts in Admin → Site. */
+/** Built-in landing copy (PRODUCTION §12.1); the operator may replace the hero texts in Admin → Site. */
 import type { SiteInfo } from '../../api/types';
 
 export const HERO_TITLE = 'Watch together. Same frame, every screen.';

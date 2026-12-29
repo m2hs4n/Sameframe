@@ -1,5 +1,5 @@
 /**
- * The signed-in account's plan, limits and usage (`GET /api/account`, HOSTED §10.3), shared by
+ * The signed-in account's plan, limits and usage (`GET /api/account`, PRODUCTION §10.3), shared by
  * the dashboard, the billing page and settings. Loaded on demand and kept per user.
  */
 import { goto } from '$app/navigation';

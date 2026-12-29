@@ -1,4 +1,4 @@
-//! Stripe Checkout (HOSTED §7.4) against a local stand-in for Stripe's API. Nothing here
+//! Stripe Checkout (PRODUCTION §7.4) against a local stand-in for Stripe's API. Nothing here
 //! contacts Stripe; the stand-in answers the way Stripe's documentation says it does.
 
 mod common;
@@ -114,13 +114,13 @@ async fn dead_address() -> String {
 // ------------------------------------------------------------------------ helpers
 
 async fn app_with(env: &[(&str, &str)], api_base: &str) -> TestApp {
-    let mut all = vec![("SAMEFRAME_MODE", "hosted")];
+    let mut all = vec![("SAMEFRAME_MODE", "production")];
     all.extend_from_slice(env);
     let base = api_base.to_owned();
     common::spawn_with_config(&all, move |c| c.stripe_api_base = base).await
 }
 
-/// Hosted, Stripe configured, public URL set, Stripe at `api_base`.
+/// Production, Stripe configured, public URL set, Stripe at `api_base`.
 async fn stripe_app(api_base: &str) -> TestApp {
     app_with(
         &[
@@ -633,6 +633,9 @@ async fn provider_selection() {
     // Stripe configured, manual payments on (the default).
     let app = stripe_app(&base).await;
     let admin = sign_in_admin(&app).await;
+    // The admin checklist's first line.
+    let (_, stats) = call(&app, &admin, Method::GET, "/api/admin/stats", None).await;
+    assert_eq!(stats["publicUrl"], true);
     let pro = plan(&app, &admin, "Pro", 900).await;
     let free = plan(&app, &admin, "Free", 0).await;
     let user = signup(&app, "sam").await;
@@ -732,7 +735,7 @@ async fn provider_selection() {
     let (s, _) = webhook(&plain, body, signed(body)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 
-    // Stripe variables set but no public URL: Stripe is not active (HOSTED §7.4). `/site`
+    // Stripe variables set but no public URL: Stripe is not active (PRODUCTION §7.4). `/site`
     // says so, the default falls back to manual, an explicit Stripe order is refused like
     // any unavailable provider; the webhook still settles orders already at Stripe.
     let nourl = app_with(

@@ -77,7 +77,7 @@ pub struct UserBrief {
     pub name: String,
     pub avatar_color: String,
     pub is_admin: bool,
-    /// A guest without an account (HOSTED §3.3).
+    /// A guest without an account (PRODUCTION §3.3).
     pub guest: bool,
 }
 
@@ -117,15 +117,15 @@ pub struct MemberRecord {
     pub banned: bool,
 }
 
-/// What the server's terms allow in a room (HOSTED §5.3); not changed by its members.
+/// What the server's terms allow in a room (PRODUCTION §5.3); not changed by its members.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomPolicy {
-    /// Hosted mode: `listed` is forced off.
-    pub hosted: bool,
+    /// Production mode: `listed` is forced off.
+    pub production: bool,
     /// Calls are available (the owner's plan includes them). Without, nobody's effective
     /// `call` permission is true.
     pub calls: bool,
-    /// A demo room (HOSTED §6): the queue is locked for everyone, the owner included; the
+    /// A demo room (PRODUCTION §6): the queue is locked for everyone, the owner included; the
     /// name, the public link and the ownership are fixed.
     pub demo: bool,
 }
@@ -133,7 +133,7 @@ pub struct RoomPolicy {
 impl Default for RoomPolicy {
     fn default() -> Self {
         Self {
-            hosted: false,
+            production: false,
             calls: true,
             demo: false,
         }
@@ -185,7 +185,7 @@ pub enum PersistOp {
         overrides: PermOverrides,
         banned: bool,
     },
-    /// A guest was kicked or banned: delete them (HOSTED §3.3). Their session and
+    /// A guest was kicked or banned: delete them (PRODUCTION §3.3). Their session and
     /// membership go with the user row.
     DeleteGuest(String),
 }
@@ -251,8 +251,8 @@ pub enum Effect {
         peer_id: String,
         peers: Vec<RtcPeer>,
     },
-    /// Hosted mode: check that `target`'s plan has room for one more room, then feed the
-    /// answer to [`RoomState::transfer_checked`] (HOSTED §5.3).
+    /// Production mode: check that `target`'s plan has room for one more room, then feed the
+    /// answer to [`RoomState::transfer_checked`] (PRODUCTION §5.3).
     CheckTransfer {
         conn: ConnId,
         id: Option<Number>,
@@ -335,7 +335,7 @@ type CmdResult = Result<Vec<Effect>, CmdError>;
 impl RoomState {
     pub fn new(init: RoomInit) -> Self {
         let mut settings = init.settings;
-        if init.policy.hosted {
+        if init.policy.production {
             settings.listed = false;
         }
         Self {
@@ -396,7 +396,7 @@ impl RoomState {
     pub fn is_online(&self, user_id: &str) -> bool {
         self.online.contains_key(user_id)
     }
-    /// Connected people who take a seat (HOSTED §5.2): everyone but admins.
+    /// Connected people who take a seat (PRODUCTION §5.2): everyone but admins.
     pub fn seated_users(&self) -> impl Iterator<Item = &String> {
         self.online.keys().filter(|u| !self.is_admin(u))
     }
@@ -498,7 +498,7 @@ impl RoomState {
         self.is_admin(user_id) || self.role_of(user_id) == RoomRole::Owner
     }
 
-    /// Whether `user_id` is a guest (HOSTED §3.3).
+    /// Whether `user_id` is a guest (PRODUCTION §3.3).
     pub fn is_guest(&self, user_id: &str) -> bool {
         self.roster.get(user_id).is_some_and(|m| m.user.guest)
     }
@@ -998,7 +998,7 @@ impl RoomState {
     }
 
     /// The owner's plan changed what the room allows (evaluated when somebody joins,
-    /// HOSTED §5.3): `call` follows, and participants who lost it leave the call.
+    /// PRODUCTION §5.3): `call` follows, and participants who lost it leave the call.
     pub fn set_calls(&mut self, calls: bool) -> Vec<Effect> {
         if self.policy.calls == calls {
             return Vec::new();
@@ -1043,7 +1043,7 @@ impl RoomState {
         }
         if let Some(s) = settings {
             self.settings.apply(&s);
-            if self.policy.hosted {
+            if self.policy.production {
                 self.settings.listed = false;
             }
         }
@@ -1121,7 +1121,7 @@ impl RoomState {
             ClientCmd::MemberRole { user_id, role } => self.set_role(&uid, &user_id, role),
             ClientCmd::RoomTransfer { user_id } => {
                 self.check_transfer(&uid, &user_id).and_then(|()| {
-                    if self.policy.hosted {
+                    if self.policy.production {
                         // The new owner's plan is checked off the actor first.
                         Ok(vec![Effect::CheckTransfer {
                             conn,
@@ -1654,7 +1654,7 @@ impl RoomState {
         }
         fx.extend(self.end_call(target, None));
         if guest {
-            // Kicked or banned, a guest is deleted (HOSTED §3.3); there is nobody to keep a
+            // Kicked or banned, a guest is deleted (PRODUCTION §3.3); there is nobody to keep a
             // ban for. The room forgets them too.
             self.roster.remove(target);
             self.call_join_times.remove(target);
@@ -1749,7 +1749,7 @@ impl RoomState {
         Ok(())
     }
 
-    /// Second half of a hosted-mode `room.transfer`: `result` says whether the new owner's
+    /// Second half of a production-mode `room.transfer`: `result` says whether the new owner's
     /// plan has room for one more room. Everything else is checked again (things may have
     /// changed meanwhile).
     pub fn transfer_checked(

@@ -1,4 +1,4 @@
-/** The admin's Orders tab (HOSTED §12.5). Pure. */
+/** The admin's Orders tab (PRODUCTION §12.5). Pure. */
 import type { AdminOrdersQuery, Order, OrderStatus } from '../api/types';
 
 export type OrderFilter = OrderStatus | 'all';

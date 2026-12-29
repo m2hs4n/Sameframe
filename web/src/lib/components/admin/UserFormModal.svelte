@@ -58,9 +58,9 @@
 
 	const errors = $derived({
 		username: isNew ? checkUsername(username.trim()) : null,
-		// Hosted accounts have an address; one made before that may stay as it is.
+		// Accounts in production mode have an address; one made before that may stay as it is.
 		email:
-			site.hosted && (isNew || email.trim() !== (user?.email ?? '')) ? checkEmail(email) : null,
+			site.production && (isNew || email.trim() !== (user?.email ?? '')) ? checkEmail(email) : null,
 		displayName: isNew && !displayName.trim() ? null : checkDisplayName(displayName),
 		password: isNew ? checkPassword(password, site.passwordMinLength) : null
 	});
@@ -79,9 +79,9 @@
 				saved = await admin.updateUser(user.id, {
 					displayName: displayName.trim(),
 					...(isSelf ? {} : { role }),
-					...(site.hosted && address !== (user.email ?? '') ? { email: address } : {}),
-					// Hosted: what a user may do comes from the plan (HOSTED §3.2).
-					...(site.hosted ? {} : caps)
+					...(site.production && address !== (user.email ?? '') ? { email: address } : {}),
+					// Production: what a user may do comes from the plan (PRODUCTION §3.2).
+					...(site.production ? {} : caps)
 				});
 				if (isSelf) session.set(saved);
 				toast.success('Changes saved');
@@ -91,7 +91,7 @@
 					password,
 					displayName: displayName.trim() || undefined,
 					role,
-					...(site.hosted ? { email: address } : caps)
+					...(site.production ? { email: address } : caps)
 				});
 				toast.success(`Created ${saved.displayName}`);
 			}
@@ -144,7 +144,7 @@
 				/>
 			{/snippet}
 		</Field>
-		{#if site.hosted}
+		{#if site.production}
 			<Field
 				label="E-mail"
 				error={(touched ? errors.email : null) ??
@@ -182,7 +182,7 @@
 			<legend class="mb-1 text-sm font-medium text-muted">Permissions</legend>
 			{#if role === 'admin'}
 				<p class="py-2 text-sm text-muted">Admins can do everything.</p>
-			{:else if site.hosted}
+			{:else if site.production}
 				<p class="py-2 text-sm text-muted">
 					What this account may do comes from its plan. Use “Set plan…” to give one.
 				</p>

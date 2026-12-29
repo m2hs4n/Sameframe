@@ -25,7 +25,7 @@
 		if (busy) return;
 		error = null;
 		if (!username.trim() || !password) {
-			error = site.hosted
+			error = site.production
 				? 'Enter your username or e-mail and your password.'
 				: 'Enter your username and password.';
 			return;
@@ -38,7 +38,7 @@
 		} catch (err) {
 			error =
 				isApiError(err) && err.status === 401
-					? site.hosted
+					? site.production
 						? 'That account and password don’t match.'
 						: 'That username and password don’t match.'
 					: errorMessage(err);
@@ -54,7 +54,7 @@
 <Card class="w-full" padding="none">
 	<form class="flex flex-col gap-4 p-5 sm:p-6" onsubmit={submit} novalidate>
 		<h1 class="text-lg font-semibold">Sign in</h1>
-		<Field label={site.hosted ? 'Username or e-mail' : 'Username'}>
+		<Field label={site.production ? 'Username or e-mail' : 'Username'}>
 			{#snippet children(a)}
 				<Input
 					{...a}
@@ -78,7 +78,7 @@
 		<Button type="submit" variant="primary" block loading={busy}>Sign in</Button>
 	</form>
 </Card>
-{#if site.hosted && site.info.signupOpen}
+{#if site.production && site.info.signupOpen}
 	<p class="text-center text-sm text-muted">
 		New here? <a href={signupHref} class="font-medium text-info hover:underline">Create account</a>
 	</p>

@@ -32,7 +32,7 @@ To configure, `cp .env.example .env`, edit, then `docker compose up -d` again. A
 variables are described in [CONFIGURATION.md](CONFIGURATION.md).
 
 To use a published image instead of building, edit `compose.yaml`: comment out
-`build: .` and uncomment `image: ghcr.io/OWNER/sameframe:latest` (replace `OWNER` with the
+`build: .` and uncomment `image: ghcr.io/OWNER/sameframe-production:latest` (replace `OWNER` with the
 GitHub account that publishes it).
 
 ## docker run
@@ -295,12 +295,12 @@ runs can miss recent writes. Either:
 
 ```sh
 docker compose stop sameframe
-docker run --rm -v sameframe_sameframe-data:/data -v "$PWD":/backup debian:trixie-slim \
+docker run --rm -v sameframe-production_sameframe-data:/data -v "$PWD":/backup debian:trixie-slim \
   tar -C /data -czf /backup/sameframe-$(date +%F).tar.gz --exclude=./tmp --exclude=./cache .
 docker compose start sameframe
 ```
 
-(`sameframe_sameframe-data` is the volume name compose creates; check with
+(`sameframe-production_sameframe-data` is the volume name compose creates; check with
 `docker volume ls`.)
 
 **B. Online**: take a consistent database snapshot with SQLite's backup API, then copy
@@ -308,7 +308,7 @@ the media while the server keeps running (files are only ever added or removed, 
 modified in place):
 
 ```sh
-docker run --rm -v sameframe_sameframe-data:/data -v "$PWD":/backup alpine:3 sh -c \
+docker run --rm -v sameframe-production_sameframe-data:/data -v "$PWD":/backup alpine:3 sh -c \
   'apk add --no-cache sqlite >/dev/null &&
    sqlite3 /data/sameframe.db ".backup /backup/sameframe.db" &&
    tar -C /data -czf /backup/media.tar.gz media thumbs'
@@ -360,8 +360,9 @@ failing.
 
 ## Security checklist
 
-- [ ] `SAMEFRAME_PASSWORD_MIN_LENGTH` is raised (the default `1` accepts any password, which
-      is meant for private use among friends; login attempts are rate limited either way).
+- [ ] `SAMEFRAME_PASSWORD_MIN_LENGTH` is not lowered (default `8`). In private mode the default
+      is `1`, which accepts any password and is meant for use among friends: raise it there.
+      Login attempts are rate limited either way.
 - [ ] HTTPS in front of Sameframe, with `SAMEFRAME_PUBLIC_URL=https://…` set (enables
       `Secure` cookies and exact origin matching).
 - [ ] The container port is not reachable from the internet except through the proxy
@@ -381,10 +382,10 @@ failing.
       users with Download can make the server fetch from your internal network.
 - [ ] Upload / download size caps (`SAMEFRAME_MAX_UPLOAD_MB`, `SAMEFRAME_MAX_DOWNLOAD_MB`)
       fit your disk.
-- [ ] Hosted mode: the container sits on a network of its own (downloads make the server
+- [ ] Production mode: the container sits on a network of its own (downloads make the server
       fetch URLs for strangers), Stripe was tried with test keys before live ones, terms
       and privacy texts are written, and sign-up is closed when you do not want new
-      accounts. See [examples/hosted](../examples/hosted/README.md).
+      accounts. See [examples/production](../examples/production/README.md).
 - [ ] Public room links are allowed (Admin → Site, private mode) only if you are fine with
       room owners letting people without an account watch what their room plays.
 - [ ] Backups of the data directory are scheduled and a restore was tested.

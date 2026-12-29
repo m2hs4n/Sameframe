@@ -1,4 +1,4 @@
-/** Which form field a refused save is about (HOSTED §10.4: `400` answers name the field). */
+/** Which form field a refused save is about (PRODUCTION §10.4: `400` answers name the field). */
 import { ApiError, errorMessage } from '../api/client';
 
 export type FieldError = { field: string | null; message: string };

@@ -30,7 +30,7 @@ password**. Changing your password signs out your other sessions.
 
 ### Accounts
 
-Sameframe is a closed system: there is no public sign-up. Two global roles exist:
+In private mode Sameframe is a closed system: there is no public sign-up. Two global roles exist:
 
 - **admin** — everything, in every room, plus the Admin page.
 - **user** — what their permission flags allow.
@@ -38,9 +38,10 @@ Sameframe is a closed system: there is no public sign-up. Two global roles exist
 Create people in **Admin → Users → New user** (username, display name, password — use
 *Generate* and send it to them — role and permissions), or send them an invite link.
 
-Passwords can be any length by default, even `1234`: Sameframe only shows a quiet hint that
-short passwords are easy to guess. To require longer ones everywhere a password is set
-(new users, resets, invites, Profile), set `SAMEFRAME_PASSWORD_MIN_LENGTH` on the server.
+Passwords need at least 8 characters by default. In private mode they can be any length,
+even `1234`: Sameframe only shows a quiet hint that short passwords are easy to guess. To
+change the minimum everywhere a password is set (new users, resets, invites,
+Profile), set `SAMEFRAME_PASSWORD_MIN_LENGTH` on the server.
 
 | Permission | Allows | Default for new users |
 |---|---|---|
@@ -511,7 +512,7 @@ the seller sets a new password for you.
 ### For the seller
 
 Setting up plans, payments, codes, the demo and the site's texts is described step by
-step in [examples/hosted](../examples/hosted/README.md). In short: **Admin → Plans**
+step in [examples/production](../examples/production/README.md). In short: **Admin → Plans**
 defines what you sell, **Admin → Orders** is where you confirm manual payments, **Admin →
 Codes** generates voucher codes, **Admin → Site** holds the name, texts, payment
 instructions, demo and legal pages, and **Admin → Users → Set plan…** gives or removes a

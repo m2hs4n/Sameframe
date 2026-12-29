@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/client';
 import type { Order, Plan, SiteSettings, Subscription, Voucher } from '../api/types';
-import { onPublicAddress, setupChecklist } from './checklist';
+import { setupChecklist } from './checklist';
 import { checkWhole, fieldError } from './fields';
 import { endOfDay, grantBody, grantError, planCell, toDateInput } from './grant';
 import { applyOrder, ordersQuery, pendingBadge } from './orders';
@@ -242,17 +242,15 @@ describe('setup checklist', () => {
 	const run = (
 		s: Partial<SiteSettings> = {},
 		site = { plans: [] as Plan[], payments: { manual: true, stripe: false } },
-		location = { protocol: 'http:', hostname: 'localhost' }
+		publicUrl = false
 	) =>
-		setupChecklist({ site, settings: { ...SETTINGS, ...s }, location })
+		setupChecklist({ site, settings: { ...SETTINGS, ...s }, publicUrl })
 			.filter((i) => i.done)
 			.map((i) => i.key);
 
 	it('starts with nothing done', () => expect(run()).toEqual([]));
 	it('ticks each line for its own reason', () => {
-		expect(run({}, undefined, { protocol: 'https:', hostname: 'watch.example' })).toEqual([
-			'address'
-		]);
+		expect(run({}, undefined, true)).toEqual(['address']);
 		expect(run({}, { plans: [plan], payments: { manual: true, stripe: false } })).toEqual([
 			'plans'
 		]);
@@ -264,12 +262,6 @@ describe('setup checklist', () => {
 		expect(run({ demo: { enabled: false, media, seats: 2 } })).toEqual([]);
 		expect(run({ terms: 'x' })).toEqual([]);
 		expect(run({ terms: 'x', privacy: 'y' })).toEqual(['legal']);
-	});
-	it('only an https address that is not this machine counts as public', () => {
-		expect(onPublicAddress({ protocol: 'https:', hostname: 'localhost' })).toBe(false);
-		expect(onPublicAddress({ protocol: 'https:', hostname: '127.0.0.1' })).toBe(false);
-		expect(onPublicAddress({ protocol: 'https:', hostname: '[::1]' })).toBe(false);
-		expect(onPublicAddress({ protocol: 'http:', hostname: 'watch.example' })).toBe(false);
 	});
 });
 
@@ -350,9 +342,9 @@ describe('site settings', () => {
 	});
 	it('saves only what changed in the group', () => {
 		const draft = { ...SETTINGS, tagline: 'Hi', terms: 'T' };
-		expect(groupPatch('identity', 'hosted', draft, SETTINGS)).toEqual({ tagline: 'Hi' });
-		expect(groupPatch('legal', 'hosted', draft, SETTINGS)).toEqual({ terms: 'T' });
-		expect(groupPatch('demo', 'hosted', draft, SETTINGS)).toBeNull();
+		expect(groupPatch('identity', 'production', draft, SETTINGS)).toEqual({ tagline: 'Hi' });
+		expect(groupPatch('legal', 'production', draft, SETTINGS)).toEqual({ terms: 'T' });
+		expect(groupPatch('demo', 'production', draft, SETTINGS)).toBeNull();
 	});
 	it('a demo needs something to play', () => {
 		const demo = (media: SiteSettings['demo']['media'], enabled = true) =>
@@ -381,6 +373,10 @@ describe('server field errors', () => {
 		expect(fieldError(bad('This address is taken.', 'email'))).toEqual({
 			field: 'email',
 			message: 'This address is taken.'
+		});
+		expect(fieldError(bad('demo.seats: 1–10.', 'demo.seats'))).toEqual({
+			field: 'demo.seats',
+			message: '1–10.'
 		});
 		expect(fieldError(bad('Sorry: no.'))).toEqual({ field: null, message: 'Sorry: no.' });
 	});

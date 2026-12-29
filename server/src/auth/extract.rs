@@ -24,14 +24,14 @@ pub struct AuthUser {
 }
 
 impl AuthUser {
-    /// Effective capability flags (derived in hosted mode; see `entitlements`).
+    /// Effective capability flags (derived in production mode; see `entitlements`).
     pub fn caps(&self) -> Caps {
         self.entitlement.caps(&self.user)
     }
 
-    /// The library items this user may see and act on (HOSTED §5.4).
+    /// The library items this user may see and act on (PRODUCTION §5.4).
     pub fn library_scope(&self, mode: Mode) -> Scope<'_> {
-        if !mode.is_hosted() {
+        if !mode.is_production() {
             Scope::ALL
         } else if self.user.is_admin() {
             Scope::own_and_shared(&self.user.id)
@@ -49,7 +49,7 @@ impl AuthUser {
 impl AuthUser {
     /// The signed-in user of a request with these headers: `None` without a cookie, with
     /// an unknown or expired session, or for a disabled account. Account sessions slide
-    /// (re-stamped at most every few minutes); guest sessions never do (HOSTED §3.3).
+    /// (re-stamped at most every few minutes); guest sessions never do (PRODUCTION §3.3).
     pub async fn resolve(headers: &HeaderMap, state: &AppState) -> ApiResult<Option<AuthUser>> {
         let Some(token) = session::token_from_headers(headers) else {
             return Ok(None);

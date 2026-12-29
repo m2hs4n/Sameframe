@@ -1,4 +1,4 @@
-/** Whether the library can take more, and why not (HOSTED §5.1, §12.3). Pure. */
+/** Whether the library can take more, and why not (PRODUCTION §5.1, §12.3). Pure. */
 import { ApiError } from '../api/client';
 import type { Account } from '../api/types';
 import { isSubscriptionActive } from './plans';

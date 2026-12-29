@@ -1,4 +1,4 @@
-/** "Set plan…" on a user, and how a user's plan reads in the table (HOSTED §7.5, §12.5). Pure. */
+/** "Set plan…" on a user, and how a user's plan reads in the table (PRODUCTION §7.5, §12.5). Pure. */
 import type { SetSubscriptionBody, Subscription } from '../api/types';
 import { isSubscriptionActive } from '../billing/plans';
 import { formatDate, timeLeft } from '../billing/price';

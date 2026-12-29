@@ -41,7 +41,7 @@ export function effectivePerms(
 
 /**
  * The room default a permission falls back to when a member has no override. A guest starts
- * without control and queue whatever the room says (HOSTED §3.3).
+ * without control and queue whatever the room says (PRODUCTION §3.3).
  */
 export function permDefault(
 	settings: RoomSettings | null | undefined,
@@ -90,7 +90,7 @@ export function canModerate(
 
 /**
  * Whether `actor` may transfer ownership to `target` (owner-like, any other member). A guest
- * can neither own nor moderate a room (HOSTED §3.3).
+ * can neither own nor moderate a room (PRODUCTION §3.3).
  */
 export function canTransfer(actor: Actor, target: Pick<Member, 'user' | 'role'>): boolean {
 	return (

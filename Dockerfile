@@ -122,7 +122,7 @@ ENV SAMEFRAME_DATA_DIR=/data \
 
 ARG VERSION=dev
 ARG REVISION=
-LABEL org.opencontainers.image.title="Sameframe" \
+LABEL org.opencontainers.image.title="Sameframe Production" \
       org.opencontainers.image.description="Self-hosted, account-based watch-together server" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="$VERSION" \

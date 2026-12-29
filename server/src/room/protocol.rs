@@ -14,7 +14,7 @@ pub struct UserRef {
     pub id: String,
     pub name: String,
     pub avatar_color: String,
-    /// A guest without an account (HOSTED §3.3). Absent in JSON persisted before 0.2.
+    /// A guest without an account (PRODUCTION §3.3). Absent in JSON persisted before 0.2.
     #[serde(default)]
     pub guest: bool,
 }
@@ -105,7 +105,7 @@ pub struct RoomSettings {
     pub default_chat: bool,
     pub default_call: bool,
     pub autoplay_next: bool,
-    /// People without an account may join through the room's public link (HOSTED §3.3).
+    /// People without an account may join through the room's public link (PRODUCTION §3.3).
     pub guest_access: bool,
 }
 
@@ -382,7 +382,7 @@ pub enum KickReason {
     /// The user opened more connections to the room than allowed; the oldest one goes.
     /// Closed with 4001 so the displaced tab does not reconnect and push out another one.
     TooManyConnections,
-    /// The room's public link was switched off or reset; its guests are gone (HOSTED §3.3).
+    /// The room's public link was switched off or reset; its guests are gone (PRODUCTION §3.3).
     GuestAccessOff,
 }
 

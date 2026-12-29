@@ -24,14 +24,14 @@
 	import SystemTab from '#lib/components/admin/SystemTab.svelte';
 	import UsersTab from '#lib/components/admin/UsersTab.svelte';
 
-	/** `overview` is the hosted name (and place) of private mode's `system`. */
+	/** `overview` is the production name (and place) of private mode's `system`. */
 	type Tab = AdminTab | 'system';
 
-	const hosted = site.hosted;
+	const production = site.production;
 	let pending = $state<number | null>(null);
 
 	const tabs = $derived<TabItem<Tab>[]>(
-		hosted
+		production
 			? [
 					{ value: 'overview', label: 'Overview', icon: Activity },
 					{ value: 'users', label: 'Users', icon: Users },
@@ -48,10 +48,10 @@
 					{ value: 'site', label: 'Site', icon: Globe }
 				]
 	);
-	const first: Tab = hosted ? 'overview' : 'users';
+	const first: Tab = production ? 'overview' : 'users';
 
 	function known(v: string | null): Tab {
-		if (hosted && v === 'system') return 'overview';
+		if (production && v === 'system') return 'overview';
 		return tabs.find((t) => t.value === v)?.value ?? first;
 	}
 	const initial = known(page.url.searchParams.get('tab'));
@@ -77,13 +77,14 @@
 
 	async function countPending() {
 		try {
-			pending = (await admin.listAllOrders({ status: 'pending' })).length;
+			pending = (await admin.stats()).pendingOrders ?? null;
 		} catch {
 			/* the badge can wait */
 		}
 	}
 	$effect(() => {
-		if (hosted) void countPending();
+		// The overview loads the same stats and hands them over.
+		if (production && initial !== 'overview') void countPending();
 	});
 </script>
 
@@ -91,24 +92,26 @@
 
 <PageHeader
 	title="Admin"
-	description={hosted
+	description={production
 		? 'Your shop, its accounts and the server.'
 		: 'Accounts, invite links and server health.'}
 />
 
 <Tabs bind:value={tab} items={tabs} label="Admin sections" class="mt-5" onValueChange={onTab}>
-	{#if hosted}
+	{#if production}
 		<TabPanel value="overview" class="pt-5">
 			<!-- Built anew on every visit: the checklist shows what was just fixed elsewhere. -->
 			{#if tab === 'overview'}
-				<SystemTab hosted>
-					{#snippet top()}<SetupChecklist onopen={open} />{/snippet}
+				<SystemTab production onstats={(s) => (pending = s.pendingOrders ?? null)}>
+					{#snippet top(stats)}
+						<SetupChecklist publicUrl={stats ? (stats.publicUrl ?? false) : null} onopen={open} />
+					{/snippet}
 				</SystemTab>
 			{/if}
 		</TabPanel>
 	{/if}
 	<TabPanel value="users" class="pt-5"><UsersTab /></TabPanel>
-	{#if hosted}
+	{#if production}
 		<TabPanel value="plans" class="pt-5">
 			{#if visited.has('plans')}<PlansTab />{/if}
 		</TabPanel>
@@ -122,7 +125,7 @@
 		</TabPanel>
 	{/if}
 	<TabPanel value="invites" class="pt-5"><InvitesTab /></TabPanel>
-	{#if !hosted}<TabPanel value="system" class="pt-5"><SystemTab /></TabPanel>{/if}
+	{#if !production}<TabPanel value="system" class="pt-5"><SystemTab /></TabPanel>{/if}
 	<TabPanel value="site" class="pt-5">
 		{#if visited.has('site')}<SiteTab focus={siteFocus} />{/if}
 	</TabPanel>

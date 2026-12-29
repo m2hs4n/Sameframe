@@ -1,4 +1,4 @@
-//! Hosted edition, part 2a (HOSTED.md §3.1, §4.3, §5, §10): library privacy, the
+//! Production edition, part 2a (PRODUCTION.md §3.1, §4.3, §5, §10): library privacy, the
 //! byte-serving rule, storage quotas, room limits, suspension, seats, calls, account
 //! deletion and e-mail changes.
 
@@ -21,17 +21,17 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-async fn hosted_with(env: &[(&str, &str)]) -> TestApp {
-    let mut all = vec![("SAMEFRAME_MODE", "hosted")];
+async fn production_with(env: &[(&str, &str)]) -> TestApp {
+    let mut all = vec![("SAMEFRAME_MODE", "production")];
     all.extend_from_slice(env);
     common::spawn_with_env(&all).await
 }
 
-async fn hosted() -> TestApp {
-    hosted_with(&[]).await
+async fn production() -> TestApp {
+    production_with(&[]).await
 }
 
-/// Signs up `username` (hosted) and returns the signed-in client and the user's id.
+/// Signs up `username` (production) and returns the signed-in client and the user's id.
 async fn signup(app: &TestApp, username: &str) -> (Client, String) {
     let mut c = app.client();
     let body = json!({ "username": username, "email": format!("{username}@example.com"),
@@ -194,7 +194,7 @@ fn ids(list: &Value) -> Vec<String> {
 
 #[tokio::test]
 async fn a_second_user_finds_nothing_of_the_first() {
-    let app = hosted_with(&[
+    let app = production_with(&[
         ("SAMEFRAME_YTDLP_BIN", "/bin/true"),
         ("SAMEFRAME_ALLOW_PRIVATE_DOWNLOADS", "true"),
     ])
@@ -393,7 +393,7 @@ async fn a_second_user_finds_nothing_of_the_first() {
 
 #[tokio::test]
 async fn folders_are_per_owner_and_shared_ones_belong_to_admins() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let p = plan(&admin, "Plus", json!({})).await;
     let (alice, a_id) = signup(&app, "alice").await;
@@ -439,7 +439,7 @@ async fn folders_are_per_owner_and_shared_ones_belong_to_admins() {
 
 #[tokio::test]
 async fn library_events_reach_only_the_owner() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let p = plan(&admin, "Plus", json!({})).await;
     let (alice, a_id) = signup(&app, "alice").await;
@@ -483,7 +483,7 @@ async fn library_events_reach_only_the_owner() {
 
 #[tokio::test]
 async fn only_own_files_can_be_queued() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let p = plan(&admin, "Plus", json!({})).await;
     let (alice, a_id) = signup(&app, "alice").await;
@@ -507,7 +507,7 @@ async fn only_own_files_can_be_queued() {
 
 #[tokio::test]
 async fn bytes_are_served_on_room_ground_while_connected() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let p = plan(&admin, "Plus", json!({})).await;
     let (alice, a_id) = signup(&app, "alice").await;
@@ -604,7 +604,7 @@ async fn private_mode_serves_any_account() {
 
 #[tokio::test]
 async fn uploads_respect_the_storage_quota() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let p = plan(&admin, "Tiny", json!({ "storageMb": 1 })).await;
     let (sam, id) = signup(&app, "sam").await;
@@ -644,7 +644,7 @@ async fn uploads_respect_the_storage_quota() {
 
 #[tokio::test]
 async fn downloads_respect_the_quota_and_the_job_limit() {
-    let app = hosted_with(&[
+    let app = production_with(&[
         ("SAMEFRAME_YTDLP_BIN", "/bin/true"),
         ("SAMEFRAME_ALLOW_PRIVATE_DOWNLOADS", "true"),
     ])
@@ -691,7 +691,7 @@ async fn a_download_that_outgrows_the_storage_fails() {
     let audio = common::media::m4a(fixtures.path());
     let fake = common::media::fake_ytdlp(fixtures.path(), &video, &audio);
     let fake = fake.to_str().unwrap().to_owned();
-    let app = hosted_with(&[
+    let app = production_with(&[
         ("SAMEFRAME_YTDLP_BIN", fake.as_str()),
         ("SAMEFRAME_ALLOW_PRIVATE_DOWNLOADS", "true"),
     ])
@@ -725,7 +725,7 @@ async fn a_download_that_outgrows_the_storage_fails() {
 
 #[tokio::test]
 async fn room_limit_listing_and_public_link_switch() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let p = plan(&admin, "One", json!({ "maxRooms": 1 })).await;
     let (alice, a_id) = signup(&app, "alice").await;
@@ -814,7 +814,7 @@ async fn room_limit_listing_and_public_link_switch() {
 
 #[tokio::test]
 async fn rooms_are_suspended_when_the_plan_ends() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let p = plan(&admin, "Plus", json!({})).await;
     let (alice, a_id) = signup(&app, "alice").await;
@@ -849,7 +849,7 @@ async fn rooms_are_suspended_when_the_plan_ends() {
 
 #[tokio::test]
 async fn seats_count_people_not_tabs() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let two = plan(&admin, "Two", json!({ "maxViewers": 2 })).await;
     let four = plan(&admin, "Four", json!({ "maxViewers": 4 })).await;
@@ -892,7 +892,7 @@ async fn seats_count_people_not_tabs() {
 
 #[tokio::test]
 async fn calls_follow_the_owners_plan() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let silent = plan(&admin, "Silent", json!({ "calls": false })).await;
     let talk = plan(&admin, "Talk", json!({ "calls": true })).await;
@@ -933,7 +933,7 @@ async fn calls_follow_the_owners_plan() {
 
 #[tokio::test]
 async fn deleting_an_account_takes_its_files_and_rooms() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let p = plan(&admin, "Plus", json!({})).await;
     let (sam, id) = signup(&app, "sam").await;
@@ -993,7 +993,7 @@ async fn deleting_an_account_takes_its_files_and_rooms() {
         .await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
 
-    // An admin deleting a user removes their files too (hosted mode).
+    // An admin deleting a user removes their files too (production mode).
     let (kim, kim_id) = signup(&app, "kim").await;
     drop(kim);
     let theirs = add_file(&app, &db, Some(&kim_id), None, 10).await;
@@ -1024,7 +1024,7 @@ async fn private_mode_keeps_a_deleted_users_files() {
 
 #[tokio::test]
 async fn changing_the_email_address() {
-    let app = hosted().await;
+    let app = production().await;
     let admin = app.admin().await;
     let (sam, id) = signup(&app, "sam").await;
     let (_kim, kim_id) = signup(&app, "kim").await;

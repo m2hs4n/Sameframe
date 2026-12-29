@@ -4,14 +4,14 @@
 # every variable in .env is passed to the container. The first admin password is printed
 # once in the log:  docker compose logs sameframe | grep -A3 "first admin"
 
-name: sameframe
+name: sameframe-production
 
 services:
   sameframe:
     # Builds from this repository. To use a published image instead, comment out `build:`
     # and uncomment `image:` (replace OWNER with the GitHub user or organisation).
     build: .
-    # image: ghcr.io/OWNER/sameframe:latest
+    # image: ghcr.io/OWNER/sameframe-production:latest
     restart: unless-stopped
     ports:
       - "${SAMEFRAME_PORT:-8080}:8080"

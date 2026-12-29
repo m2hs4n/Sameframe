@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * The landing page (HOSTED §12.1): `/` for signed-out visitors in hosted mode. One page —
+	 * The landing page (PRODUCTION §12.1): `/` for signed-out visitors in production mode. One page —
 	 * bar, hero, how it works, features, pricing, demo, questions, open source, footer.
 	 * Everything the operator wrote (name, texts, plans, contact) is rendered as text.
 	 */

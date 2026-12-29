@@ -3,7 +3,8 @@
 use serde::Serialize;
 use sqlx::{FromRow, SqlitePool};
 
-use super::folders::user_ref;
+use super::folders::{DoomedFile, user_ref};
+use super::{Scope, bind_scope, scope_sql};
 use crate::room::protocol::{Subtitle, UserRef};
 
 /// A file joined with its owner's display data.
@@ -119,6 +120,7 @@ pub async fn api_many(db: &SqlitePool, rows: &[FileRow]) -> sqlx::Result<Vec<Lib
 const SELECT: &str = "SELECT f.*, u.display_name AS owner_name, u.avatar_color AS owner_color
     FROM files f LEFT JOIN users u ON u.id = f.owner_id";
 
+/// Any file, whoever owns it. For internal use; requests go through [`get_in`].
 pub async fn get(db: &SqlitePool, id: &str) -> sqlx::Result<Option<FileRow>> {
     sqlx::query_as(&format!("{SELECT} WHERE f.id = ?"))
         .bind(id)
@@ -126,22 +128,60 @@ pub async fn get(db: &SqlitePool, id: &str) -> sqlx::Result<Option<FileRow>> {
         .await
 }
 
-/// Files directly in `folder` (None = root), by name.
-pub async fn in_folder(db: &SqlitePool, folder: Option<&str>) -> sqlx::Result<Vec<FileRow>> {
-    sqlx::query_as(&format!(
-        "{SELECT} WHERE f.folder_id IS ? ORDER BY f.name COLLATE NOCASE"
-    ))
-    .bind(folder)
-    .fetch_all(db)
-    .await
+/// A file in `scope`; anybody else's does not exist.
+pub async fn get_in(db: &SqlitePool, id: &str, scope: Scope<'_>) -> sqlx::Result<Option<FileRow>> {
+    let sql = format!("{SELECT} WHERE f.id = ? AND {}", scope_sql("f"));
+    let q = sqlx::query_as(&sql).bind(id);
+    bind_scope!(q, scope).fetch_optional(db).await
 }
 
-/// Case-insensitive substring search on names, optionally by kind. At most `limit` rows.
+/// Files in `scope` directly in `folder` (None = root), by name.
+pub async fn in_folder(
+    db: &SqlitePool,
+    folder: Option<&str>,
+    scope: Scope<'_>,
+) -> sqlx::Result<Vec<FileRow>> {
+    let sql = format!(
+        "{SELECT} WHERE f.folder_id IS ? AND {} ORDER BY f.name COLLATE NOCASE",
+        scope_sql("f")
+    );
+    let q = sqlx::query_as(&sql).bind(folder);
+    bind_scope!(q, scope).fetch_all(db).await
+}
+
+/// The owner of a file: `None` if there is no such file, `Some(None)` for a shared one.
+pub async fn owner_of(db: &SqlitePool, id: &str) -> sqlx::Result<Option<Option<String>>> {
+    sqlx::query_scalar("SELECT owner_id FROM files WHERE id = ?")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
+/// Every file a user owns, wherever it is.
+pub async fn owned_by(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<DoomedFile>> {
+    sqlx::query_as("SELECT id, folder_id, storage_path, owner_id FROM files WHERE owner_id = ?")
+        .bind(user_id)
+        .fetch_all(db)
+        .await
+}
+
+/// Deletes every file a user owns (their subtitle rows go with them).
+pub async fn delete_owned_by(db: &SqlitePool, user_id: &str) -> sqlx::Result<u64> {
+    let r = sqlx::query("DELETE FROM files WHERE owner_id = ?")
+        .bind(user_id)
+        .execute(db)
+        .await?;
+    Ok(r.rows_affected())
+}
+
+/// Case-insensitive substring search on names in `scope`, optionally by kind. At most
+/// `limit` rows.
 pub async fn search(
     db: &SqlitePool,
     query: &str,
     kind: Option<&str>,
     limit: i64,
+    scope: Scope<'_>,
 ) -> sqlx::Result<Vec<FileRow>> {
     let escaped: String = query
         .chars()
@@ -150,16 +190,16 @@ pub async fn search(
             c => vec![c],
         })
         .collect();
-    sqlx::query_as(&format!(
-        "{SELECT} WHERE f.name LIKE ? ESCAPE '\\' AND (? IS NULL OR f.kind = ?)
-         ORDER BY f.name COLLATE NOCASE LIMIT ?"
-    ))
-    .bind(format!("%{escaped}%"))
-    .bind(kind)
-    .bind(kind)
-    .bind(limit)
-    .fetch_all(db)
-    .await
+    let sql = format!(
+        "{SELECT} WHERE f.name LIKE ? ESCAPE '\\' AND (? IS NULL OR f.kind = ?) AND {}
+         ORDER BY f.name COLLATE NOCASE LIMIT ?",
+        scope_sql("f")
+    );
+    let q = sqlx::query_as(&sql)
+        .bind(format!("%{escaped}%"))
+        .bind(kind)
+        .bind(kind);
+    bind_scope!(q, scope).bind(limit).fetch_all(db).await
 }
 
 /// Fields of a newly ingested file (status `processing`).

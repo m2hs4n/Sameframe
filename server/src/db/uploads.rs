@@ -14,38 +14,68 @@ pub struct UploadRow {
     pub updated_at: i64,
 }
 
-pub async fn get(db: &SqlitePool, id: &str) -> sqlx::Result<Option<UploadRow>> {
-    sqlx::query_as("SELECT * FROM uploads WHERE id = ?")
+/// The upload `id` of `user_id`; anybody else's does not exist.
+pub async fn get(db: &SqlitePool, id: &str, user_id: &str) -> sqlx::Result<Option<UploadRow>> {
+    sqlx::query_as("SELECT * FROM uploads WHERE id = ? AND user_id = ?")
         .bind(id)
+        .bind(user_id)
         .fetch_optional(db)
         .await
 }
 
-/// Inserts an upload unless `user_id` already has `max_open` of them (atomically: SQLite
-/// serialises writes). Returns whether it was inserted.
-#[allow(clippy::too_many_arguments)]
+/// Ids of a user's open uploads.
+pub async fn ids_of_user(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar("SELECT id FROM uploads WHERE user_id = ?")
+        .bind(user_id)
+        .fetch_all(db)
+        .await
+}
+
+pub async fn count_for_user(db: &SqlitePool, user_id: &str) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM uploads WHERE user_id = ?")
+        .bind(user_id)
+        .fetch_one(db)
+        .await
+}
+
+/// A new upload.
+pub struct NewUpload<'a> {
+    pub id: &'a str,
+    pub user_id: &'a str,
+    pub folder_id: Option<&'a str>,
+    pub name: &'a str,
+    pub size: i64,
+}
+
+/// Inserts an upload unless `user_id` already has `max_open` of them, or (with a `quota`)
+/// their library files, open uploads, `extra_used` bytes and this one would exceed it
+/// (HOSTED §5.1). Atomic: SQLite serialises writes. Returns whether it was inserted.
 pub async fn insert(
     db: &SqlitePool,
-    id: &str,
-    user_id: &str,
-    folder_id: Option<&str>,
-    name: &str,
-    size: i64,
+    u: &NewUpload<'_>,
     now: i64,
     max_open: i64,
+    quota: Option<i64>,
+    extra_used: i64,
 ) -> sqlx::Result<bool> {
     let r = sqlx::query(
         "INSERT INTO uploads (id, user_id, folder_id, name, size, received, created_at, updated_at)
          SELECT ?1, ?2, ?3, ?4, ?5, 0, ?6, ?6
-         WHERE (SELECT COUNT(*) FROM uploads WHERE user_id = ?2) < ?7",
+         WHERE (SELECT COUNT(*) FROM uploads WHERE user_id = ?2) < ?7
+           AND (?8 IS NULL OR
+                (SELECT COALESCE(SUM(size), 0) FROM files WHERE owner_id = ?2)
+                + (SELECT COALESCE(SUM(size), 0) FROM uploads WHERE user_id = ?2)
+                + ?9 + ?5 <= ?8)",
     )
-    .bind(id)
-    .bind(user_id)
-    .bind(folder_id)
-    .bind(name)
-    .bind(size)
+    .bind(u.id)
+    .bind(u.user_id)
+    .bind(u.folder_id)
+    .bind(u.name)
+    .bind(u.size)
     .bind(now)
     .bind(max_open)
+    .bind(quota)
+    .bind(extra_used)
     .execute(db)
     .await?;
     Ok(r.rows_affected() > 0)

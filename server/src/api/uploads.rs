@@ -23,7 +23,8 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt, BufWriter};
 use super::Body;
 use crate::auth::AuthUser;
 use crate::db;
-use crate::db::uploads::UploadRow;
+use crate::db::uploads::{NewUpload, UploadRow};
+use crate::entitlements;
 use crate::error::{ApiError, ApiResult};
 use crate::media::process::{self, Job};
 use crate::media::resolve::AUDIO_EXT;
@@ -75,10 +76,18 @@ fn upload_json(u: &UploadRow) -> Value {
 
 /// The caller's upload. Others' uploads do not exist as far as the caller can tell.
 async fn load(state: &AppState, auth: &AuthUser, id: &str) -> ApiResult<UploadRow> {
-    db::uploads::get(&state.db, id)
+    db::uploads::get(&state.db, id, &auth.user.id)
         .await?
-        .filter(|u| u.user_id == auth.user.id)
         .ok_or_else(|| ApiError::not_found("No such upload."))
+}
+
+/// `413 quota_exceeded`: a file of `size` bytes does not fit in what is left.
+fn does_not_fit(left: i64) -> ApiError {
+    const MB: i64 = 1024 * 1024;
+    ApiError::quota_exceeded(format!(
+        "This file does not fit in your storage ({} MB free).",
+        left.max(0) / MB
+    ))
 }
 
 #[derive(Deserialize)]
@@ -109,10 +118,15 @@ async fn create(
             state.config.max_upload_mb
         )));
     }
-    if let Some(folder) = req.folder_id.as_deref()
-        && !db::folders::exists(&state.db, folder).await?
-    {
-        return Err(ApiError::not_found("The target folder does not exist."));
+    super::library::target_folder(&state, &auth, req.folder_id.as_deref()).await?;
+    // The plan's storage (HOSTED §5.1): the per-file cap is what is left of it.
+    let quota = auth.entitlement.storage_limit();
+    let downloading = state.downloads.bytes_of(&auth.user.id);
+    if let Some(limit) = quota {
+        let used = entitlements::storage_used(&state.db, &state.downloads, &auth.user.id).await?;
+        if used.saturating_add(req.size) > limit {
+            return Err(does_not_fit(limit - used));
+        }
     }
     tokio::fs::create_dir_all(state.config.tmp_dir())
         .await
@@ -133,20 +147,24 @@ async fn create(
         .await
         .map_err(|e| anyhow::anyhow!(e))?;
     let now = util::now_ms();
-    let inserted = db::uploads::insert(
-        &state.db,
-        &id,
-        &auth.user.id,
-        req.folder_id.as_deref(),
-        &name,
-        req.size,
-        now,
-        MAX_OPEN_PER_USER,
-    )
-    .await;
+    let new = NewUpload {
+        id: &id,
+        user_id: &auth.user.id,
+        folder_id: req.folder_id.as_deref(),
+        name: &name,
+        size: req.size,
+    };
+    let inserted =
+        db::uploads::insert(&state.db, &new, now, MAX_OPEN_PER_USER, quota, downloading).await;
     if !matches!(inserted, Ok(true)) {
         storage::remove_quietly(&tmp).await;
         inserted?;
+        // Refused atomically: too many open uploads, or a concurrent one took the space.
+        if db::uploads::count_for_user(&state.db, &auth.user.id).await? < MAX_OPEN_PER_USER {
+            let used =
+                entitlements::storage_used(&state.db, &state.downloads, &auth.user.id).await?;
+            return Err(does_not_fit(quota.unwrap_or(0) - used));
+        }
         return Err(ApiError::rate_limited(format!(
             "You have {MAX_OPEN_PER_USER} unfinished uploads. Finish or cancel some first."
         )));

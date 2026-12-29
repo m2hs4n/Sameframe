@@ -233,11 +233,12 @@ pub fn format_selector(quality: &str) -> String {
 
 /// Arguments for the actual download into `dir` (files named `media.<ext>`). With
 /// `subs_dir`, the subtitles the site offers (not auto-generated ones, not live chat) are
-/// written there as `sub.<lang>.<ext>`, converted to WebVTT where yt-dlp can.
+/// written there as `sub.<lang>.<ext>`, converted to WebVTT where yt-dlp can. Formats
+/// bigger than `max_bytes` are refused.
 pub fn download_args(
     url: &str,
     quality: &str,
-    max_mb: u64,
+    max_bytes: u64,
     dir: &Path,
     cache_dir: &Path,
     subs_dir: Option<&Path>,
@@ -260,7 +261,7 @@ pub fn download_args(
         "--merge-output-format",
         "mp4",
         "--max-filesize",
-        &format!("{max_mb}M"),
+        &max_bytes.to_string(),
         "-o",
     ]
     .iter()
@@ -558,7 +559,7 @@ mod tests {
         let args = download_args(
             "https://x.example/v",
             "1080",
-            100,
+            100 * 1024 * 1024,
             Path::new("/data/tmp/dl-1"),
             Path::new("/data/cache/yt-dlp"),
             None,
@@ -567,7 +568,7 @@ mod tests {
         let pos = |a: &str| args.iter().position(|x| x == a).unwrap();
         assert_eq!(args[pos("-o") + 1], "/data/tmp/dl-1/media.%(ext)s");
         assert!(!args.iter().any(|a| a.contains("sub")));
-        assert_eq!(args[pos("--max-filesize") + 1], "100M");
+        assert_eq!(args[pos("--max-filesize") + 1], "104857600");
         assert_eq!(args[pos("--merge-output-format") + 1], "mp4");
         assert!(args.contains(&"--no-playlist".to_owned()));
         assert!(args.contains(&"--cache-dir=/data/cache/yt-dlp".to_owned()));

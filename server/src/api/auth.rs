@@ -155,11 +155,24 @@ async fn me(
     (h, Json(json!({ "user": auth.to_api() })))
 }
 
+/// `400 wrong_password`: the current password does not match.
+pub(super) fn wrong_password() -> ApiError {
+    ApiError::new(
+        StatusCode::BAD_REQUEST,
+        "wrong_password",
+        "Your current password is not correct.",
+    )
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateMe {
     display_name: Option<String>,
     avatar_color: Option<String>,
+    /// A new address needs `password` (HOSTED §10.1); `null` clears it in private mode.
+    #[serde(default, deserialize_with = "crate::room::protocol::present")]
+    email: Option<Option<String>>,
+    password: Option<String>,
 }
 
 async fn update_me(
@@ -172,6 +185,16 @@ async fn update_me(
         .map(|n| validate_display_name(&n))
         .transpose()?;
     let avatar_color = req.avatar_color.map(|c| validate_color(&c)).transpose()?;
+    if let Some(email) = &req.email {
+        if let Some(e) = email.as_deref().filter(|e| !e.trim().is_empty()) {
+            validate_email(e)?;
+        }
+        let password = req.password.clone().unwrap_or_default();
+        if !password::verify(password, Some(auth.user.password_hash.clone())).await {
+            return Err(wrong_password());
+        }
+        super::admin::set_email(&state, &auth.user.id, email.as_deref()).await?;
+    }
     // Only the profile columns: a stale snapshot must never write back role, flags or
     // `disabled` that an admin changed meanwhile.
     let user = db::users::update_profile(
@@ -199,13 +222,7 @@ async fn change_password(
 ) -> ApiResult<StatusCode> {
     validate_password(&req.new, state.config.password_min_length)?;
     let user = auth.user;
-    let wrong = || {
-        ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "wrong_password",
-            "Your current password is not correct.",
-        )
-    };
+    let wrong = wrong_password;
     if !password::verify(req.current, Some(user.password_hash.clone())).await {
         return Err(wrong());
     }

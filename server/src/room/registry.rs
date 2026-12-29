@@ -1,7 +1,7 @@
 //! Room id → live actor. Actors are spawned lazily on first join and unload themselves
 //! after being empty for a while.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,7 +13,8 @@ use tokio_util::task::TaskTracker;
 
 use super::actor::{self, ActorMsg, SessionFilter};
 use super::protocol::{Media, MediaKind, MediaSource, Playback, RoomSettingsPatch, Subtitle};
-use super::state::{RoomInit, UserBrief};
+use super::state::{RoomInit, RoomPolicy, UserBrief};
+use crate::config::Mode;
 use crate::db;
 use crate::ice::IceConfig;
 use crate::room::protocol::KickReason;
@@ -41,7 +42,20 @@ impl From<&Media> for NowPlaying {
 #[derive(Default)]
 pub struct LiveInfo {
     pub online: AtomicUsize,
+    /// Connected people who take a seat (admins do not; HOSTED §5.2).
+    pub seated: AtomicUsize,
     pub now_playing: Mutex<Option<NowPlaying>>,
+    /// Who is connected and which library files are on air or queued: ground (c) of the
+    /// byte-serving rule (HOSTED §5.4), republished by the actor when either changes.
+    pub access: Mutex<LiveAccess>,
+}
+
+#[derive(Debug, Default)]
+pub struct LiveAccess {
+    /// Users with at least one connection.
+    pub users: HashSet<String>,
+    /// Library file ids of the current media and the queue.
+    pub files: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -66,6 +80,7 @@ struct Inner {
     db: SqlitePool,
     http: reqwest::Client,
     calls: CallSettings,
+    mode: Mode,
     rooms: Mutex<HashMap<String, RoomHandle>>,
     /// Serialises loads so a room is never spawned twice.
     load_lock: tokio::sync::Mutex<()>,
@@ -75,11 +90,12 @@ struct Inner {
 }
 
 impl Registry {
-    pub fn new(db: SqlitePool, http: reqwest::Client, calls: CallSettings) -> Self {
+    pub fn new(db: SqlitePool, http: reqwest::Client, calls: CallSettings, mode: Mode) -> Self {
         Self(Arc::new(Inner {
             db,
             http,
             calls,
+            mode,
             rooms: Mutex::new(HashMap::new()),
             load_lock: tokio::sync::Mutex::new(()),
             generation: AtomicU64::new(0),
@@ -99,6 +115,9 @@ impl Registry {
     }
     pub(super) fn calls(&self) -> &CallSettings {
         &self.0.calls
+    }
+    pub(super) fn mode(&self) -> Mode {
+        self.0.mode
     }
 
     /// The handle of a running actor.
@@ -120,7 +139,12 @@ impl Registry {
         if self.0.shutting_down.load(Ordering::SeqCst) {
             anyhow::bail!("server is shutting down");
         }
-        let Some(init) = load(&self.0.db, id, self.0.calls.max).await? else {
+        let policy = RoomPolicy {
+            hosted: self.0.mode.is_hosted(),
+            // Every join brings the owner's current terms (`ActorMsg::Join::calls`).
+            calls: true,
+        };
+        let Some(init) = load(&self.0.db, id, self.0.calls.max, policy).await? else {
             return Ok(None);
         };
         let generation = self.0.generation.fetch_add(1, Ordering::Relaxed);
@@ -155,6 +179,31 @@ impl Registry {
             .values()
             .cloned()
             .collect()
+    }
+
+    /// Whether `user_id` is connected to a live room that is playing or has queued the
+    /// library file `file_id` (HOSTED §5.4, ground c). Memory only: one pass over the live
+    /// rooms, two set lookups each.
+    pub fn plays_file_for(&self, user_id: &str, file_id: &str) -> bool {
+        let map = self.0.rooms.lock().expect("registry lock");
+        map.values().filter(|h| !h.tx.is_closed()).any(|h| {
+            let a = h.live.access.lock().expect("live lock");
+            a.users.contains(user_id) && a.files.contains(file_id)
+        })
+    }
+
+    /// `(seated people, whether user_id is connected)` of a live room.
+    pub fn seats(&self, id: &str, user_id: &str) -> Option<(usize, bool)> {
+        let h = self.get_live(id)?;
+        let seated = h.live.seated.load(Ordering::Relaxed);
+        let present = h
+            .live
+            .access
+            .lock()
+            .expect("live lock")
+            .users
+            .contains(user_id);
+        Some((seated, present))
     }
 
     /// `(online users, now playing)` of a live room.
@@ -234,7 +283,12 @@ impl Registry {
 }
 
 /// Builds a room from the database. After a restart a room resumes paused where it was.
-async fn load(db: &SqlitePool, id: &str, call_max: usize) -> anyhow::Result<Option<RoomInit>> {
+async fn load(
+    db: &SqlitePool,
+    id: &str,
+    call_max: usize,
+    policy: RoomPolicy,
+) -> anyhow::Result<Option<RoomInit>> {
     let Some(row) = db::rooms::get(db, id).await? else {
         return Ok(None);
     };
@@ -262,6 +316,7 @@ async fn load(db: &SqlitePool, id: &str, call_max: usize) -> anyhow::Result<Opti
         chat_id_prefix: format!("{}-", util::random_id(6)),
         call_max,
         new_peer_id: || util::random_id(12),
+        policy,
     }))
 }
 

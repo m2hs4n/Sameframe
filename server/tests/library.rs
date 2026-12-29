@@ -810,7 +810,14 @@ async fn uploads_stop_at_the_free_space_floor() {
     let db = sameframe_server::db::connect(&app.data.join("sameframe.db"))
         .await
         .unwrap();
-    let ok = sameframe_server::db::uploads::insert(&db, "up1", &up_id, None, "a.mp4", 10, 1, 20)
+    let new = sameframe_server::db::uploads::NewUpload {
+        id: "up1",
+        user_id: &up_id,
+        folder_id: None,
+        name: "a.mp4",
+        size: 10,
+    };
+    let ok = sameframe_server::db::uploads::insert(&db, &new, 1, 20, None, 0)
         .await
         .unwrap();
     assert!(ok);

@@ -1,7 +1,11 @@
 //! Library browsing and management (PROTOCOL §2.6). Streaming lives in `api::stream`.
 //!
-//! Everyone may browse. `canUpload` creates folders; the creator/owner, `canManageLibrary`
-//! and admins rename, move, delete and convert (ARCHITECTURE §6.1, §8).
+//! Private mode: everyone may browse the one shared library. `canUpload` creates folders;
+//! the creator/owner, `canManageLibrary` and admins rename, move, delete and convert
+//! (ARCHITECTURE §6.1, §8).
+//!
+//! Hosted mode: every user has their own library (HOSTED §5.4). Every query is limited to
+//! the caller's [`Scope`] in its SQL, so anybody else's ids answer `404`.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -13,6 +17,7 @@ use serde_json::{Value, json};
 use super::Body;
 use crate::auth::AuthUser;
 use crate::db;
+use crate::db::Scope;
 use crate::db::files::{FAILED, FileRow, PROCESSING};
 use crate::db::folders::FolderRow;
 use crate::error::{ApiError, ApiResult};
@@ -50,22 +55,33 @@ fn validate_name(raw: &str) -> ApiResult<String> {
     names::validate_name(raw).map_err(ApiError::bad_request)
 }
 
-async fn load_folder(state: &AppState, id: &str) -> ApiResult<FolderRow> {
-    db::folders::get(&state.db, id)
+/// The caller's library scope.
+pub(super) fn scope<'a>(state: &AppState, auth: &'a AuthUser) -> Scope<'a> {
+    auth.library_scope(state.config.mode)
+}
+
+async fn load_folder(state: &AppState, auth: &AuthUser, id: &str) -> ApiResult<FolderRow> {
+    db::folders::get_in(&state.db, id, scope(state, auth))
         .await?
         .ok_or_else(|| ApiError::not_found("This folder does not exist."))
 }
 
-pub(super) async fn load_file(state: &AppState, id: &str) -> ApiResult<FileRow> {
-    db::files::get(&state.db, id)
+/// A file in the caller's library.
+pub(super) async fn load_file(state: &AppState, auth: &AuthUser, id: &str) -> ApiResult<FileRow> {
+    db::files::get_in(&state.db, id, scope(state, auth))
         .await?
         .ok_or_else(|| ApiError::not_found("No such file."))
 }
 
-/// A target folder for a create/move: `None` (root) or an existing folder.
-async fn target_folder(state: &AppState, id: Option<&str>) -> ApiResult<()> {
+/// A target folder in the caller's library for a create/move/upload/download: `None`
+/// (root) or an existing folder.
+pub(super) async fn target_folder(
+    state: &AppState,
+    auth: &AuthUser,
+    id: Option<&str>,
+) -> ApiResult<()> {
     match id {
-        Some(id) if !db::folders::exists(&state.db, id).await? => {
+        Some(id) if !db::folders::exists_in(&state.db, id, scope(state, auth)).await? => {
             Err(ApiError::not_found("The target folder does not exist."))
         }
         _ => Ok(()),
@@ -83,11 +99,12 @@ struct ListQuery {
 
 async fn list(
     State(state): State<AppState>,
-    _: AuthUser,
+    auth: AuthUser,
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Value>> {
+    let scope = scope(&state, &auth);
     let folder = match q.folder.as_deref().filter(|f| !f.is_empty()) {
-        Some(id) => Some(load_folder(&state, id).await?),
+        Some(id) => Some(load_folder(&state, &auth, id).await?),
         None => None,
     };
     let fid = folder.as_ref().map(|f| f.id.as_str());
@@ -99,8 +116,8 @@ async fn list(
     };
     let (crumbs, folders, files) = tokio::try_join!(
         crumbs,
-        db::folders::children(&state.db, fid),
-        db::files::in_folder(&state.db, fid),
+        db::folders::children(&state.db, fid, scope),
+        db::files::in_folder(&state.db, fid, scope),
     )?;
     let api = |rows: &[FolderRow]| rows.iter().map(FolderRow::to_api).collect::<Vec<_>>();
     let files = db::files::api_many(&state.db, &files).await?;
@@ -121,7 +138,7 @@ struct SearchQuery {
 
 async fn search(
     State(state): State<AppState>,
-    _: AuthUser,
+    auth: AuthUser,
     Query(q): Query<SearchQuery>,
 ) -> ApiResult<Json<Value>> {
     let query = q.q.trim();
@@ -133,13 +150,14 @@ async fn search(
         Some(k @ ("video" | "audio")) => Some(k),
         Some(_) => return Err(ApiError::bad_request("Kind must be video or audio.")),
     };
-    let rows = db::files::search(&state.db, query, kind, SEARCH_LIMIT).await?;
+    let rows =
+        db::files::search(&state.db, query, kind, SEARCH_LIMIT, scope(&state, &auth)).await?;
     let files = db::files::api_many(&state.db, &rows).await?;
     Ok(Json(json!({ "files": files })))
 }
 
-async fn all_folders(State(state): State<AppState>, _: AuthUser) -> ApiResult<Json<Value>> {
-    let folders: Vec<_> = db::folders::all(&state.db)
+async fn all_folders(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
+    let folders: Vec<_> = db::folders::all(&state.db, scope(&state, &auth))
         .await?
         .iter()
         .map(FolderRow::to_api)
@@ -167,9 +185,16 @@ async fn create_folder(
     }
     let name = validate_name(&req.name)?;
     let parent = req.parent_id.as_deref();
-    target_folder(&state, parent).await?;
+    target_folder(&state, &auth, parent).await?;
     let id = util::new_id();
-    match db::folders::insert(&state.db, &id, parent, &name, &auth.user.id, util::now_ms()).await {
+    // Hosted: the folder belongs to its creator (HOSTED §9); private: the shared library.
+    let owner = state
+        .config
+        .mode
+        .is_hosted()
+        .then_some(auth.user.id.as_str());
+    let now = util::now_ms();
+    match db::folders::insert(&state.db, &id, parent, &name, &auth.user.id, owner, now).await {
         Ok(()) => {}
         Err(e) if name_taken(&e) => {
             return Err(ApiError::conflict(
@@ -178,8 +203,8 @@ async fn create_folder(
         }
         Err(e) => return Err(e.into()),
     }
-    state.events.folder(parent);
-    let folder = load_folder(&state, &id).await?;
+    state.events.folder(parent, owner);
+    let folder = load_folder(&state, &auth, &id).await?;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "folder": folder.to_api() })),
@@ -200,7 +225,7 @@ async fn update_folder(
     Path(id): Path<String>,
     Body(req): Body<UpdateFolder>,
 ) -> ApiResult<Json<Value>> {
-    let folder = load_folder(&state, &id).await?;
+    let folder = load_folder(&state, &auth, &id).await?;
     if !may_manage(&auth, folder.created_by.as_deref()) {
         return Err(ApiError::forbidden(
             "You are not allowed to change this folder.",
@@ -215,7 +240,7 @@ async fn update_folder(
         None => folder.parent_id.clone(),
     };
     if parent != folder.parent_id {
-        target_folder(&state, parent.as_deref()).await?;
+        target_folder(&state, &auth, parent.as_deref()).await?;
         let parents = db::folders::parent_map(&state.db).await?;
         if db::folders::creates_cycle(&id, parent.as_deref(), &parents) {
             return Err(ApiError::bad_request(
@@ -232,11 +257,12 @@ async fn update_folder(
         }
         Err(e) => return Err(e.into()),
     }
-    state.events.folder(folder.parent_id.as_deref());
+    let owner = folder.owner_id.as_deref();
+    state.events.folder(folder.parent_id.as_deref(), owner);
     if parent != folder.parent_id {
-        state.events.folder(parent.as_deref());
+        state.events.folder(parent.as_deref(), owner);
     }
-    let folder = load_folder(&state, &id).await?;
+    let folder = load_folder(&state, &auth, &id).await?;
     Ok(Json(json!({ "folder": folder.to_api() })))
 }
 
@@ -245,7 +271,7 @@ async fn delete_folder(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    let folder = load_folder(&state, &id).await?;
+    let folder = load_folder(&state, &auth, &id).await?;
     if !may_manage(&auth, folder.created_by.as_deref()) {
         return Err(ApiError::forbidden(
             "You are not allowed to delete this folder.",
@@ -267,18 +293,22 @@ async fn delete_folder(
     subtitles::remove_blobs(&state, &tracks).await;
     for f in &doomed {
         storage::remove_file_data(&state.config, &f.id, &f.storage_path).await;
-        state.events.file_removed(&f.id, f.folder_id.as_deref());
+        state
+            .events
+            .file_removed(&f.id, f.folder_id.as_deref(), f.owner_id.as_deref());
     }
-    state.events.folder(folder.parent_id.as_deref());
+    state
+        .events
+        .folder(folder.parent_id.as_deref(), folder.owner_id.as_deref());
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn show_file(
     State(state): State<AppState>,
-    _: AuthUser,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let file = load_file(&state, &id).await?;
+    let file = load_file(&state, &auth, &id).await?;
     Ok(Json(json!({ "file": file.api(&state.db).await? })))
 }
 
@@ -306,7 +336,7 @@ async fn update_file(
     Path(id): Path<String>,
     Body(req): Body<UpdateFile>,
 ) -> ApiResult<Json<Value>> {
-    let file = load_file(&state, &id).await?;
+    let file = load_file(&state, &auth, &id).await?;
     require_file_rights(&auth, &file)?;
     let name = match &req.name {
         Some(n) => validate_name(n)?,
@@ -317,15 +347,17 @@ async fn update_file(
         None => file.folder_id.clone(),
     };
     if folder != file.folder_id {
-        target_folder(&state, folder.as_deref()).await?;
+        target_folder(&state, &auth, folder.as_deref()).await?;
     }
     db::files::update_place(&state.db, &id, &name, folder.as_deref()).await?;
-    let updated = load_file(&state, &id).await?;
+    let updated = load_file(&state, &auth, &id).await?;
     if folder != file.folder_id {
         // Listings of the old folder drop it; the `file` event adds it to the new one.
-        state
-            .events
-            .file_removed(&file.id, file.folder_id.as_deref());
+        state.events.file_removed(
+            &file.id,
+            file.folder_id.as_deref(),
+            file.owner_id.as_deref(),
+        );
     }
     let api = updated.api(&state.db).await?;
     state.events.file(&api);
@@ -337,16 +369,18 @@ async fn delete_file(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    let file = load_file(&state, &id).await?;
+    let file = load_file(&state, &auth, &id).await?;
     require_file_rights(&auth, &file)?;
     let tracks = db::subtitles::blobs_of_files(&state.db, &[id.as_str()]).await?;
     db::files::delete(&state.db, &id).await?;
     // Rooms that queued this file keep their entries; players report the missing media.
     storage::remove_file_data(&state.config, &file.id, &file.storage_path).await;
     subtitles::remove_blobs(&state, &tracks).await;
-    state
-        .events
-        .file_removed(&file.id, file.folder_id.as_deref());
+    state.events.file_removed(
+        &file.id,
+        file.folder_id.as_deref(),
+        file.owner_id.as_deref(),
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -355,7 +389,7 @@ async fn convert(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let file = load_file(&state, &id).await?;
+    let file = load_file(&state, &auth, &id).await?;
     require_file_rights(&auth, &file)?;
     match file.status.as_str() {
         PROCESSING => return Err(ApiError::conflict("This file is already being processed.")),
@@ -366,7 +400,7 @@ async fn convert(
         return Err(ApiError::conflict("This file is already being processed."));
     }
     // Announce `processing` before the job can possibly announce its result.
-    let file = load_file(&state, &id).await?;
+    let file = load_file(&state, &auth, &id).await?;
     let api = file.api(&state.db).await?;
     state.events.file(&api);
     process::enqueue(&state, id, Job::Convert);

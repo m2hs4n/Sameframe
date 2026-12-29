@@ -18,6 +18,9 @@ pub struct RoomRow {
     pub default_chat: bool,
     pub default_call: bool,
     pub autoplay_next: bool,
+    pub guest_access: bool,
+    /// A demo room (HOSTED §6).
+    pub demo: bool,
     pub playback: Option<String>,
     pub created_at: i64,
     pub last_active_at: i64,
@@ -35,6 +38,7 @@ impl RoomRow {
             default_chat: self.default_chat,
             default_call: self.default_call,
             autoplay_next: self.autoplay_next,
+            guest_access: self.guest_access,
         }
     }
 
@@ -64,7 +68,8 @@ impl RoomRow {
 macro_rules! room_select {
     () => {
         "SELECT r.id, r.name, r.owner_id, r.listed, r.locked, r.default_control,
-                r.default_queue, r.default_chat, r.default_call, r.autoplay_next, r.playback,
+                r.default_queue, r.default_chat, r.default_call, r.autoplay_next,
+                r.guest_access, r.demo, r.playback,
                 r.created_at,
                 r.last_active_at, u.display_name AS owner_name, u.avatar_color AS owner_color
          FROM rooms r JOIN users u ON u.id = r.owner_id "
@@ -102,15 +107,21 @@ pub async fn list_listed(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<Roo
     .await
 }
 
-/// Unlisted rooms the user joined before (not owned, not banned), by last visit.
-pub async fn list_recent(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<RoomRow>> {
+/// Rooms the user joined before (not owned, not banned), by last visit; listed rooms only
+/// with `include_listed` (hosted mode, where nothing is listed).
+pub async fn list_recent(
+    db: &SqlitePool,
+    user_id: &str,
+    include_listed: bool,
+) -> sqlx::Result<Vec<RoomRow>> {
     sqlx::query_as(concat!(
         room_select!(),
         "JOIN room_members m ON m.room_id = r.id AND m.user_id = ?1
-         WHERE r.owner_id != ?1 AND r.listed = 0 AND m.banned = 0
+         WHERE r.owner_id != ?1 AND (?2 OR r.listed = 0) AND m.banned = 0
          ORDER BY m.last_seen_at DESC LIMIT 20"
     ))
     .bind(user_id)
+    .bind(include_listed)
     .fetch_all(db)
     .await
 }
@@ -140,8 +151,9 @@ pub async fn insert(
     let mut tx = db.begin().await?;
     sqlx::query(
         "INSERT INTO rooms (id, name, owner_id, listed, locked, default_control, default_queue,
-             default_chat, default_call, autoplay_next, playback, created_at, last_active_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+             default_chat, default_call, autoplay_next, guest_access, playback, created_at,
+             last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
     )
     .bind(id)
     .bind(name)
@@ -153,6 +165,7 @@ pub async fn insert(
     .bind(s.default_chat)
     .bind(s.default_call)
     .bind(s.autoplay_next)
+    .bind(s.guest_access)
     .bind(now)
     .bind(now)
     .execute(&mut *tx)
@@ -180,7 +193,8 @@ pub async fn update(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE rooms SET name = ?, owner_id = ?, listed = ?, locked = ?, default_control = ?,
-             default_queue = ?, default_chat = ?, default_call = ?, autoplay_next = ?
+             default_queue = ?, default_chat = ?, default_call = ?, autoplay_next = ?,
+             guest_access = ?
          WHERE id = ?",
     )
     .bind(name)
@@ -192,6 +206,7 @@ pub async fn update(
     .bind(s.default_chat)
     .bind(s.default_call)
     .bind(s.autoplay_next)
+    .bind(s.guest_access)
     .bind(id)
     .execute(db)
     .await

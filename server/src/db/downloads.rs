@@ -105,6 +105,54 @@ pub async fn get(db: &SqlitePool, id: &str) -> sqlx::Result<Option<DownloadRow>>
         .await
 }
 
+/// A job of `created_by` (`None` = anybody's); others' jobs do not exist.
+pub async fn get_for(
+    db: &SqlitePool,
+    id: &str,
+    created_by: Option<&str>,
+) -> sqlx::Result<Option<DownloadRow>> {
+    sqlx::query_as(&format!(
+        "{SELECT} WHERE d.id = ? AND (? IS NULL OR d.created_by = ?)"
+    ))
+    .bind(id)
+    .bind(created_by)
+    .bind(created_by)
+    .fetch_optional(db)
+    .await
+}
+
+/// Statuses of a job that has not finished (HOSTED §5.1: at most 2 per user).
+const UNFINISHED: &str = "('held', 'scheduled', 'queued', 'probing', 'downloading', 'processing')";
+
+/// Unfinished jobs of a user.
+pub async fn count_unfinished(db: &SqlitePool, user_id: &str) -> sqlx::Result<i64> {
+    sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM downloads WHERE created_by = ? AND status IN {UNFINISHED}"
+    ))
+    .bind(user_id)
+    .fetch_one(db)
+    .await
+}
+
+/// Ids of a user's jobs that may still be running (to stop them).
+pub async fn active_ids_of(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(&format!(
+        "SELECT id FROM downloads WHERE created_by = ? AND status IN {UNFINISHED}"
+    ))
+    .bind(user_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Cancels and deletes every job of a user (account deletion in hosted mode).
+pub async fn delete_for_user(db: &SqlitePool, user_id: &str) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM downloads WHERE created_by = ?")
+        .bind(user_id)
+        .execute(db)
+        .await
+        .map(|_| ())
+}
+
 /// Newest first; `created_by = None` lists everyone's jobs.
 pub async fn list(db: &SqlitePool, created_by: Option<&str>) -> sqlx::Result<Vec<DownloadRow>> {
     sqlx::query_as(&format!(
@@ -127,12 +175,21 @@ pub struct NewDownload<'a> {
     pub subtitles: bool,
 }
 
-pub async fn insert(db: &SqlitePool, d: &NewDownload<'_>, now: i64) -> sqlx::Result<()> {
-    sqlx::query(
+/// Inserts a job unless its creator already has `max_unfinished` unfinished ones (atomic;
+/// `None` = no limit). Returns whether it was inserted.
+pub async fn insert(
+    db: &SqlitePool,
+    d: &NewDownload<'_>,
+    now: i64,
+    max_unfinished: Option<i64>,
+) -> sqlx::Result<bool> {
+    let r = sqlx::query(&format!(
         "INSERT INTO downloads (id, url, folder_id, quality, status, start_at, created_by,
              created_at, subtitles)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+         WHERE ?10 IS NULL OR (SELECT COUNT(*) FROM downloads
+                               WHERE created_by = ?7 AND status IN {UNFINISHED}) < ?10"
+    ))
     .bind(d.id)
     .bind(d.url)
     .bind(d.folder_id)
@@ -142,9 +199,10 @@ pub async fn insert(db: &SqlitePool, d: &NewDownload<'_>, now: i64) -> sqlx::Res
     .bind(d.created_by)
     .bind(now)
     .bind(d.subtitles)
+    .bind(max_unfinished)
     .execute(db)
-    .await
-    .map(|_| ())
+    .await?;
+    Ok(r.rows_affected() > 0)
 }
 
 /// `held`/`scheduled` → `queued`. False if the job was in another state.
@@ -172,14 +230,19 @@ pub async fn cancel(db: &SqlitePool, id: &str, now: i64) -> sqlx::Result<bool> {
     Ok(r.rows_affected() > 0)
 }
 
-/// `failed`/`cancelled` → `queued`, with a clean slate.
-pub async fn retry(db: &SqlitePool, id: &str) -> sqlx::Result<bool> {
-    let r = sqlx::query(
+/// `failed`/`cancelled` → `queued`, with a clean slate; with `max_unfinished`, only while
+/// the creator has fewer unfinished jobs.
+pub async fn retry(db: &SqlitePool, id: &str, max_unfinished: Option<i64>) -> sqlx::Result<bool> {
+    let r = sqlx::query(&format!(
         "UPDATE downloads SET status = 'queued', progress = 0, speed = NULL, eta = NULL,
              error = NULL, file_id = NULL, start_at = NULL, started_at = NULL, finished_at = NULL
-         WHERE id = ? AND status IN ('failed', 'cancelled')",
-    )
+         WHERE id = ?1 AND status IN ('failed', 'cancelled')
+           AND (?2 IS NULL OR (SELECT COUNT(*) FROM downloads o
+                               WHERE o.created_by = downloads.created_by
+                                 AND o.status IN {UNFINISHED}) < ?2)"
+    ))
     .bind(id)
+    .bind(max_unfinished)
     .execute(db)
     .await?;
     Ok(r.rows_affected() > 0)

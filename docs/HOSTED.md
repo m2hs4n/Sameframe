@@ -189,7 +189,8 @@ flips a flag. A film that is playing is not interrupted when the plan runs out.
   "This download does not fit in your storage" when it grows past it. At most 2 unfinished
   jobs per user → `409`.
 - Processing and conversion may change a file's size; the final size is what counts, and a
-  user pushed over the limit that way keeps the file.
+  user pushed over the limit that way keeps the file. An upload that was opened while the
+  plan was active may be completed after it ended.
 
 ### 5.2 Seats
 
@@ -209,6 +210,11 @@ A WebSocket upgrade that would exceed the capacity is refused with `403 room_ful
   `call` permission is true and `rtc.*` messages are refused.
 - `listed` does nothing in hosted mode: the setting is forced off and `GET /rooms` returns
   `listed: []`.
+- Ownership can be transferred only to somebody whose plan has room for one more room
+  (active plan, fewer owned rooms than `maxRooms`); demo rooms cannot be transferred.
+- What a plan does not allow answers `402 plan_required` — creating a room, uploading or
+  downloading without an active plan or with a plan that lacks it — so the UI can offer the
+  plans. `403 limit_reached` is for a plan that allows the thing but is used up.
 
 ### 5.4 Library privacy
 
@@ -221,7 +227,9 @@ A WebSocket upgrade that would exceed the capacity is refused with `403 room_ful
 - **Both modes**, because of guests: `stream`, `thumb`, `download` and subtitle bytes of a
   file are served to (a) its owner and admins, (b) in private mode any account that is not
   a guest, (c) anyone connected to a room that is playing or has queued that file.
-  `download` (attachment) is never served on ground (c) alone.
+  `download` (attachment) is never served on ground (c) alone. A refusal answers `404`.
+  Because of this rule `RoomInfo.nowPlaying.thumbnail` is `null` for a library file when
+  the reader could not load it (hosted mode: anyone but the room's owner and admins).
 
 ---
 

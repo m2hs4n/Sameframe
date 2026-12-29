@@ -46,3 +46,71 @@ pub async fn connect(path: &Path) -> anyhow::Result<SqlitePool> {
         .context("running database migrations")?;
     Ok(pool)
 }
+
+/// Whose library items a query may see (HOSTED §5.4, §9). Enforced inside the SQL of every
+/// library query that takes one, never by filtering rows afterwards.
+///
+/// - Private mode: everything ([`Scope::ALL`], one shared library).
+/// - Hosted mode, role `user`: their own items ([`Scope::own`]).
+/// - Hosted mode, admins: their own items plus the shared ones (`owner_id NULL`) left from
+///   a private-mode database ([`Scope::own_and_shared`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scope<'a> {
+    owner: Option<&'a str>,
+    shared: bool,
+}
+
+impl<'a> Scope<'a> {
+    pub const ALL: Scope<'static> = Scope {
+        owner: None,
+        shared: true,
+    };
+
+    pub fn own(user_id: &'a str) -> Self {
+        Self {
+            owner: Some(user_id),
+            shared: false,
+        }
+    }
+
+    pub fn own_and_shared(user_id: &'a str) -> Self {
+        Self {
+            owner: Some(user_id),
+            shared: true,
+        }
+    }
+
+    /// `None` = no restriction.
+    pub fn owner(&self) -> Option<&'a str> {
+        self.owner
+    }
+
+    /// Items without an owner are included.
+    pub fn shared(&self) -> bool {
+        self.shared
+    }
+
+    /// Whether an item owned by `owner` is in this scope (for rows already loaded).
+    pub fn contains(&self, owner: Option<&str>) -> bool {
+        match (self.owner, owner) {
+            (None, _) => true,
+            (Some(me), Some(o)) => me == o,
+            (Some(_), None) => self.shared,
+        }
+    }
+}
+
+/// The SQL condition of a [`Scope`] on `{alias}.owner_id`; bind it with [`bind_scope!`]
+/// (three parameters, in place).
+pub fn scope_sql(alias: &str) -> String {
+    format!("(? IS NULL OR {alias}.owner_id = ? OR (? AND {alias}.owner_id IS NULL))")
+}
+
+/// Binds the three parameters of [`scope_sql`].
+macro_rules! bind_scope {
+    ($q:expr, $s:expr) => {{
+        let s: $crate::db::Scope<'_> = $s;
+        $q.bind(s.owner()).bind(s.owner()).bind(s.shared())
+    }};
+}
+pub(crate) use bind_scope;

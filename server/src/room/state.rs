@@ -117,6 +117,25 @@ pub struct MemberRecord {
     pub banned: bool,
 }
 
+/// What the server's terms allow in a room (HOSTED §5.3); not changed by its members.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoomPolicy {
+    /// Hosted mode: `listed` is forced off.
+    pub hosted: bool,
+    /// Calls are available (the owner's plan includes them). Without, nobody's effective
+    /// `call` permission is true.
+    pub calls: bool,
+}
+
+impl Default for RoomPolicy {
+    fn default() -> Self {
+        Self {
+            hosted: false,
+            calls: true,
+        }
+    }
+}
+
 /// Everything needed to construct a room, as loaded from the database.
 #[derive(Debug, Clone)]
 pub struct RoomInit {
@@ -133,6 +152,7 @@ pub struct RoomInit {
     pub call_max: usize,
     /// Makes a fresh, unguessable peer id for each call session.
     pub new_peer_id: fn() -> String,
+    pub policy: RoomPolicy,
 }
 
 /// Where a message goes.
@@ -293,17 +313,22 @@ pub struct RoomState {
     /// Times of each user's recently accepted `rtc.join`s, oldest first (re-join cool-down).
     call_join_times: HashMap<String, VecDeque<i64>>,
     new_peer_id: fn() -> String,
+    policy: RoomPolicy,
 }
 
 type CmdResult = Result<Vec<Effect>, CmdError>;
 
 impl RoomState {
     pub fn new(init: RoomInit) -> Self {
+        let mut settings = init.settings;
+        if init.policy.hosted {
+            settings.listed = false;
+        }
         Self {
             id: init.id,
             name: init.name,
             owner_id: init.owner_id,
-            settings: init.settings,
+            settings,
             playback: init.playback,
             seq_history: VecDeque::with_capacity(SEQ_HISTORY),
             queue: init.queue,
@@ -325,6 +350,7 @@ impl RoomState {
             call_joins: 0,
             call_join_times: HashMap::new(),
             new_peer_id: init.new_peer_id,
+            policy: init.policy,
         }
     }
 
@@ -351,6 +377,17 @@ impl RoomState {
     /// Number of distinct users connected right now.
     pub fn online_users(&self) -> usize {
         self.online.len()
+    }
+    /// Whether `user_id` has a connection here.
+    pub fn is_online(&self, user_id: &str) -> bool {
+        self.online.contains_key(user_id)
+    }
+    /// Connected people who take a seat (HOSTED §5.2): everyone but admins.
+    pub fn seated_users(&self) -> impl Iterator<Item = &String> {
+        self.online.keys().filter(|u| !self.is_admin(u))
+    }
+    pub fn policy(&self) -> RoomPolicy {
+        self.policy
     }
     pub fn connection_count(&self) -> usize {
         self.conns.len()
@@ -423,7 +460,7 @@ impl RoomState {
 
     // ------------------------------------------------------------------ roles & perms
 
-    fn is_admin(&self, user_id: &str) -> bool {
+    pub fn is_admin(&self, user_id: &str) -> bool {
         self.roster.get(user_id).is_some_and(|m| m.user.is_admin)
     }
 
@@ -447,9 +484,14 @@ impl RoomState {
         self.is_admin(user_id) || self.role_of(user_id) == RoomRole::Owner
     }
 
+    /// Effective permissions; `call` is never true when the room's policy has no calls.
     pub fn perms_of(&self, user_id: &str) -> Perms {
+        let calls = self.policy.calls;
         if self.is_privileged(user_id) {
-            return Perms::ALL;
+            return Perms {
+                call: calls,
+                ..Perms::ALL
+            };
         }
         let o = self
             .roster
@@ -460,7 +502,7 @@ impl RoomState {
             control: o.control.unwrap_or(self.settings.default_control),
             queue: o.queue.unwrap_or(self.settings.default_queue),
             chat: o.chat.unwrap_or(self.settings.default_chat),
-            call: o.call.unwrap_or(self.settings.default_call),
+            call: calls && o.call.unwrap_or(self.settings.default_call),
         }
     }
 
@@ -912,21 +954,55 @@ impl RoomState {
         self.update_room(name, settings)
     }
 
+    /// The owner's plan changed what the room allows (evaluated when somebody joins,
+    /// HOSTED §5.3): `call` follows, and participants who lost it leave the call.
+    pub fn set_calls(&mut self, calls: bool) -> Vec<Effect> {
+        if self.policy.calls == calls {
+            return Vec::new();
+        }
+        let before = self.perms_snapshot();
+        self.policy.calls = calls;
+        let mut fx = vec![self.members_msg()];
+        fx.extend(self.perm_changes(&before));
+        fx.extend(self.enforce_call_perms());
+        fx
+    }
+
+    fn perms_snapshot(&self) -> Vec<(String, Perms)> {
+        self.online
+            .keys()
+            .map(|u| (u.clone(), self.perms_of(u)))
+            .collect()
+    }
+
+    /// `self` messages to the online users whose permissions differ from `before`.
+    fn perm_changes(&self, before: &[(String, Perms)]) -> Vec<Effect> {
+        let mut changed: Vec<&String> = before
+            .iter()
+            .filter(|(u, p)| self.perms_of(u) != *p)
+            .map(|(u, _)| u)
+            .collect();
+        changed.sort();
+        changed
+            .into_iter()
+            .filter_map(|u| self.self_msg(u))
+            .collect()
+    }
+
     fn update_room(
         &mut self,
         name: Option<String>,
         settings: Option<RoomSettingsPatch>,
     ) -> Vec<Effect> {
-        let before: Vec<(String, Perms)> = self
-            .online
-            .keys()
-            .map(|u| (u.clone(), self.perms_of(u)))
-            .collect();
+        let before = self.perms_snapshot();
         if let Some(n) = name {
             self.name = n;
         }
         if let Some(s) = settings {
             self.settings.apply(&s);
+            if self.policy.hosted {
+                self.settings.listed = false;
+            }
         }
         let mut fx = vec![
             Effect::Send(
@@ -937,15 +1013,7 @@ impl RoomState {
             ),
             self.members_msg(),
         ];
-        let mut changed: Vec<&String> = before
-            .iter()
-            .filter(|(u, p)| self.perms_of(u) != *p)
-            .map(|(u, _)| u)
-            .collect();
-        changed.sort();
-        for u in changed {
-            fx.extend(self.self_msg(u));
-        }
+        fx.extend(self.perm_changes(&before));
         fx.extend(self.enforce_call_perms());
         fx
     }
@@ -1631,6 +1699,12 @@ impl RoomState {
             Some(n) => Some(validate_room_name(&n).map_err(CmdError::bad_request)?),
             None => None,
         };
+        // Public links are switched on through REST, where the plan can be checked.
+        if settings.is_some_and(|s| s.guest_access == Some(true)) && !self.settings.guest_access {
+            return Err(CmdError::forbidden(
+                "The public link cannot be switched on here.",
+            ));
+        }
         let mut fx = self.update_room(name, settings);
         fx.insert(0, self.persist_room());
         Ok(fx)

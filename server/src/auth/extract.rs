@@ -4,8 +4,9 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 
 use super::session;
-use crate::db;
+use crate::config::Mode;
 use crate::db::users::{Caps, User, UserRow};
+use crate::db::{self, Scope};
 use crate::entitlements::{self, Entitlement};
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -25,6 +26,17 @@ impl AuthUser {
     /// Effective capability flags (derived in hosted mode; see `entitlements`).
     pub fn caps(&self) -> Caps {
         self.entitlement.caps(&self.user)
+    }
+
+    /// The library items this user may see and act on (HOSTED §5.4).
+    pub fn library_scope(&self, mode: Mode) -> Scope<'_> {
+        if !mode.is_hosted() {
+            Scope::ALL
+        } else if self.user.is_admin() {
+            Scope::own_and_shared(&self.user.id)
+        } else {
+            Scope::own(&self.user.id)
+        }
     }
 
     /// The user's own `User` shape.

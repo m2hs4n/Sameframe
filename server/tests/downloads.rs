@@ -514,7 +514,7 @@ async fn refuses_downloads_below_the_free_space_floor() {
         created_by: &me,
         subtitles: true,
     };
-    sameframe_server::db::downloads::insert(&db, &job, 1)
+    sameframe_server::db::downloads::insert(&db, &job, 1, None)
         .await
         .unwrap();
     db.close().await;

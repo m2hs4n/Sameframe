@@ -2,7 +2,7 @@
 //! fans out broadcasts (serialised once, shared by reference count) and hands database
 //! writes to a sequential persistence task so the hot path never waits on IO.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -17,12 +17,12 @@ use super::protocol::{
     CLOSE_GOING_AWAY, ClientFrame, ErrorCode, KickReason, Media, MediaSource, PermOverrides,
     QueueMode, RoomSettings, RoomSettingsPatch, ServerMsg, Subtitle, UserRef,
 };
-use super::registry::{LiveInfo, NowPlaying, Registry};
+use super::registry::{LiveAccess, LiveInfo, NowPlaying, Registry};
 use super::state::{
     CmdError, ConnId, Effect, JoinOutcome, MediaRequest, PersistOp, RoomInit, RoomState,
     StoredRole, Target, UserBrief,
 };
-use crate::db;
+use crate::db::{self, Scope};
 use crate::media::{library_lookup, resolve};
 use crate::util;
 
@@ -32,6 +32,8 @@ const MAILBOX: usize = 1024;
 const FLUSH_INTERVAL_MS: i64 = 5_000;
 /// An empty room's actor unloads after this long.
 const IDLE_UNLOAD_MS: i64 = 60_000;
+/// How long a seat granted to a WebSocket upgrade is held for its `Join` (HOSTED §5.2).
+const SEAT_HOLD_MS: i64 = 10_000;
 
 static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
 
@@ -111,6 +113,16 @@ pub enum ActorMsg {
         user: UserBrief,
         session: [u8; 32],
         out: Outbox,
+        /// Calls are available: the owner's plan as of this join (HOSTED §5.3).
+        calls: bool,
+        reply: oneshot::Sender<bool>,
+    },
+    /// A WebSocket upgrade asks for a seat (HOSTED §5.2): `true` when `user_id` is already
+    /// here, is the owner, or a seat is free (then it is held for [`SEAT_HOLD_MS`] until the
+    /// `Join` arrives). Admins never ask.
+    Admit {
+        user_id: String,
+        capacity: usize,
         reply: oneshot::Sender<bool>,
     },
     Leave {
@@ -232,6 +244,14 @@ struct Actor {
     last_flush: i64,
     empty_since: Option<i64>,
     deleted: bool,
+    /// Seats granted to upgrades whose `Join` has not arrived yet: user → until.
+    held_seats: HashMap<String, i64>,
+    /// The connections changed since `live.access` was last published.
+    presence_dirty: bool,
+    /// The queue changed since `live.access` was last published.
+    files_dirty: bool,
+    /// Id of the media on air when `live.access` was last published.
+    seen_media: Option<String>,
 }
 
 /// Spawns the actor (and its persistence task) and returns its mailbox.
@@ -246,7 +266,7 @@ pub fn spawn(
     let room_id = init.id.clone();
     let state = RoomState::new(init);
     let now = util::now_ms();
-    let actor = Actor {
+    let mut actor = Actor {
         seen_seq: state.playback().seq,
         state,
         registry: registry.clone(),
@@ -262,6 +282,10 @@ pub fn spawn(
         last_flush: now,
         empty_since: Some(now),
         deleted: false,
+        held_seats: HashMap::new(),
+        presence_dirty: true,
+        files_dirty: true,
+        seen_media: None,
     };
     actor.publish_live();
     registry
@@ -310,6 +334,8 @@ impl Actor {
         if !self.deleted {
             self.flush_playback(util::now_ms(), true);
         }
+        // Nobody is connected any more: no file is served on this room's ground.
+        *self.live.access.lock().expect("live lock") = LiveAccess::default();
         tracing::debug!(room = %self.state.id(), "room unloaded");
     }
 
@@ -346,9 +372,15 @@ impl Actor {
                 user,
                 session,
                 out,
+                calls,
                 reply,
             } => {
                 let user_id = user.id.clone();
+                // The owner's terms first, so the `hello` carries the right permissions.
+                let fx = self.state.set_calls(calls);
+                self.apply(now, fx);
+                self.held_seats.remove(&user_id);
+                self.presence_dirty = true;
                 self.conns.insert(
                     conn,
                     ConnEntry {
@@ -370,7 +402,15 @@ impl Actor {
                     }
                 }
             }
+            ActorMsg::Admit {
+                user_id,
+                capacity,
+                reply,
+            } => {
+                let _ = reply.send(self.admit(now, user_id, capacity));
+            }
             ActorMsg::Leave { conn } => {
+                self.presence_dirty = true;
                 self.conns.remove(&conn);
                 let fx = self.state.leave(now, conn);
                 self.apply(now, fx);
@@ -412,6 +452,7 @@ impl Actor {
                     .map(|(c, _)| *c)
                     .collect();
                 if !ended.is_empty() {
+                    self.presence_dirty = true;
                     for c in &ended {
                         if let Some(e) = self.conns.remove(c) {
                             e.out.kick(reason);
@@ -438,6 +479,26 @@ impl Actor {
         true
     }
 
+    /// Grants a seat (see [`ActorMsg::Admit`]). A seat is one person, however many tabs;
+    /// admins do not take one; the owner takes one but is never refused.
+    fn admit(&mut self, now: i64, user_id: String, capacity: usize) -> bool {
+        self.held_seats.retain(|_, until| *until > now);
+        if self.state.is_online(&user_id) {
+            return true;
+        }
+        let taken: HashSet<&String> = self
+            .state
+            .seated_users()
+            .chain(self.held_seats.keys())
+            .collect();
+        let owner = user_id == self.state.owner_id();
+        if !owner && !taken.contains(&user_id) && taken.len() >= capacity {
+            return false;
+        }
+        self.held_seats.insert(user_id, now + SEAT_HOLD_MS);
+        true
+    }
+
     /// Carries out effects; connections that cannot keep up are dropped (they reconnect
     /// and get a fresh `hello`), which may produce further effects.
     fn apply(&mut self, now: i64, fx: Vec<Effect>) {
@@ -448,6 +509,7 @@ impl Actor {
                 self.apply_one(e, &mut slow);
             }
             for c in slow {
+                self.presence_dirty = true;
                 if let Some(e) = self.conns.remove(&c) {
                     tracing::debug!(conn = c, "dropping slow connection");
                     e.out.cancel.cancel();
@@ -484,13 +546,17 @@ impl Actor {
                 }
             }
             Effect::Kick { conns, reason } => {
+                self.presence_dirty = true;
                 for c in conns {
                     if let Some(e) = self.conns.remove(&c) {
                         e.out.kick(reason);
                     }
                 }
             }
-            Effect::Persist(PersistOp::Queue) => self.queue_dirty = true,
+            Effect::Persist(PersistOp::Queue) => {
+                self.queue_dirty = true;
+                self.files_dirty = true;
+            }
             Effect::Persist(op) => self.persist.update(|p| p.add(op)),
             Effect::Resolve {
                 conn,
@@ -533,8 +599,16 @@ impl Actor {
         let me = self.me.clone();
         let db = self.registry.db().clone();
         let http = self.registry.http().clone();
+        // Only your own files can be added to a room (HOSTED §5.4).
+        let hosted = self.registry.mode().is_hosted();
+        let admin = self.state.is_admin(&user.id);
         self.registry.tasks().spawn(async move {
-            let result = resolve_media(&db, &http, request, user).await;
+            let scope = match (hosted, admin) {
+                (false, _) => Scope::ALL,
+                (true, true) => Scope::own_and_shared(&user.id),
+                (true, false) => Scope::own(&user.id),
+            };
+            let result = resolve_media(&db, &http, request, user.clone(), scope).await;
             if let Some(tx) = me.upgrade() {
                 let _ = tx
                     .send(ActorMsg::Resolved {
@@ -571,14 +645,44 @@ impl Actor {
         self.publish_live();
     }
 
-    fn publish_live(&self) {
+    fn publish_live(&mut self) {
         self.live
             .online
             .store(self.state.online_users(), Ordering::Relaxed);
         let np = self.state.playback().media.as_ref().map(NowPlaying::from);
-        let mut slot = self.live.now_playing.lock().expect("live lock");
-        if *slot != np {
-            *slot = np;
+        {
+            let mut slot = self.live.now_playing.lock().expect("live lock");
+            if *slot != np {
+                *slot = np;
+            }
+        }
+        // Ground (c) of the byte-serving rule: rebuilt only when it can have changed, so
+        // playback commands cost nothing here.
+        let media = self.state.playback().media.as_ref().map(|m| m.id.as_str());
+        if media != self.seen_media.as_deref() {
+            self.seen_media = media.map(str::to_owned);
+            self.files_dirty = true;
+        }
+        if !(self.presence_dirty || self.files_dirty) {
+            return;
+        }
+        let mut access = self.live.access.lock().expect("live lock");
+        if std::mem::take(&mut self.presence_dirty) {
+            access.users = self.conns.values().map(|e| e.user_id.clone()).collect();
+            self.live
+                .seated
+                .store(self.state.seated_users().count(), Ordering::Relaxed);
+        }
+        if std::mem::take(&mut self.files_dirty) {
+            access.files = self
+                .state
+                .playback()
+                .media
+                .iter()
+                .chain(self.state.queue())
+                .filter(|m| m.source == MediaSource::File)
+                .filter_map(|m| m.ref_.clone())
+                .collect();
         }
     }
 
@@ -603,6 +707,7 @@ async fn resolve_media(
     http: &reqwest::Client,
     request: MediaRequest,
     added_by: UserRef,
+    scope: Scope<'_>,
 ) -> Result<Media, CmdError> {
     let id = util::new_id();
     let added_at = util::now_ms();
@@ -627,7 +732,7 @@ async fn resolve_media(
             })
         }
         MediaRequest::File(file_id) => {
-            let file = library_lookup::ready_file(db, &file_id)
+            let file = library_lookup::ready_file(db, &file_id, scope)
                 .await
                 .map_err(|e| {
                     tracing::error!(error = %e, "library lookup failed");

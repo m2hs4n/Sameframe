@@ -3,7 +3,7 @@
 
 use sqlx::SqlitePool;
 
-use crate::db;
+use crate::db::{self, Scope};
 use crate::media::names;
 use crate::room::protocol::{MediaKind, Subtitle};
 
@@ -19,10 +19,14 @@ pub struct LibraryMedia {
     pub subtitles: Vec<Subtitle>,
 }
 
-/// Looks up a library file that is `ready` to stream. `Ok(None)` means "no such playable
-/// file" and is reported to the client as `not_found`.
-pub async fn ready_file(db: &SqlitePool, file_id: &str) -> sqlx::Result<Option<LibraryMedia>> {
-    let Some(f) = db::files::get(db, file_id)
+/// Looks up a library file in `scope` (the adder's library) that is `ready` to stream.
+/// `Ok(None)` means "no such playable file" and is reported to the client as `not_found`.
+pub async fn ready_file(
+    db: &SqlitePool,
+    file_id: &str,
+    scope: Scope<'_>,
+) -> sqlx::Result<Option<LibraryMedia>> {
+    let Some(f) = db::files::get_in(db, file_id, scope)
         .await?
         .filter(|f| f.status == db::files::READY)
     else {

@@ -1,7 +1,9 @@
 //! Subtitle tracks of library files (PROTOCOL §2.6 "Subtitles", ARCHITECTURE §16).
 //!
-//! Everyone signed in may list and fetch tracks; the file's owner, `canManageLibrary` and
-//! admins add, rename, re-decode and delete them (the rights of `PATCH /files/:id`).
+//! Tracks are listed and managed through the file, in the caller's library scope (HOSTED
+//! §5.4): the file's owner, `canManageLibrary` and admins add, rename, re-decode and delete
+//! them (the rights of `PATCH /files/:id`). The `.vtt` bytes follow the rule of
+//! `/files/:id/stream` (`stream::may_read`).
 
 use axum::body::Body as RawBody;
 use axum::extract::{Path, Query, State};
@@ -18,7 +20,7 @@ use serde_json::{Value, json};
 
 use super::Body;
 use super::library::{load_file, require_file_rights};
-use super::stream::none_match;
+use super::stream::{may_read, none_match};
 use crate::auth::AuthUser;
 use crate::db;
 use crate::db::subtitles::{MAX_PER_FILE, SubtitleRow};
@@ -92,7 +94,10 @@ async fn load_for_write(state: &AppState, auth: &AuthUser, id: &str) -> ApiResul
     let row = db::subtitles::get(&state.db, id)
         .await?
         .ok_or_else(|| ApiError::not_found("No such subtitle track."))?;
-    let file = load_file(state, &row.file_id).await?;
+    // Somebody else's track does not exist either.
+    let file = load_file(state, auth, &row.file_id)
+        .await
+        .map_err(|_| ApiError::not_found("No such subtitle track."))?;
     require_file_rights(auth, &file)?;
     Ok(row)
 }
@@ -106,10 +111,10 @@ async fn announce(state: &AppState, file_id: &str) {
 
 async fn list(
     State(state): State<AppState>,
-    _: AuthUser,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let file = load_file(&state, &id).await?;
+    let file = load_file(&state, &auth, &id).await?;
     let subtitles = db::subtitles::for_file(&state.db, &file.id).await?;
     Ok(Json(json!({ "subtitles": subtitles })))
 }
@@ -156,7 +161,7 @@ async fn upload(
     headers: HeaderMap,
     body: RawBody,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let file = load_file(&state, &id).await?;
+    let file = load_file(&state, &auth, &id).await?;
     require_file_rights(&auth, &file)?;
     let filename = q
         .filename
@@ -282,10 +287,10 @@ struct VttQuery {
     v: Option<String>,
 }
 
-/// `GET /subtitles/:id.vtt` — any signed-in user, like `/files/:id/stream`.
+/// `GET /subtitles/:id.vtt` — whoever may stream the file (`stream::may_read`).
 async fn serve_vtt(
     State(state): State<AppState>,
-    _: AuthUser,
+    auth: AuthUser,
     Path(name): Path<String>,
     Query(q): Query<VttQuery>,
     headers: HeaderMap,
@@ -295,6 +300,12 @@ async fn serve_vtt(
     let row = db::subtitles::get(&state.db, id)
         .await?
         .ok_or_else(missing)?;
+    let owner = db::files::owner_of(&state.db, &row.file_id)
+        .await?
+        .ok_or_else(missing)?;
+    if !may_read(&state, &auth, &row.file_id, owner.as_deref(), false) {
+        return Err(missing());
+    }
     let etag = format!("\"{}\"", row.version);
     // A URL carrying the current version never changes; anything else revalidates.
     let cache = if q.v.as_deref() == Some(row.version.as_str()) {

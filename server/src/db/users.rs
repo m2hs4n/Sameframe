@@ -295,6 +295,16 @@ pub async fn update_admin(
     .await
 }
 
+/// Sets or clears the e-mail address; a taken one surfaces as a unique violation.
+pub async fn set_email(db: &SqlitePool, id: &str, email: Option<&str>) -> sqlx::Result<bool> {
+    let r = sqlx::query("UPDATE users SET email = ? WHERE id = ?")
+        .bind(email)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}
+
 pub async fn touch_seen(db: &SqlitePool, id: &str, now: i64) -> sqlx::Result<()> {
     sqlx::query("UPDATE users SET last_seen_at = ? WHERE id = ?")
         .bind(now)

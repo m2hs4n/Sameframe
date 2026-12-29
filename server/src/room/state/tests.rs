@@ -53,6 +53,7 @@ fn new_room(settings: RoomSettings) -> RoomState {
         chat_id_prefix: "c-".into(),
         call_max: CALL_MAX,
         new_peer_id: peer_id,
+        policy: RoomPolicy::default(),
     })
 }
 
@@ -713,6 +714,7 @@ fn restored_seq_acts_as_barrier() {
         chat_id_prefix: "c-".into(),
         call_max: CALL_MAX,
         new_peer_id: peer_id,
+        policy: RoomPolicy::default(),
     });
     join(&mut r, ALICE, user("alice", false));
     assert_eq!(seek(&mut r, T0, ALICE, 30.0, 9), 0);

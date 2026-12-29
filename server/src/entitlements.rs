@@ -17,8 +17,11 @@ use sqlx::SqlitePool;
 
 use crate::config::Mode;
 use crate::db;
+use crate::db::rooms::RoomRow;
 use crate::db::subscriptions::SubscriptionRow;
 use crate::db::users::{Caps, User, UserRow};
+use crate::downloads::worker::Downloads;
+use crate::state::AppState;
 
 pub use crate::db::subscriptions::{Limits, Subscription};
 
@@ -92,7 +95,8 @@ impl Entitlement {
         self.subscription.as_ref().is_some_and(|s| s.active)
     }
 
-    /// Unlimited, or on an active plan. Part 2 uses this for room suspension (§4.3).
+    /// Unlimited, or on an active plan. A hosted user's rooms are suspended without one
+    /// (§4.3).
     pub fn in_good_standing(&self) -> bool {
         self.is_unlimited() || self.has_active_plan()
     }
@@ -154,6 +158,90 @@ impl Entitlement {
     }
 }
 
+/// What a room's owner's plan gives the room now (HOSTED §4.3, §5.2, §5.3, §6). Read when
+/// somebody joins and for room responses, never cached for the room's lifetime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoomTerms {
+    /// Seats, the owner included; `None` = unlimited.
+    pub capacity: Option<i64>,
+    /// The owner has no active plan: nobody but admins may enter.
+    pub suspended: bool,
+    /// Calls are available.
+    pub calls: bool,
+}
+
+impl RoomTerms {
+    /// Private mode and admin-owned rooms.
+    pub const UNLIMITED: RoomTerms = RoomTerms {
+        capacity: None,
+        suspended: false,
+        calls: true,
+    };
+
+    /// The terms of a room whose owner has `owner`; `demo_seats` is set for a demo room
+    /// (the site's `demo.seats`): those are never suspended and have no calls.
+    pub fn of(owner: &Entitlement, demo_seats: Option<i64>) -> Self {
+        match demo_seats {
+            Some(seats) => Self {
+                capacity: Some(seats),
+                suspended: false,
+                calls: false,
+            },
+            None => Self {
+                capacity: owner.max_viewers(),
+                suspended: !owner.in_good_standing(),
+                calls: owner.calls_allowed(),
+            },
+        }
+    }
+}
+
+/// The current [`RoomTerms`] of `room` (two queries in hosted mode, none in private mode).
+pub async fn room_terms(state: &AppState, room: &RoomRow) -> sqlx::Result<RoomTerms> {
+    Ok(room_terms_many(state, std::slice::from_ref(room))
+        .await?
+        .remove(&room.id)
+        .unwrap_or(RoomTerms::UNLIMITED))
+}
+
+/// [`room_terms`] of many rooms, by room id; one entitlement lookup per distinct owner.
+pub async fn room_terms_many(
+    state: &AppState,
+    rooms: &[RoomRow],
+) -> sqlx::Result<HashMap<String, RoomTerms>> {
+    let mode = state.config.mode;
+    if !mode.is_hosted() {
+        return Ok(rooms
+            .iter()
+            .map(|r| (r.id.clone(), RoomTerms::UNLIMITED))
+            .collect());
+    }
+    let demo_seats = if rooms.iter().any(|r| r.demo) {
+        Some(crate::site::load(&state.db).await?.demo.seats)
+    } else {
+        None
+    };
+    let mut owners: HashMap<&str, Option<Entitlement>> = HashMap::new();
+    for r in rooms {
+        if !owners.contains_key(r.owner_id.as_str()) {
+            let ent = of_user_id(&state.db, mode, &r.owner_id)
+                .await?
+                .map(|(_, e)| e);
+            owners.insert(&r.owner_id, ent);
+        }
+    }
+    Ok(rooms
+        .iter()
+        .map(|r| {
+            let terms = match owners.get(r.owner_id.as_str()) {
+                Some(Some(ent)) => RoomTerms::of(ent, demo_seats.filter(|_| r.demo)),
+                _ => RoomTerms::UNLIMITED,
+            };
+            (r.id.clone(), terms)
+        })
+        .collect())
+}
+
 /// The entitlement of `user` now (one query in hosted mode, none in private mode).
 pub async fn of(db: &SqlitePool, mode: Mode, user: &UserRow) -> sqlx::Result<Entitlement> {
     if !mode.is_hosted() {
@@ -207,24 +295,28 @@ pub async fn user_api(db: &SqlitePool, mode: Mode, user: &UserRow) -> sqlx::Resu
     Ok(of(db, mode, user).await?.user_api(user))
 }
 
-/// Storage a user uses (HOSTED §5.1): their library files plus the declared size of their
-/// open uploads.
-///
-/// PART 2: add the bytes on disk of the user's running downloads (the worker knows them).
-pub async fn storage_used(db: &SqlitePool, user_id: &str) -> sqlx::Result<i64> {
-    sqlx::query_scalar(
+/// Storage a user uses (HOSTED §5.1): their library files, the declared size of their open
+/// uploads and the bytes on disk of their running downloads (from the worker's memory).
+pub async fn storage_used(
+    db: &SqlitePool,
+    downloads: &Downloads,
+    user_id: &str,
+) -> sqlx::Result<i64> {
+    let stored: i64 = sqlx::query_scalar(
         "SELECT (SELECT COALESCE(SUM(size), 0) FROM files WHERE owner_id = ?1)
               + (SELECT COALESCE(SUM(size), 0) FROM uploads WHERE user_id = ?1)",
     )
     .bind(user_id)
     .fetch_one(db)
-    .await
+    .await?;
+    Ok(stored + downloads.bytes_of(user_id))
 }
 
 /// [`storage_used`] of every user that uses any, by user id (one query).
-///
-/// PART 2: add running downloads, as in [`storage_used`].
-pub async fn storage_used_by_all(db: &SqlitePool) -> sqlx::Result<HashMap<String, i64>> {
+pub async fn storage_used_by_all(
+    db: &SqlitePool,
+    downloads: &Downloads,
+) -> sqlx::Result<HashMap<String, i64>> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT owner, SUM(bytes) FROM (
              SELECT owner_id AS owner, size AS bytes FROM files WHERE owner_id IS NOT NULL
@@ -234,7 +326,11 @@ pub async fn storage_used_by_all(db: &SqlitePool) -> sqlx::Result<HashMap<String
     )
     .fetch_all(db)
     .await?;
-    Ok(rows.into_iter().collect())
+    let mut used: HashMap<String, i64> = rows.into_iter().collect();
+    for (user, bytes) in downloads.bytes_by_user() {
+        *used.entry(user).or_default() += bytes;
+    }
+    Ok(used)
 }
 
 /// Rooms the user owns that count towards `maxRooms` (demo rooms do not).

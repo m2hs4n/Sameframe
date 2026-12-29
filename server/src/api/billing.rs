@@ -1,14 +1,16 @@
 //! `/account` (both modes) and `/billing/*` (hosted only) — HOSTED §7, §10.3.
 
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::StatusCode;
+use axum::http::header::SET_COOKIE;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Body;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, password, session};
 use crate::billing;
 use crate::db;
 use crate::db::orders::NewOrder;
@@ -23,7 +25,10 @@ const OWN_ORDERS_LIMIT: i64 = 50;
 const REFERENCE_MAX: usize = 200;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/account", get(account))
+    Router::new().route("/account", get(account)).route(
+        "/account/delete",
+        post(delete_account).layer(DefaultBodyLimit::max(SMALL_BODY)),
+    )
 }
 
 pub fn hosted_router() -> Router<AppState> {
@@ -54,7 +59,7 @@ pub struct Usage {
 
 pub async fn account_of(state: &AppState, user: &UserRow, ent: &Entitlement) -> ApiResult<Account> {
     let (storage_bytes, rooms) = tokio::try_join!(
-        entitlements::storage_used(&state.db, &user.id),
+        entitlements::storage_used(&state.db, &state.downloads, &user.id),
         entitlements::rooms_owned(&state.db, &user.id)
     )?;
     Ok(Account {
@@ -82,6 +87,29 @@ async fn account(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Jso
     Ok(Json(
         account_of(&state, &auth.user, &auth.entitlement).await?,
     ))
+}
+
+#[derive(Deserialize)]
+struct DeleteAccount {
+    password: String,
+}
+
+/// `POST /account/delete` (HOSTED §3.1, §10.3): the password confirms it; the last admin
+/// cannot leave.
+async fn delete_account(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Body(req): Body<DeleteAccount>,
+) -> ApiResult<impl IntoResponse> {
+    require_account(&auth)?;
+    if !password::verify(req.password, Some(auth.user.password_hash.clone())).await {
+        return Err(super::auth::wrong_password());
+    }
+    super::admin::ensure_not_last_admin(&state, &auth.user).await?;
+    super::admin::delete_account(&state, &auth.user).await?;
+    let mut h = HeaderMap::new();
+    h.insert(SET_COOKIE, session::clear_cookie(&state));
+    Ok((StatusCode::NO_CONTENT, h))
 }
 
 async fn list_orders(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {

@@ -18,6 +18,7 @@ use super::registry::RoomHandle;
 use super::state::{ConnId, UserBrief};
 use crate::auth::AuthUser;
 use crate::db;
+use crate::entitlements::{self, RoomTerms};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::util;
@@ -63,13 +64,65 @@ pub async fn upgrade(
     if room.locked && membership.is_none() && !privileged {
         return Err(ApiError::forbidden("This room is locked."));
     }
+    // The owner's plan as of now (HOSTED §4.3, §5.2, §5.3): read on every join, never cached
+    // for the room's lifetime, never per playback command.
+    let terms = entitlements::room_terms(&state, &room).await?;
+    if terms.suspended && !auth.user.is_admin() {
+        return Err(ApiError::plan_required(
+            "This room is paused until its owner renews their plan.",
+        ));
+    }
+    if let Some(capacity) = terms.capacity.filter(|_| !auth.user.is_admin()) {
+        admit(&state, &room_id, &auth.user.id, capacity).await?;
+    }
     Ok(ws
         .max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| connection(state, room_id, auth, socket)))
+        .on_upgrade(move |socket| connection(state, room_id, auth, terms, socket)))
 }
 
-async fn connection(state: AppState, room_id: String, auth: AuthUser, socket: WebSocket) {
+/// Asks the room actor for a seat; `403 room_full` when there is none.
+async fn admit(state: &AppState, room_id: &str, user_id: &str, capacity: i64) -> ApiResult<()> {
+    let capacity = usize::try_from(capacity).unwrap_or(0);
+    for _ in 0..3 {
+        let handle = match state.rooms.get_or_load(room_id).await {
+            Ok(Some(h)) => h,
+            Ok(None) => return Err(ApiError::not_found("This room does not exist.")),
+            Err(e) => {
+                tracing::warn!(room = %room_id, error = %e, "cannot load room");
+                return Err(ApiError::internal());
+            }
+        };
+        let (reply, answer) = oneshot::channel();
+        let msg = ActorMsg::Admit {
+            user_id: user_id.to_owned(),
+            capacity,
+            reply,
+        };
+        if handle.tx.send(msg).await.is_err() {
+            continue;
+        }
+        match answer.await {
+            Ok(true) => return Ok(()),
+            Ok(false) => {
+                return Err(ApiError::room_full(format!(
+                    "This room is full ({capacity} of {capacity})."
+                )));
+            }
+            // The actor was unloading: look it up again.
+            Err(_) => continue,
+        }
+    }
+    Err(ApiError::internal())
+}
+
+async fn connection(
+    state: AppState,
+    room_id: String,
+    auth: AuthUser,
+    terms: RoomTerms,
+    socket: WebSocket,
+) {
     let conn = next_conn_id();
     let (out_tx, out_rx) = mpsc::channel(OUTBOX_CAPACITY);
     let outbox = Outbox {
@@ -79,7 +132,7 @@ async fn connection(state: AppState, room_id: String, auth: AuthUser, socket: We
     let (sink, stream) = socket.split();
     let writer = tokio::spawn(write_loop(sink, out_rx, outbox.cancel.clone()));
 
-    match join(&state, &room_id, conn, &auth, &outbox).await {
+    match join(&state, &room_id, conn, &auth, terms.calls, &outbox).await {
         JoinResult::Joined(handle) => {
             // A logout or account change made while this socket was joining was announced
             // before the room knew the socket: check the session once more, off the hot path.
@@ -122,6 +175,7 @@ async fn join(
     room_id: &str,
     conn: ConnId,
     auth: &AuthUser,
+    calls: bool,
     outbox: &Outbox,
 ) -> JoinResult {
     let user: UserBrief = auth.user.brief();
@@ -140,6 +194,7 @@ async fn join(
             user: user.clone(),
             session: auth.session,
             out: outbox.clone(),
+            calls,
             reply,
         };
         if handle.tx.send(msg).await.is_err() {

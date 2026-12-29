@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use super::ytdlp::{self, Progress, YtError};
 use crate::db;
 use crate::db::files::READY;
+use crate::entitlements;
 use crate::exec;
 use crate::media::probe::{self, Analysis};
 use crate::media::process::{self, Job};
@@ -30,9 +31,60 @@ const IDLE_RECHECK: Duration = Duration::from_secs(60);
 /// How often a running download checks that the disk keeps its free-space floor.
 const DISK_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
+/// A download that grows past what is left of its creator's storage (HOSTED §5.1).
+pub const NO_ROOM: &str = "This download does not fit in your storage.";
+
+const MIB: u64 = 1024 * 1024;
+
+/// Bytes `user` may still store, in hosted mode; `None` = no limit (private mode, admins,
+/// a job whose creator is gone).
+async fn quota_left(state: &AppState, user: Option<&str>) -> sqlx::Result<Option<u64>> {
+    let mode = state.config.mode;
+    let Some(uid) = user.filter(|_| mode.is_hosted()) else {
+        return Ok(None);
+    };
+    let Some((_, ent)) = entitlements::of_user_id(&state.db, mode, uid).await? else {
+        return Ok(None);
+    };
+    if ent.storage_limit().is_none() {
+        return Ok(None);
+    }
+    let used = entitlements::storage_used(&state.db, &state.downloads, uid).await?;
+    Ok(ent.storage_left(used).map(|left| left as u64))
+}
+
+/// Bytes of the regular files in `dir` and its subdirectories.
+async fn dir_bytes(dir: &Path) -> u64 {
+    let mut total = 0;
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(d) = pending.pop() {
+        let Ok(mut entries) = tokio::fs::read_dir(&d).await else {
+            continue;
+        };
+        while let Ok(Some(e)) = entries.next_entry().await {
+            match e.metadata().await {
+                Ok(m) if m.is_dir() => pending.push(e.path()),
+                Ok(m) => total += m.len(),
+                Err(_) => {}
+            }
+        }
+    }
+    total
+}
+
 /// Whether the data disk is down to its free-space floor.
 fn disk_full(state: &AppState) -> bool {
     storage::headroom(&state.config, &state.config.data_dir) == Some(0)
+}
+
+/// A job with a live worker.
+struct Running {
+    /// Stops the worker.
+    token: CancellationToken,
+    /// Who the bytes belong to (known once the job has loaded its row).
+    user: Option<String>,
+    /// Bytes on disk in the job's work directory, as last measured.
+    bytes: u64,
 }
 
 /// Runtime bookkeeping shared by the API and the scheduler.
@@ -40,7 +92,7 @@ fn disk_full(state: &AppState) -> bool {
 pub struct Downloads {
     wake: Notify,
     /// Jobs with a live worker, and how to stop them.
-    running: Mutex<HashMap<String, CancellationToken>>,
+    running: Mutex<HashMap<String, Running>>,
 }
 
 impl Downloads {
@@ -51,10 +103,39 @@ impl Downloads {
 
     /// Stops a running job's worker (the API has already marked it `cancelled`).
     pub fn cancel(&self, id: &str) {
-        if let Some(token) = self.running.lock().expect("poisoned").remove(id) {
-            token.cancel();
+        if let Some(job) = self.running.lock().expect("poisoned").remove(id) {
+            job.token.cancel();
         }
         self.wake();
+    }
+
+    /// Records the bytes a running job has on disk (HOSTED §5.1 counts them as used).
+    fn track(&self, id: &str, user: Option<&str>, bytes: u64) {
+        if let Some(job) = self.running.lock().expect("poisoned").get_mut(id) {
+            job.user = user.map(str::to_owned);
+            job.bytes = bytes;
+        }
+    }
+
+    /// Bytes on disk of `user_id`'s running downloads.
+    pub fn bytes_of(&self, user_id: &str) -> i64 {
+        let map = self.running.lock().expect("poisoned");
+        map.values()
+            .filter(|j| j.user.as_deref() == Some(user_id))
+            .map(|j| j.bytes as i64)
+            .sum()
+    }
+
+    /// [`Downloads::bytes_of`] of every user with a running download.
+    pub fn bytes_by_user(&self) -> HashMap<String, i64> {
+        let map = self.running.lock().expect("poisoned");
+        let mut out: HashMap<String, i64> = HashMap::new();
+        for j in map.values() {
+            if let Some(u) = &j.user {
+                *out.entry(u.clone()).or_default() += j.bytes as i64;
+            }
+        }
+        out
     }
 
     fn running(&self) -> usize {
@@ -133,12 +214,14 @@ async fn tick(state: &AppState) -> sqlx::Result<()> {
             break;
         };
         let token = state.shutdown.child_token();
-        state
-            .downloads
-            .running
-            .lock()
-            .expect("poisoned")
-            .insert(id.clone(), token.clone());
+        state.downloads.running.lock().expect("poisoned").insert(
+            id.clone(),
+            Running {
+                token: token.clone(),
+                user: None,
+                bytes: 0,
+            },
+        );
         publish(state, &id).await;
         let st = state.clone();
         state.tasks.spawn(async move {
@@ -210,6 +293,17 @@ async fn job(
     super::check_url(&row.url, cfg.allow_private_downloads)
         .await
         .map_err(|m| Outcome::Failed(m.into()))?;
+    // What is left of the creator's storage now; the job may not grow past it.
+    let quota = quota_left(state, row.created_by.as_deref()).await?;
+    if quota == Some(0) {
+        return Err(Outcome::Failed(NO_ROOM.into()));
+    }
+    let cap = Cap {
+        bytes: quota.map_or(cfg.max_download_mb.saturating_mul(MIB), |q| {
+            q.min(cfg.max_download_mb.saturating_mul(MIB))
+        }),
+        quota,
+    };
 
     // 1. Probe with the same format selector the download will use.
     let selector = ytdlp::format_selector(&row.quality);
@@ -245,13 +339,13 @@ async fn job(
     //    little is lost).
     let subs_dir = dir.join("subs");
     let subs = row.subtitles.then_some(subs_dir.as_path());
-    let mut result = transfer(state, id, token, &row, &info.requested, dir, subs).await?;
+    let mut result = transfer(state, id, token, &row, &info.requested, dir, subs, cap).await?;
     if subs.is_some() && matches!(result, Err(YtError::Failed(_))) {
         tracing::info!(
             download = id,
             "download with subtitles failed; retrying without them"
         );
-        result = transfer(state, id, token, &row, &info.requested, dir, None).await?;
+        result = transfer(state, id, token, &row, &info.requested, dir, None, cap).await?;
     }
     result?;
 
@@ -259,6 +353,12 @@ async fn job(
     let output = find_output(dir)
         .await
         .ok_or_else(|| Outcome::Failed("The download produced no file.".into()))?;
+    if let Some(q) = cap.quota {
+        let size = tokio::fs::metadata(&output).await.map_or(0, |m| m.len());
+        if size > q {
+            return Err(Outcome::Failed(NO_ROOM.into()));
+        }
+    }
     let analysis = match probe::probe(&cfg.ffprobe_bin, &output, token).await {
         Ok(p) => Analysis::from_probe(&p),
         Err(probe::ProbeError::Tool(exec::ExecError::Cancelled)) => return Err(Outcome::Stopped),
@@ -295,6 +395,8 @@ async fn job(
         Some(f) if db::folders::exists(&state.db, f).await? => Some(f),
         _ => None,
     };
+    // From here on the bytes count as a library file, not as a running download.
+    state.downloads.track(id, row.created_by.as_deref(), 0);
     let new = db::files::NewFile {
         id: &file_id,
         folder_id: folder,
@@ -353,8 +455,18 @@ async fn job(
     }
 }
 
+/// How big a job may get.
+#[derive(Debug, Clone, Copy)]
+struct Cap {
+    /// Handed to yt-dlp: `SAMEFRAME_MAX_DOWNLOAD_MB`, or less when the storage left is less.
+    bytes: u64,
+    /// What was left of the creator's storage when the job started (hosted mode).
+    quota: Option<u64>,
+}
+
 /// One yt-dlp run into a fresh `dir`, pushing progress at most every PROGRESS_INTERVAL.
 /// The outer error ends the job; the inner one is yt-dlp's own.
+#[allow(clippy::too_many_arguments)]
 async fn transfer(
     state: &AppState,
     id: &str,
@@ -363,6 +475,7 @@ async fn transfer(
     requested: &[(String, Option<f64>)],
     dir: &Path,
     subs: Option<&Path>,
+    cap: Cap,
 ) -> Result<Result<(), YtError>, Outcome> {
     let cfg = &state.config;
     let _ = tokio::fs::remove_dir_all(dir).await;
@@ -372,7 +485,7 @@ async fn transfer(
     let args = ytdlp::download_args(
         &row.url,
         &row.quality,
-        cfg.max_download_mb,
+        cap.bytes,
         dir,
         &cache_dir(state),
         subs,
@@ -392,6 +505,11 @@ async fn transfer(
                         "{} The download was stopped.",
                         storage::DISK_FULL
                     )));
+                }
+                let bytes = dir_bytes(dir).await;
+                state.downloads.track(id, row.created_by.as_deref(), bytes);
+                if cap.quota.is_some_and(|q| bytes > q) {
+                    return Err(Outcome::Failed(NO_ROOM.into()));
                 }
             }
             _ = tick.tick() => {

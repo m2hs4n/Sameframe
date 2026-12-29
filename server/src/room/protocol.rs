@@ -105,6 +105,8 @@ pub struct RoomSettings {
     pub default_chat: bool,
     pub default_call: bool,
     pub autoplay_next: bool,
+    /// People without an account may join through the room's public link (HOSTED §3.3).
+    pub guest_access: bool,
 }
 
 impl Default for RoomSettings {
@@ -117,6 +119,7 @@ impl Default for RoomSettings {
             default_chat: true,
             default_call: true,
             autoplay_next: true,
+            guest_access: false,
         }
     }
 }
@@ -132,6 +135,7 @@ pub struct RoomSettingsPatch {
     pub default_chat: Option<bool>,
     pub default_call: Option<bool>,
     pub autoplay_next: Option<bool>,
+    pub guest_access: Option<bool>,
 }
 
 impl RoomSettings {
@@ -148,6 +152,7 @@ impl RoomSettings {
         set(&mut self.default_chat, p.default_chat);
         set(&mut self.default_call, p.default_call);
         set(&mut self.autoplay_next, p.autoplay_next);
+        set(&mut self.guest_access, p.guest_access);
     }
 }
 

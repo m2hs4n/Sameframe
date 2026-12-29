@@ -140,32 +140,61 @@ fn attachment(name: &str) -> HeaderValue {
     ))
 }
 
+/// Who may read a library file's bytes (`stream`, `thumb`, `download`, subtitle tracks),
+/// both modes (HOSTED §5.4):
+///
+/// a. its owner and admins;
+/// b. in private mode, any account that is not a guest;
+/// c. anyone connected to a room that is playing or has queued the file — never for a
+///    `download` (attachment) on this ground alone.
+///
+/// Ground (c) reads the live rooms' published state in memory (no database access), so a
+/// `Range` request costs one registry walk over the live rooms.
+pub(super) fn may_read(
+    state: &AppState,
+    auth: &AuthUser,
+    file_id: &str,
+    owner: Option<&str>,
+    attachment: bool,
+) -> bool {
+    let user = &auth.user;
+    if user.is_admin() || owner == Some(user.id.as_str()) {
+        return true;
+    }
+    if !state.config.mode.is_hosted() && !user.is_guest() {
+        return true;
+    }
+    !attachment && state.rooms.plays_file_for(&user.id, file_id)
+}
+
 async fn stream(
     State(state): State<AppState>,
-    _: AuthUser,
+    auth: AuthUser,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    serve_file(&state, &id, &headers, false).await
+    serve_file(&state, &auth, &id, &headers, false).await
 }
 
 async fn download(
     State(state): State<AppState>,
-    _: AuthUser,
+    auth: AuthUser,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    serve_file(&state, &id, &headers, true).await
+    serve_file(&state, &auth, &id, &headers, true).await
 }
 
 async fn serve_file(
     state: &AppState,
+    auth: &AuthUser,
     id: &str,
     headers: &HeaderMap,
     as_attachment: bool,
 ) -> ApiResult<Response> {
     let row = db::files::get(&state.db, id)
         .await?
+        .filter(|f| may_read(state, auth, &f.id, f.owner_id.as_deref(), as_attachment))
         .ok_or_else(|| ApiError::not_found("No such file."))?;
     match row.status.as_str() {
         PROCESSING => return Err(ApiError::conflict("This file is still being processed.")),
@@ -251,12 +280,13 @@ async fn serve_file(
 
 async fn thumb(
     State(state): State<AppState>,
-    _: AuthUser,
+    auth: AuthUser,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let row = db::files::get(&state.db, &id)
         .await?
+        .filter(|f| may_read(&state, &auth, &f.id, f.owner_id.as_deref(), false))
         .ok_or_else(|| ApiError::not_found("No such file."))?;
     let no_thumb = || ApiError::not_found("This file has no thumbnail.");
     let version = row.thumb_at.ok_or_else(no_thumb)?;

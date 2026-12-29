@@ -1,5 +1,6 @@
 //! `/downloads` (PROTOCOL §2.8). Everything needs `canDownload`; non-admins see and
-//! manage only their own jobs.
+//! manage only their own jobs, and in hosted mode admins too (HOSTED §5.4). Hosted mode
+//! also limits the storage a job may fill and the unfinished jobs per user (§5.1).
 
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ use crate::db::downloads::{DownloadRow, NewDownload};
 use crate::downloads::check_url;
 use crate::downloads::worker::{self, ytdlp_available};
 use crate::downloads::ytdlp::{self, MISSING, QUALITIES};
+use crate::entitlements;
 use crate::error::{ApiError, ApiResult};
 use crate::media::storage;
 use crate::state::AppState;
@@ -24,6 +26,8 @@ use crate::util;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_QUALITY: &str = "1080";
+/// Unfinished jobs one user may have in hosted mode (HOSTED §5.1).
+pub const MAX_UNFINISHED_HOSTED: i64 = 2;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -53,12 +57,31 @@ fn require_ytdlp(state: &AppState) -> ApiResult<()> {
     }
 }
 
-/// A job the caller may see (own, or any for admins).
+/// Whose jobs the caller sees: `None` = everyone's (admins in private mode).
+fn creator_filter<'a>(state: &AppState, auth: &'a AuthUser) -> Option<&'a str> {
+    let all = auth.user.is_admin() && !state.config.mode.is_hosted();
+    (!all).then_some(auth.user.id.as_str())
+}
+
+/// The unfinished-job limit for the caller's new or retried jobs (hosted mode; admins are
+/// never limited).
+fn unfinished_limit(state: &AppState, auth: &AuthUser) -> Option<i64> {
+    (state.config.mode.is_hosted() && !auth.entitlement.is_unlimited())
+        .then_some(MAX_UNFINISHED_HOSTED)
+}
+
+fn too_many_jobs() -> ApiError {
+    ApiError::conflict(format!(
+        "You can have at most {MAX_UNFINISHED_HOSTED} unfinished downloads. \
+         Wait for one to finish or cancel it."
+    ))
+}
+
+/// A job the caller may see (own, or any for admins in private mode).
 async fn load(state: &AppState, auth: &AuthUser, id: &str) -> ApiResult<DownloadRow> {
     require_download(auth)?;
-    db::downloads::get(&state.db, id)
+    db::downloads::get_for(&state.db, id, creator_filter(state, auth))
         .await?
-        .filter(|d| auth.user.is_admin() || d.created_by.as_deref() == Some(&auth.user.id))
         .ok_or_else(|| ApiError::not_found("No such download."))
 }
 
@@ -72,7 +95,7 @@ async fn reply(state: &AppState, id: &str) -> ApiResult<Json<Value>> {
 
 async fn list(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
     require_download(&auth)?;
-    let filter = (!auth.user.is_admin()).then_some(auth.user.id.as_str());
+    let filter = creator_filter(&state, &auth);
     let jobs: Vec<_> = db::downloads::list(&state.db, filter)
         .await?
         .iter()
@@ -153,10 +176,15 @@ async fn create(
             "Quality must be best, 2160, 1440, 1080, 720 or 480.",
         ));
     }
-    if let Some(folder) = req.folder_id.as_deref()
-        && !db::folders::exists(&state.db, folder).await?
-    {
-        return Err(ApiError::not_found("The target folder does not exist."));
+    super::library::target_folder(&state, &auth, req.folder_id.as_deref()).await?;
+    // The plan's storage must have room left (HOSTED §5.1); the worker caps the job at it.
+    if let Some(limit) = auth.entitlement.storage_limit() {
+        let used = entitlements::storage_used(&state.db, &state.downloads, &auth.user.id).await?;
+        if used >= limit {
+            return Err(ApiError::quota_exceeded(
+                "Your storage is full. Delete some files or choose a bigger plan.",
+            ));
+        }
     }
     let now = util::now_ms();
     let (status, start_at) = match req.start_at {
@@ -175,7 +203,9 @@ async fn create(
         created_by: &auth.user.id,
         subtitles: req.subtitles.unwrap_or(true),
     };
-    db::downloads::insert(&state.db, &new, now).await?;
+    if !db::downloads::insert(&state.db, &new, now, unfinished_limit(&state, &auth)).await? {
+        return Err(too_many_jobs());
+    }
     let res = reply(&state, &id).await?;
     state.downloads.wake();
     Ok((StatusCode::CREATED, res))
@@ -217,9 +247,14 @@ async fn retry(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    load(&state, &auth, &id).await?;
+    let row = load(&state, &auth, &id).await?;
     require_ytdlp(&state)?;
-    if !db::downloads::retry(&state.db, &id).await? {
+    if !db::downloads::retry(&state.db, &id, unfinished_limit(&state, &auth)).await? {
+        if matches!(row.status.as_str(), "failed" | "cancelled")
+            && unfinished_limit(&state, &auth).is_some()
+        {
+            return Err(too_many_jobs());
+        }
         return Err(ApiError::conflict(
             "Only failed or cancelled downloads can be retried.",
         ));

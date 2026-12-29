@@ -19,6 +19,7 @@ use crate::db::users::{AdminPatch, Caps, NewUser, User, UserRow};
 use crate::entitlements::{self, Subscription};
 use crate::error::{ApiError, ApiResult};
 use crate::exec;
+use crate::media::{storage, subtitles};
 use crate::room::actor::SessionFilter;
 use crate::room::protocol::KickReason;
 use crate::state::AppState;
@@ -54,7 +55,7 @@ pub struct AdminUserView {
 /// The admin view of one user.
 pub async fn admin_user_view(state: &AppState, u: &UserRow) -> ApiResult<AdminUserView> {
     let ent = entitlements::of(&state.db, state.config.mode, u).await?;
-    let storage_bytes = entitlements::storage_used(&state.db, &u.id).await?;
+    let storage_bytes = entitlements::storage_used(&state.db, &state.downloads, &u.id).await?;
     Ok(AdminUserView {
         user: ent.user_api(u),
         subscription: ent.subscription,
@@ -66,7 +67,7 @@ async fn list_users(State(state): State<AppState>, _: AdminUser) -> ApiResult<Js
     let rows = db::users::list(&state.db).await?;
     // Three queries for the whole list, never one per user.
     let mut ents = entitlements::of_many(&state.db, state.config.mode, &rows).await?;
-    let storage = entitlements::storage_used_by_all(&state.db).await?;
+    let storage = entitlements::storage_used_by_all(&state.db, &state.downloads).await?;
     let users: Vec<_> = rows
         .iter()
         .map(|u| {
@@ -157,10 +158,16 @@ struct UpdateUser {
     can_manage_library: Option<bool>,
     disabled: Option<bool>,
     password: Option<String>,
+    /// `null` clears it (private mode only; hosted accounts always have one).
+    #[serde(default, deserialize_with = "crate::room::protocol::present")]
+    email: Option<Option<String>>,
 }
 
 /// Refuses to leave the server without an active admin.
-async fn ensure_not_last_admin(state: &AppState, target: &db::users::UserRow) -> ApiResult<()> {
+pub(super) async fn ensure_not_last_admin(
+    state: &AppState,
+    target: &db::users::UserRow,
+) -> ApiResult<()> {
     if target.is_admin()
         && !target.disabled
         && db::users::count_active_admins(&state.db).await? <= 1
@@ -212,6 +219,9 @@ async fn update_user(
         None => None,
     };
     let password_changed = password_hash.is_some();
+    if let Some(email) = &req.email {
+        set_email(&state, &before.id, email.as_deref()).await?;
+    }
 
     // Only the fields present in the request are written (no stale full-row write-back).
     let patch = AdminPatch {
@@ -264,8 +274,66 @@ async fn delete_user(
         return Err(ApiError::bad_request("You cannot delete your own account."));
     }
     ensure_not_last_admin(&state, &user).await?;
+    delete_account(&state, &user).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Validates and stores a new e-mail address (`None` clears it, private mode only):
+/// `400` when invalid, `409` when somebody else has it.
+pub(super) async fn set_email(
+    state: &AppState,
+    user_id: &str,
+    email: Option<&str>,
+) -> ApiResult<()> {
+    let email = match email.map(str::trim).filter(|e| !e.is_empty()) {
+        Some(e) => Some(validate_email(e)?),
+        None if state.config.mode.is_hosted() => {
+            return Err(ApiError::bad_request(
+                "Accounts on this server need an e-mail address.",
+            ));
+        }
+        None => None,
+    };
+    match db::users::set_email(&state.db, user_id, email.as_deref()).await {
+        Ok(_) => Ok(()),
+        Err(e) if db::users::is_unique_violation(&e) => Err(ApiError::conflict(
+            "That e-mail address is already registered.",
+        )),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Deletes an account (HOSTED §3.1): their rooms, sessions and, in hosted mode, their
+/// library files, folders, uploads and downloads, from the database and from disk. Private
+/// mode keeps their files in the shared library, as before.
+pub(super) async fn delete_account(state: &AppState, user: &UserRow) -> ApiResult<()> {
     let owned = db::rooms::owned_ids(&state.db, &user.id).await?;
+    let mut doomed = Vec::new();
+    let mut tracks = Vec::new();
+    let mut uploads = Vec::new();
+    if state.config.mode.is_hosted() {
+        // Stop their downloads first so no worker adds a file afterwards.
+        for id in db::downloads::active_ids_of(&state.db, &user.id).await? {
+            db::downloads::cancel(&state.db, &id, util::now_ms()).await?;
+            state.downloads.cancel(&id);
+        }
+        db::downloads::delete_for_user(&state.db, &user.id).await?;
+        uploads = db::uploads::ids_of_user(&state.db, &user.id).await?;
+        doomed = db::files::owned_by(&state.db, &user.id).await?;
+        let ids: Vec<&str> = doomed.iter().map(|f| f.id.as_str()).collect();
+        tracks = db::subtitles::blobs_of_files(&state.db, &ids).await?;
+        // Files would otherwise outlive the user as shared ones (`ON DELETE SET NULL`);
+        // their folders go with the user (`ON DELETE CASCADE`).
+        db::files::delete_owned_by(&state.db, &user.id).await?;
+    }
     db::users::delete(&state.db, &user.id).await?;
+    for f in &doomed {
+        storage::remove_file_data(&state.config, &f.id, &f.storage_path).await;
+    }
+    subtitles::remove_blobs(state, &tracks).await;
+    for id in &uploads {
+        storage::remove_quietly(&storage::tmp_path(&state.config, &format!("upload-{id}"))).await;
+    }
     for room in owned {
         state.rooms.room_deleted(&room).await;
     }
@@ -273,7 +341,7 @@ async fn delete_user(
         .rooms
         .end_sessions(&user.id, SessionFilter::All, KickReason::AccountDisabled)
         .await;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 async fn list_invites(State(state): State<AppState>, _: AdminUser) -> ApiResult<Json<Value>> {

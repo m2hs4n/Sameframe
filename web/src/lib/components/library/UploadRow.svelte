@@ -12,6 +12,7 @@
 	import { formatBytes, formatSpeed } from '#lib/format.ts';
 	import { shortEta } from '#lib/upload/plan.ts';
 	import { uploads, type UploadTask } from '#lib/upload/uploads.svelte.ts';
+	import PlanNotice from '#lib/components/billing/PlanNotice.svelte';
 	import { extension } from './library';
 
 	type Props = {
@@ -127,6 +128,8 @@
 				>
 					{task.folderName}
 				</a><span class="text-faint">&nbsp;· processing on the server</span>
+			{:else if task.status === 'failed' && task.planLimit}
+				<PlanNotice message={line} />
 			{:else}
 				{line}
 			{/if}

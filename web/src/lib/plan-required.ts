@@ -5,6 +5,7 @@
  */
 import { goto } from '$app/navigation';
 import { ApiError, errorMessage } from './api/client';
+import { isPlanLimit } from './billing/storage';
 import { toast } from './ui/toast.svelte';
 
 export const PLANS_HREF = '/billing';
@@ -39,11 +40,12 @@ export function showPlanRequired(e?: unknown, now = Date.now()): boolean {
 }
 
 /**
- * The one way to report a failed API call in a toast: `402 plan_required` becomes the plan
- * notice, everything else an error toast with the server's message.
+ * The one way to report a failed API call in a toast: `402 plan_required` and
+ * `413 quota_exceeded` become the plan notice, everything else an error toast with the
+ * server's message.
  */
 export function notifyError(e: unknown, fallback?: string): void {
-	if (isPlanRequired(e)) showPlanRequired(e);
+	if (isPlanRequired(e) || isPlanLimit(e)) showPlanRequired(e);
 	else toast.error(errorMessage(e, fallback));
 }
 

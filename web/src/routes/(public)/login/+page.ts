@@ -7,6 +7,8 @@ import type { PageLoad } from './$types';
 export const load: PageLoad = async ({ url }) => {
 	const user = await session.ensure().catch(() => null);
 	const next = safeNext(url.searchParams.get('next'));
-	if (user) redirect(307, next);
+	// A guest signs in as somebody else: the guest session ends first (HOSTED §3.3).
+	if (user?.guest) await session.endGuest();
+	else if (user) redirect(307, next);
 	return { next };
 };

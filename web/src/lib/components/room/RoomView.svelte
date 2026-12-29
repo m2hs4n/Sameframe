@@ -15,6 +15,9 @@
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import { rooms as roomsApi, type LibraryFile, type QueueAddMode } from '#lib/api';
 	import { Button, Modal, Skeleton, Spinner, TabPanel, Tabs, toast, type TabItem } from '#lib/ui';
+	import { account } from '#lib/account.svelte.ts';
+	import { seatText } from '#lib/room/entry.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import { RoomStore } from '#lib/room/room.svelte.ts';
 	import Player from '#lib/player/Player.svelte';
 	import { youtubeMode } from '#lib/player/youtube-mode.svelte.ts';
@@ -51,9 +54,20 @@
 		// can also run against a production build): inspect the room from the console.
 		if (import.meta.env.DEV || (window as unknown as { __sameframeE2E?: boolean }).__sameframeE2E)
 			(window as unknown as { __sameframeRoom?: RoomStore }).__sameframeRoom = store;
-		store.connect();
+		void store.enter();
+		if (site.hosted && session.user && !session.user.guest) void account.ensure(session.user.id);
 		return () => store.destroy();
 	});
+
+	/** Fixed for the visit: after "Leave" the session is gone, but the page is still a guest's. */
+	const guest = untrack(() => !!session.user?.guest);
+	const userId = untrack(() => session.user?.id);
+
+	/** The back arrow keeps the guest session ("Join again" works); "Leave" ends it. */
+	function guestLeave(forGood: boolean) {
+		store.leaveRoom(forGood ? 'left_for_good' : 'left');
+		if (forGood) void session.endGuest();
+	}
 
 	/* ---- layout ---------------------------------------------------------------------- */
 
@@ -119,7 +133,7 @@
 	const tabs = $derived<TabItem<Tab>[]>([
 		{ value: 'chat', label: 'Chat', count: unread || null },
 		{ value: 'queue', label: 'Queue', count: store.queue.length || null },
-		{ value: 'people', label: 'People', count: store.members.length }
+		{ value: 'people', label: 'People', count: seatText(store.members.length, store.capacity) }
 	]);
 
 	function showPeople() {
@@ -185,11 +199,27 @@
 </script>
 
 {#if store.phase === 'gone' && store.gone}
-	<RoomGone reason={store.gone} {onRejoin} />
+	<RoomGone
+		reason={store.gone}
+		{onRejoin}
+		{guest}
+		owner={!!store.info && store.info.ownerId === userId}
+		capacity={store.capacity}
+	/>
 {:else if store.phase === 'loading'}
 	<div class="fixed inset-0 flex flex-col bg-bg" aria-busy="true" data-testid="room-loading">
 		<div class="flex h-12 items-center gap-3 border-b border-line bg-surface px-3">
-			<Button href="/" variant="ghost" size="sm" icon={ArrowLeft} aria-label="Back to rooms" />
+			{#if guest}
+				<Button
+					variant="ghost"
+					size="sm"
+					icon={ArrowLeft}
+					aria-label="Leave the room"
+					onclick={() => guestLeave(false)}
+				/>
+			{:else}
+				<Button href="/" variant="ghost" size="sm" icon={ArrowLeft} aria-label="Back to rooms" />
+			{/if}
 			<Skeleton class="h-5 w-40" />
 		</div>
 		<div class="flex flex-1 flex-col lg:flex-row">
@@ -233,6 +263,7 @@
 				onTheatre={toggleTheatre}
 				onPeople={showPeople}
 				onSettings={showSettings}
+				onGuestLeave={guestLeave}
 			/>
 		</div>
 
@@ -252,11 +283,12 @@
 				<!-- Both on the left so the chat overlay (right third) never covers them. -->
 				<div class="pointer-events-none absolute top-0 left-0 z-40 flex gap-1 p-2">
 					<Button
-						href="/"
+						href={guest ? undefined : '/'}
+						onclick={guest ? () => guestLeave(false) : undefined}
 						variant="media"
 						size="sm"
 						icon={ArrowLeft}
-						aria-label="Back to rooms"
+						aria-label={guest ? 'Leave the room' : 'Back to rooms'}
 						class="pointer-events-auto bg-black/40"
 					/>
 					<Button
@@ -277,7 +309,7 @@
 
 		<div class="a-info min-w-0 border-t border-line bg-surface px-3 py-2.5 lg:px-4">
 			<p
-				class="mb-2 flex min-w-0 items-center gap-1.5 text-sm text-muted"
+				class={['flex min-w-0 items-center gap-1.5 text-sm text-muted', !store.demo && 'mb-2']}
 				data-testid="now-playing-line"
 			>
 				{#if media}
@@ -290,7 +322,7 @@
 					<span>Nothing playing.</span>
 				{/if}
 			</p>
-			<AddMedia {store} variant="bar" onLibrary={openLibrary} />
+			{#if !store.demo}<AddMedia {store} variant="bar" onLibrary={openLibrary} />{/if}
 		</div>
 
 		<aside
@@ -355,12 +387,14 @@
 			class="a-composer border-t border-line bg-surface px-2 pt-2 pb-[max(8px,env(safe-area-inset-bottom))]"
 		>
 			<div class="flex items-end gap-2">
-				<Button
-					icon={Plus}
-					aria-label="Add media"
-					disabledReason={store.lockReason('queue')}
-					onclick={() => (sheetOpen = true)}
-				/>
+				{#if !store.demo}
+					<Button
+						icon={Plus}
+						aria-label="Add media"
+						disabledReason={store.lockReason('queue')}
+						onclick={() => (sheetOpen = true)}
+					/>
+				{/if}
 				<ChatComposer {store} bind:value={draft} class="flex-1" />
 			</div>
 		</div>
@@ -369,7 +403,9 @@
 	<Modal
 		bind:open={sheetOpen}
 		title="Add media"
-		description="Paste a link, or pick something from the library."
+		description={guest
+			? 'Paste a link to a video.'
+			: 'Paste a link, or pick something from the library.'}
 	>
 		<div class="flex flex-col gap-3">
 			<AddMedia
@@ -378,10 +414,14 @@
 				onLibrary={openLibrary}
 				onAdded={() => (sheetOpen = false)}
 			/>
-			<Button block onclick={openLibrary}>Pick from library</Button>
+			{#if !guest}<Button block onclick={openLibrary}>Pick from library</Button>{/if}
 		</div>
 	</Modal>
-	<LibraryPicker bind:open={pickerOpen} busyRoom={!!store.playback.media} onPick={pickFile} />
+	{#if !guest}<LibraryPicker
+			bind:open={pickerOpen}
+			busyRoom={!!store.playback.media}
+			onPick={pickFile}
+		/>{/if}
 	<MemberConfirm {store} />
 {/if}
 

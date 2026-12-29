@@ -1,21 +1,32 @@
 <script lang="ts">
+	import DoorOpen from '@lucide/svelte/icons/door-open';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import Monitor from '@lucide/svelte/icons/monitor';
 	import Moon from '@lucide/svelte/icons/moon';
 	import Sun from '@lucide/svelte/icons/sun';
+	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import UserRound from '@lucide/svelte/icons/user-round';
 	import { goto } from '$app/navigation';
 	import { Avatar, Menu, type MenuEntry } from '#lib/ui';
 	import { session } from '#lib/session.svelte.ts';
+	import { site } from '#lib/site.svelte.ts';
 	import { theme } from '#lib/theme.svelte.ts';
 
-	type Props = { size?: 'sm' | 'md' };
-	let { size = 'md' }: Props = $props();
+	type Props = {
+		size?: 'sm' | 'md';
+		/** A guest ends the visit (the room shows its goodbye page). */
+		onLeave?: () => void;
+	};
+	let { size = 'md', onLeave }: Props = $props();
 
 	const user = $derived(session.user);
 	const items = $derived<MenuEntry[]>([
-		{ heading: user ? `${user.displayName} · @${user.username}` : 'Account' },
-		{ label: 'Profile', icon: UserRound, onSelect: () => void goto('/settings') },
+		...(user?.guest
+			? [{ heading: `${user.displayName} · guest` }]
+			: [
+					{ heading: user ? `${user.displayName} · @${user.username}` : 'Account' },
+					{ label: 'Profile', icon: UserRound, onSelect: () => void goto('/settings') }
+				]),
 		{ separator: true },
 		{ heading: 'Theme' },
 		{
@@ -37,7 +48,25 @@
 			onSelect: () => theme.set('system')
 		},
 		{ separator: true },
-		{ label: 'Sign out', icon: LogOut, onSelect: () => void session.signOut() }
+		...(user?.guest
+			? [
+					...(site.hosted && site.info.signupOpen
+						? [
+								{
+									// /signup ends the guest session first (HOSTED §3.3).
+									label: 'Create an account',
+									icon: UserPlus,
+									onSelect: () => void goto('/signup')
+								}
+							]
+						: []),
+					{
+						label: 'Leave',
+						icon: DoorOpen,
+						onSelect: () => (onLeave ? onLeave() : void session.signOut())
+					}
+				]
+			: [{ label: 'Sign out', icon: LogOut, onSelect: () => void session.signOut() }])
 	]);
 </script>
 

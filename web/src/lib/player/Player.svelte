@@ -853,9 +853,11 @@
 			: { label: 'Paused · in sync', tone: 'idle' };
 	});
 	const idleText = $derived(
-		store.can('queue')
-			? 'Paste a link below or pick something from the library.'
-			: 'Waiting for someone to pick something.'
+		store.demo
+			? 'The demo film isn’t playing right now.'
+			: store.can('queue')
+				? 'Paste a link below or pick something from the library.'
+				: 'Waiting for someone to pick something.'
 	);
 	const downloadHref = $derived(
 		media ? `/downloads?url=${encodeURIComponent(media.url)}` : '/downloads'

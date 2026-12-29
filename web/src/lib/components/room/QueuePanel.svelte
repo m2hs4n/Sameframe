@@ -104,7 +104,7 @@
 	data-testid="queue-panel"
 >
 	<div class="flex flex-col gap-4 p-3">
-		<AddMedia {store} variant="stacked" {onLibrary} />
+		{#if !store.demo}<AddMedia {store} variant="stacked" {onLibrary} />{/if}
 
 		<!-- Now playing -->
 		<section aria-labelledby="np-h">
@@ -129,15 +129,15 @@
 							<span class="truncate">added by {now.addedBy.name}</span>
 						</p>
 					</div>
-					<Button
-						variant="ghost"
-						size="sm"
-						icon={Square}
-						aria-label="Stop playback"
-						tooltip={reason ? null : 'Stop (keeps the queue)'}
-						disabledReason={reason}
-						onclick={() => store.stop()}
-					/>
+					{#if !store.demo}<Button
+							variant="ghost"
+							size="sm"
+							icon={Square}
+							aria-label="Stop playback"
+							tooltip={reason ? null : 'Stop (keeps the queue)'}
+							disabledReason={reason}
+							onclick={() => store.stop()}
+						/>{/if}
 				</div>
 			{:else}
 				<p class="rounded-card border border-dashed border-line p-3 text-sm text-muted">
@@ -146,85 +146,87 @@
 			{/if}
 		</section>
 
-		<!-- Up next -->
-		<section aria-labelledby="q-h">
-			<div class="mb-2 flex items-center gap-1">
-				<h2 id="q-h" class="flex-1 text-xs font-medium tracking-wide text-faint uppercase">
-					Up next{#if store.queue.length}<span class="ml-1.5 normal-case tabular">
-							· {store.queue.length}
-						</span>{/if}
-				</h2>
-				<Button
-					size="sm"
-					variant="ghost"
-					iconRight={SkipForward}
-					disabledReason={reason}
-					disabled={!now && store.queue.length === 0}
-					onclick={() => store.skip()}
-				>
-					Skip
-				</Button>
-				<Button
-					size="sm"
-					variant="ghost"
-					icon={ListX}
-					disabledReason={reason}
-					disabled={store.queue.length === 0}
-					onclick={() => (clearOpen = true)}
-				>
-					Clear
-				</Button>
-			</div>
+		<!-- Up next (a demo room plays one fixed film) -->
+		{#if !store.demo}
+			<section aria-labelledby="q-h">
+				<div class="mb-2 flex items-center gap-1">
+					<h2 id="q-h" class="flex-1 text-xs font-medium tracking-wide text-faint uppercase">
+						Up next{#if store.queue.length}<span class="ml-1.5 normal-case tabular">
+								· {store.queue.length}
+							</span>{/if}
+					</h2>
+					<Button
+						size="sm"
+						variant="ghost"
+						iconRight={SkipForward}
+						disabledReason={reason}
+						disabled={!now && store.queue.length === 0}
+						onclick={() => store.skip()}
+					>
+						Skip
+					</Button>
+					<Button
+						size="sm"
+						variant="ghost"
+						icon={ListX}
+						disabledReason={reason}
+						disabled={store.queue.length === 0}
+						onclick={() => (clearOpen = true)}
+					>
+						Clear
+					</Button>
+				</div>
 
-			{#if store.queue.length === 0}
-				<EmptyState compact icon={ListVideo} title="Queue is empty." />
-			{:else}
-				<ul bind:this={list} class="flex flex-col gap-1" data-testid="queue-list">
-					{#each order as item, i (item.id)}
-						<li
-							data-qrow={item.id}
-							data-testid="queue-item"
-							class={[
-								'group flex items-center gap-2 rounded-control p-1.5 pr-1',
-								dragId === item.id ? 'z-10 bg-surface-3 shadow-float' : 'hover:bg-surface-2'
-							]}
-						>
-							{#if canEdit}
-								<button
-									type="button"
-									class="flex h-11 w-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-faint hover:text-muted active:cursor-grabbing"
-									aria-label="Reorder {item.title} (use arrow keys)"
-									onpointerdown={(e) => startDrag(e, item)}
-									onpointermove={moveDrag}
-									onpointerup={endDrag}
-									onpointercancel={() => (dragId = null)}
-									onkeydown={(e) => keyMove(e, item, i)}
-								>
-									<GripVertical size={16} strokeWidth={1.75} aria-hidden="true" />
-								</button>
-							{:else}
-								<span class="w-1"></span>
-							{/if}
-							<MediaThumb
-								thumbnail={item.thumbnail}
-								kind={item.kind}
-								duration={item.duration}
-								class="w-20"
-							/>
-							<div class="min-w-0 flex-1">
-								<p class="truncate text-base font-medium" title={item.title}>{item.title}</p>
-								<p class="truncate text-sm text-muted">
-									{SOURCE_LABEL[item.source]} · added by {item.addedBy.name}
-								</p>
-							</div>
-							{#if canEdit}
-								<Menu items={itemMenu(item, i)} label="Options for {item.title}" />
-							{/if}
-						</li>
-					{/each}
-				</ul>
-			{/if}
-		</section>
+				{#if store.queue.length === 0}
+					<EmptyState compact icon={ListVideo} title="Queue is empty." />
+				{:else}
+					<ul bind:this={list} class="flex flex-col gap-1" data-testid="queue-list">
+						{#each order as item, i (item.id)}
+							<li
+								data-qrow={item.id}
+								data-testid="queue-item"
+								class={[
+									'group flex items-center gap-2 rounded-control p-1.5 pr-1',
+									dragId === item.id ? 'z-10 bg-surface-3 shadow-float' : 'hover:bg-surface-2'
+								]}
+							>
+								{#if canEdit}
+									<button
+										type="button"
+										class="flex h-11 w-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-faint hover:text-muted active:cursor-grabbing"
+										aria-label="Reorder {item.title} (use arrow keys)"
+										onpointerdown={(e) => startDrag(e, item)}
+										onpointermove={moveDrag}
+										onpointerup={endDrag}
+										onpointercancel={() => (dragId = null)}
+										onkeydown={(e) => keyMove(e, item, i)}
+									>
+										<GripVertical size={16} strokeWidth={1.75} aria-hidden="true" />
+									</button>
+								{:else}
+									<span class="w-1"></span>
+								{/if}
+								<MediaThumb
+									thumbnail={item.thumbnail}
+									kind={item.kind}
+									duration={item.duration}
+									class="w-20"
+								/>
+								<div class="min-w-0 flex-1">
+									<p class="truncate text-base font-medium" title={item.title}>{item.title}</p>
+									<p class="truncate text-sm text-muted">
+										{SOURCE_LABEL[item.source]} · added by {item.addedBy.name}
+									</p>
+								</div>
+								{#if canEdit}
+									<Menu items={itemMenu(item, i)} label="Options for {item.title}" />
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</section>
+		{/if}
 	</div>
 </div>
 

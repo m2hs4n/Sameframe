@@ -55,7 +55,7 @@
 			}
 		}}
 	/>
-{:else if store.ownerLike}
+{:else if store.ownerLike && !store.demo}
 	<button
 		type="button"
 		class={[

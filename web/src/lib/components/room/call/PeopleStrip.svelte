@@ -98,7 +98,7 @@
 		{/if}
 		<div class="flex flex-col gap-2 px-3 pt-2 pb-2.5">
 			<CallBar {store} {collapsed} onCollapse={toggleCollapsed} />
-			<CallStatus {store} />
+			{#if store.callsAvailable}<CallStatus {store} />{/if}
 		</div>
 	</section>
 {:else}
@@ -116,8 +116,10 @@
 					<li class="flex"><PersonTile {store} person={p} variant="round" /></li>
 				{/each}
 			</ul>
-			<div class="shrink-0"><CallBar {store} compact /></div>
+			{#if store.callsAvailable}
+				<div class="shrink-0"><CallBar {store} compact /></div>
+			{/if}
 		</div>
-		<CallStatus {store} class="px-3 pb-2" />
+		{#if store.callsAvailable}<CallStatus {store} class="px-3 pb-2" />{/if}
 	</section>
 {/if}

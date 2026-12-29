@@ -40,6 +40,8 @@
 	const idle = $derived(!store.playback.media);
 	const url = $derived(asUrl(value));
 	const canDownload = $derived(session.can('download'));
+	/** Guests may queue links when allowed, but not ask the server about them (HOSTED §3.3). */
+	const guest = $derived(!!session.user?.guest);
 
 	async function resolve(u: string) {
 		ctrl?.abort();
@@ -69,7 +71,7 @@
 			resolving = false;
 			return;
 		}
-		timer = setTimeout(() => void resolve(u), 350);
+		if (!guest) timer = setTimeout(() => void resolve(u), 350);
 	}
 
 	function onPaste(e: ClipboardEvent) {
@@ -79,7 +81,7 @@
 		e.preventDefault();
 		value = u;
 		if (timer) clearTimeout(timer);
-		void resolve(u);
+		if (!guest) void resolve(u);
 	}
 
 	function reset() {
@@ -202,15 +204,17 @@
 				{/if}
 			{/snippet}
 		</Input>
-		<Button
-			icon={Library}
-			disabledReason={reason}
-			onclick={onLibrary}
-			class={variant === 'stacked' ? 'max-sm:hidden' : ''}
-		>
-			Library
-		</Button>
-		{#if variant === 'bar'}
+		{#if !guest}
+			<Button
+				icon={Library}
+				disabledReason={reason}
+				onclick={onLibrary}
+				class={variant === 'stacked' ? 'max-sm:hidden' : ''}
+			>
+				Library
+			</Button>
+		{/if}
+		{#if variant === 'bar' || guest}
 			<Button type="submit" variant="primary" disabledReason={reason} disabled={!value.trim()}>
 				Add
 			</Button>

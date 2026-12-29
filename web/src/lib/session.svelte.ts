@@ -116,6 +116,20 @@ class Session {
 		await goto(site.hosted ? '/' : '/login', { replace: true });
 	}
 
+	/**
+	 * A guest session cannot sign in or sign up (the server answers 403, HOSTED §3.3): end it
+	 * quietly first, which also deletes the guest.
+	 */
+	async endGuest(): Promise<void> {
+		if (!this.user?.guest) return;
+		try {
+			await auth.logout();
+		} catch {
+			/* gone locally regardless */
+		}
+		this.set(null);
+	}
+
 	/** Called by the API client on any 401: forget the user and go to sign in. */
 	handleUnauthorized = () => {
 		if (this.status === 'signed-out' && isPublicPath(location.pathname)) return;

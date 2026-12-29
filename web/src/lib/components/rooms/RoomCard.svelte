@@ -104,7 +104,10 @@
 				<Menu
 					label="Room options for {room.name}"
 					items={[
-						{ label: 'Rename', icon: Pencil, onSelect: () => onRename?.(room) },
+						// A demo room's name is fixed (HOSTED §6).
+						...(room.demo
+							? []
+							: [{ label: 'Rename', icon: Pencil, onSelect: () => onRename?.(room) }]),
 						{ label: 'Settings', icon: Settings, onSelect: () => onSettings?.(room) },
 						{ separator: true },
 						{ label: 'Delete', icon: Trash2, danger: true, onSelect: () => onDelete?.(room) }

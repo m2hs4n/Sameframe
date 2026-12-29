@@ -1,5 +1,5 @@
 import { redirect } from '@sveltejs/kit';
-import { account as accountApi, rooms } from '#lib/api';
+import { account as accountApi } from '#lib/api';
 import { decideGuestEntry, type GuestEntry } from '#lib/guest.ts';
 import { session } from '#lib/session.svelte.ts';
 import type { PageLoad } from './$types';
@@ -15,14 +15,9 @@ export const load: PageLoad = async ({ params }) => {
 			.then((lookup) => ({ lookup, error: null as unknown }))
 			.catch((error: unknown) => ({ lookup: null, error }))
 	]);
-	let guestOfThisRoom = false;
-	if (user?.guest && looked.lookup) {
-		// A guest session can read its own room only (HOSTED §3.3).
-		guestOfThisRoom = await rooms
-			.getRoom(looked.lookup.room.id)
-			.then(() => true)
-			.catch(() => false);
-	}
+	// A guest session knows its own room (HOSTED §10.1 `guestRoomId`).
+	const guestOfThisRoom =
+		!!user?.guest && !!looked.lookup && user.guestRoomId === looked.lookup.room.id;
 	const entry: GuestEntry = decideGuestEntry({
 		user,
 		lookup: looked.lookup,

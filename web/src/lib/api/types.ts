@@ -29,6 +29,8 @@ export type User = {
 	email: string | null;
 	/** Came in through a public room link (HOSTED §3.3). */
 	guest: boolean;
+	/** Own user only: the room a guest belongs to (HOSTED §10.1); null for accounts. */
+	guestRoomId?: string | null;
 };
 
 /**
@@ -286,9 +288,11 @@ export type ErrorCode =
 	| 'quota_exceeded'
 	| 'limit_reached'
 	| 'room_full'
-	| 'signup_closed';
+	| 'signup_closed'
+	| 'bad_gateway';
 
-export type ErrorBody = { error: { code: ErrorCode; message: string } };
+/** `field` names the offending field on some 400 / 409 answers (HOSTED §10.2, §10.4). */
+export type ErrorBody = { error: { code: ErrorCode; message: string; field?: string } };
 
 /* ------------------------------------------------------------------------------------------ */
 /* §2 REST payloads                                                                           */
@@ -333,6 +337,8 @@ export type CreateUserBody = {
 	password: string;
 	displayName?: string;
 	role?: Role;
+	/** HOSTED §10.4 */
+	email?: string | null;
 } & Partial<Capabilities>;
 
 export type UpdateUserBody = Partial<
@@ -341,6 +347,8 @@ export type UpdateUserBody = Partial<
 		role: Role;
 		disabled: boolean;
 		password: string;
+		/** HOSTED §10.4: `null` clears it (private mode) */
+		email: string | null;
 	} & Capabilities
 >;
 
@@ -369,7 +377,16 @@ export type AdminStats = {
 	version: string;
 	ffmpegVersion: string;
 	ytdlpVersion: string;
+	/** HOSTED §10.4 — absent from servers before the hosted edition */
+	mode?: SiteMode;
+	subscribers?: number;
+	pendingOrders?: number;
+	guests?: number;
+	revenue?: Revenue[];
 };
+
+/** Paid orders of one currency (HOSTED §10.4). */
+export type Revenue = { currency: string; last30Minor: number; totalMinor: number };
 
 // 2.4 Rooms
 export type RoomsList = { mine: RoomInfo[]; listed: RoomInfo[]; recent: RoomInfo[] };
@@ -670,6 +687,8 @@ export type Account = {
 	/** what applies now; null = unlimited (private mode, admins) */
 	limits: Limits | null;
 	usage: { storageBytes: number; rooms: number };
+	/** the operator's text for manual payments; "" when off or in private mode */
+	paymentInstructions: string;
 };
 
 export type OrderProvider = 'free' | 'manual' | 'voucher' | 'stripe' | 'admin';
@@ -719,10 +738,10 @@ export type SiteInfo = {
 	/** visible plans by sort, then price; [] in private mode */
 	plans: Plan[];
 	/**
-	 * Not in HOSTED §8 (yet): the operator's manual payment instructions, which the billing
-	 * page must show with a pending order. Read when the server sends it.
+	 * Not in HOSTED §8 (yet): private mode, whether room owners may use public links. Without it
+	 * only admins can tell (`GET /admin/site`).
 	 */
-	paymentInstructions?: string;
+	guestLinks?: boolean;
 };
 
 export type LegalDoc = 'terms' | 'privacy';
@@ -748,3 +767,66 @@ export type CreatedOrder = { order: Order; checkoutUrl?: string };
 export type OrderResponse = { order: Order };
 export type RedeemResult = { order: Order; account: Account };
 export type DemoResult = { roomId: string };
+
+/* Admin (HOSTED §10.4) ---------------------------------------------------------------------- */
+
+export type DemoMedia = { kind: 'url'; url: string } | { kind: 'file'; fileId: string };
+
+/** §8 — stored settings, `GET/PATCH /admin/site`. */
+export type SiteSettings = {
+	siteName: string;
+	tagline: string;
+	heroTitle: string;
+	heroText: string;
+	showGithub: boolean;
+	contact: string;
+	signupOpen: boolean;
+	manualPayments: boolean;
+	paymentInstructions: string;
+	demo: { enabled: boolean; media: DemoMedia | null; seats: number };
+	terms: string;
+	privacy: string;
+	guestLinks: boolean;
+};
+export type SiteSettingsPatch = Partial<Omit<SiteSettings, 'demo'>> & {
+	demo?: Partial<SiteSettings['demo']>;
+};
+export type SiteSettingsResponse = { settings: SiteSettings };
+
+/** `POST /admin/plans` body; `PATCH` takes any part of it. */
+export type PlanBody = Omit<Plan, 'id' | 'createdAt' | 'subscribers'>;
+export type PlanResponse = { plan: Plan };
+export type PlansList = { plans: Plan[] };
+
+/** §7.3 */
+export type Voucher = {
+	code: string;
+	planId: string | null;
+	planName: string;
+	/** null = the plan's period */
+	periodDays: number | null;
+	maxUses: number;
+	uses: number;
+	expiresAt: number | null;
+	note: string | null;
+	createdAt: number;
+};
+export type CreateVouchersBody = {
+	planId: string;
+	/** 1–500, default 1 */
+	count?: number;
+	/** default 1 */
+	maxUses?: number;
+	periodDays?: number;
+	expiresInDays?: number;
+	note?: string;
+};
+export type VouchersList = { vouchers: Voucher[] };
+
+/** Admin responses that carry a user (§10.4); the extra fields are absent from older servers. */
+export type AdminUser = User & { subscription?: Subscription | null; storageBytes?: number };
+
+/** `POST /admin/users/:id/subscription`; `expiresAt` omitted = the plan's period from now. */
+export type SetSubscriptionBody = { planId: string | null; expiresAt?: number | null };
+
+export type AdminOrdersQuery = { status?: OrderStatus; q?: string };

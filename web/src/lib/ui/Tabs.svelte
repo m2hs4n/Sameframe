@@ -4,8 +4,8 @@
 		value: V;
 		label: string;
 		icon?: LucideIcon;
-		/** Small counter after the label, e.g. Queue 3. */
-		count?: number | null;
+		/** Small counter after the label, e.g. Queue 3, People 3 / 5. */
+		count?: number | string | null;
 		disabled?: boolean;
 	};
 </script>
@@ -42,6 +42,19 @@
 		children
 	}: Props = $props();
 
+	let list = $state<HTMLElement | null>(null);
+	// More tabs than fit: the chosen one scrolls into view (sideways only, the page stays put).
+	$effect(() => {
+		void [value, items];
+		if (!list || list.scrollWidth <= list.clientWidth) return;
+		const el = list.querySelector<HTMLElement>('[data-state=active]');
+		if (!el) return;
+		const box = list.getBoundingClientRect();
+		const tab = el.getBoundingClientRect();
+		if (tab.left < box.left) list.scrollLeft -= box.left - tab.left;
+		else if (tab.right > box.right) list.scrollLeft += tab.right - box.right;
+	});
+
 	const getValue = (): string => value;
 	// eslint can't see the `generics` attribute; svelte-check needs these casts.
 	function setValue(v: string) {
@@ -61,6 +74,7 @@
 >
 	<div class={['flex items-center gap-2 border-b border-line', listClass]}>
 		<Tabs.List
+			bind:ref={list}
 			aria-label={label}
 			class={['-mb-px flex min-w-0 overflow-x-auto', fill ? 'flex-1' : 'gap-1']}
 		>
@@ -79,7 +93,7 @@
 					{item.label}
 					{#if item.count != null}
 						<span
-							class="min-w-5 rounded-full bg-surface-3 px-1.5 text-center text-xs leading-5 font-medium text-muted tabular"
+							class="min-w-5 rounded-full bg-surface-3 px-1.5 text-center text-xs leading-5 font-medium whitespace-nowrap text-muted tabular"
 						>
 							{item.count}
 						</span>

@@ -25,8 +25,10 @@
 		/** Something is playing → "Add to queue" is the primary action. */
 		busyRoom: boolean;
 		onPick: (file: LibraryFile, mode: QueueAddMode) => void;
+		/** One button with this label instead of "Play now" / "Add to queue" (outside a room). */
+		choose?: string;
 	};
-	let { open = $bindable(false), busyRoom, onPick }: Props = $props();
+	let { open = $bindable(false), busyRoom, onPick, choose }: Props = $props();
 
 	let folderId = $state<string | null>(null);
 	let breadcrumbs = $state<FolderT[]>([]);
@@ -210,21 +212,25 @@
 
 	{#snippet footer()}
 		<Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-		<Button
-			icon={ListPlus}
-			variant={busyRoom ? 'primary' : 'secondary'}
-			disabled={!selected}
-			onclick={() => pick('last')}
-		>
-			Add to queue
-		</Button>
-		<Button
-			icon={Play}
-			variant={busyRoom ? 'secondary' : 'primary'}
-			disabled={!selected}
-			onclick={() => pick('now')}
-		>
-			Play now
-		</Button>
+		{#if choose}
+			<Button variant="primary" disabled={!selected} onclick={() => pick('now')}>{choose}</Button>
+		{:else}
+			<Button
+				icon={ListPlus}
+				variant={busyRoom ? 'primary' : 'secondary'}
+				disabled={!selected}
+				onclick={() => pick('last')}
+			>
+				Add to queue
+			</Button>
+			<Button
+				icon={Play}
+				variant={busyRoom ? 'secondary' : 'primary'}
+				disabled={!selected}
+				onclick={() => pick('now')}
+			>
+				Play now
+			</Button>
+		{/if}
 	{/snippet}
 </Modal>

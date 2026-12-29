@@ -28,12 +28,18 @@
 	/** userId → their call session (mic state). */
 	const inCall = $derived(new Map(store.call.peers.map((p) => [p.user.id, p])));
 
-	const GLYPHS: { perm: PermName; icon: LucideIcon }[] = [
+	const ALL_GLYPHS: { perm: PermName; icon: LucideIcon }[] = [
 		{ perm: 'control', icon: Gamepad2 },
 		{ perm: 'queue', icon: ListPlus },
 		{ perm: 'chat', icon: MessageSquare },
 		{ perm: 'call', icon: Mic }
 	];
+	// Nothing to allow where the room has no calls, or a demo's fixed queue.
+	const GLYPHS = $derived(
+		ALL_GLYPHS.filter(
+			(g) => (g.perm !== 'call' || store.callsAvailable) && (g.perm !== 'queue' || !store.demo)
+		)
+	);
 
 	const STATUS: Record<Member['status'], { cls: string; label: string }> = {
 		ready: { cls: 'bg-ok', label: 'Ready' },
@@ -93,6 +99,7 @@
 						{#if m.role === 'owner'}<Badge tone="accent" icon={Crown}>Owner</Badge>
 						{:else if m.role === 'moderator'}<Badge tone="info" icon={Shield}>Moderator</Badge>{/if}
 						{#if m.isAdmin}<Badge>Admin</Badge>{/if}
+						{#if m.user.guest}<Badge>Guest</Badge>{/if}
 						<span class="sr-only">Status: {st.label}</span>
 						{#if m.connections > 1}<span class="text-xs text-faint">
 								{m.connections} devices

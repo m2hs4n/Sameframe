@@ -8,8 +8,8 @@
 		open?: boolean;
 		title: string;
 		description?: string;
-		/** sm 400 · md 480 · lg 640 px wide on desktop. Always a bottom sheet below `sm`. */
-		size?: 'sm' | 'md' | 'lg';
+		/** sm 400 · md 480 · lg 640 · xl 960 px wide on desktop. Always a bottom sheet below `sm`. */
+		size?: 'sm' | 'md' | 'lg' | 'xl';
 		/** Allow closing with Esc / outside click / the × button. */
 		dismissible?: boolean;
 		/** Hide the title visually (still announced). */
@@ -40,7 +40,8 @@
 	const widths = {
 		sm: 'sm:w-[min(100%-32px,400px)]',
 		md: 'sm:w-[min(100%-32px,480px)]',
-		lg: 'sm:w-[min(100%-32px,640px)]'
+		lg: 'sm:w-[min(100%-32px,640px)]',
+		xl: 'sm:w-[min(100%-32px,960px)]'
 	};
 </script>
 

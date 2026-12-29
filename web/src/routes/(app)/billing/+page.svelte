@@ -70,8 +70,7 @@
 		const ctrl = (pollAbort = new AbortController());
 		returnState = 'waiting';
 		const outcome = await pollOrder({
-			fetchOrder: async () =>
-				(await accountApi.listOrders(ctrl.signal)).find((o) => o.id === orderId) ?? null,
+			fetchOrder: () => accountApi.getOrder(orderId, ctrl.signal),
 			signal: ctrl.signal
 		});
 		if (outcome.kind === 'aborted') return;
@@ -216,7 +215,7 @@
 		<div bind:this={pendingEl} class="scroll-mt-24">
 			<PendingOrderCard
 				order={pending}
-				instructions={site.info.paymentInstructions ?? ''}
+				instructions={account.data?.paymentInstructions ?? ''}
 				contact={site.info.contact}
 				onchange={upsertOrder}
 			/>

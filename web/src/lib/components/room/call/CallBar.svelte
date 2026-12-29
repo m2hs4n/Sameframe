@@ -40,7 +40,7 @@
 	data-testid="call-bar"
 	data-phase={call.phase}
 >
-	{#if call.supported}
+	{#if call.supported && store.callsAvailable}
 		{#if preJoin}
 			<CallToggle
 				kind="mic"

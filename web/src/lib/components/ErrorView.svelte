@@ -5,6 +5,7 @@
 	import Lock from '@lucide/svelte/icons/lock';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import SearchX from '@lucide/svelte/icons/search-x';
+	import { session } from '#lib/session.svelte.ts';
 	import { Button } from '#lib/ui';
 
 	type Props = { status: number; message?: string | null };
@@ -41,6 +42,15 @@
 		{#if status >= 500}
 			<Button variant="primary" icon={RotateCw} onclick={() => location.reload()}>Try again</Button>
 		{/if}
-		<Button href="/" icon={ArrowLeft}>Back to rooms</Button>
+		{#if session.user?.guest}
+			<!-- A guest has one room and nothing else (HOSTED §3.3). -->
+			{#if session.user.guestRoomId}
+				<Button href="/room/{encodeURIComponent(session.user.guestRoomId)}" icon={ArrowLeft}>
+					Back to your room
+				</Button>
+			{/if}
+		{:else}
+			<Button href="/" icon={ArrowLeft}>Back to rooms</Button>
+		{/if}
 	</div>
 </div>

@@ -3,6 +3,7 @@
  * classification, retry backoff and smoothed speed / ETA. No I/O, no Svelte — unit-tested.
  */
 import { ApiError } from '../api/client';
+import { isPlanLimit } from '../billing/storage';
 import { conflictOffset } from '../api/uploads';
 
 /** Largest chunk the server accepts (PROTOCOL §2.7). */
@@ -45,7 +46,12 @@ export type ErrorAction =
 	/** Transient (network, 5xx, 429, 408): wait and try again. `message` names the cause. */
 	| { kind: 'retry'; message: string }
 	/** Permanent: stop and show the message. */
-	| { kind: 'fatal'; message: string };
+	| {
+			kind: 'fatal';
+			message: string;
+			/** A plan limit (`402`, `413 quota_exceeded`): a bigger plan would help. */
+			planLimit?: true;
+	  };
 
 const FATAL_MESSAGES: Partial<Record<number, string>> = {
 	401: 'Your session ended. Sign in again, then resume.',
@@ -72,7 +78,11 @@ export function classifyError(e: unknown): ErrorAction {
 	const fallback = FATAL_MESSAGES[e.status];
 	// Prefer the server's own words (DESIGN §7) except where ours are clearer.
 	if (e.status === 401) return { kind: 'fatal', message: fallback! };
-	return { kind: 'fatal', message: e.message || fallback || 'The upload was refused.' };
+	return {
+		kind: 'fatal',
+		message: e.message || fallback || 'The upload was refused.',
+		...(isPlanLimit(e) ? { planLimit: true as const } : {})
+	};
 }
 
 /**

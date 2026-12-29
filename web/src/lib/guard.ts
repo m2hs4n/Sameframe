@@ -1,6 +1,7 @@
 import { error, redirect } from '@sveltejs/kit';
 import { ApiError } from './api/client';
 import type { User } from './api/types';
+import { site } from './site.svelte';
 import { session, type Capability } from './session.svelte';
 
 /**
@@ -58,7 +59,9 @@ export async function requireCapability(cap: Capability, url: URL): Promise<User
 			message:
 				cap === 'admin'
 					? 'Only administrators can open this page.'
-					: 'Your account doesn’t have access to this page. Ask an administrator.',
+					: cap === 'download' && site.hosted
+						? 'Your plan doesn’t include downloads. You can change it under Plans.'
+						: 'Your account doesn’t have access to this page. Ask an administrator.',
 			code: 'forbidden'
 		});
 	}

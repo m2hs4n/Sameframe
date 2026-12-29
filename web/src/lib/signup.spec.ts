@@ -17,6 +17,13 @@ describe('sign-up', () => {
 			'email'
 		);
 		expect(signupErrorPlace(new ApiError(403, 'signup_closed', 'Closed'))).toBe('closed');
+		// `error.field` wins over the wording
+		expect(signupErrorPlace(new ApiError(409, 'conflict', 'Already in use.', null, 'email'))).toBe(
+			'email'
+		);
+		expect(
+			signupErrorPlace(new ApiError(409, 'conflict', 'That e-mail is taken', null, 'username'))
+		).toBe('username');
 		expect(signupErrorPlace(new ApiError(429, 'rate_limited', 'Later'))).toBe('form');
 	});
 });

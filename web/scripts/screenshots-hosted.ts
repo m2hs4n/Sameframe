@@ -1,6 +1,7 @@
 /**
- * Visual check of the hosted edition's public and account pages (docs/HOSTED.md §12.1–12.3)
- * without a backend: every `/api/**` call is answered from the fixtures below.
+ * Visual check of the hosted edition's pages (docs/HOSTED.md §12)
+ * without a backend: every `/api/**` call and the room's WebSocket are answered from the
+ * fixtures below.
  *
  *   npm run build && node scripts/screenshots-hosted.ts            # all scenarios
  *   node scripts/screenshots-hosted.ts landing billing             # name filters
@@ -16,15 +17,24 @@ import path from 'node:path';
 import { chromium, type Browser, type Page, type Route } from '@playwright/test';
 import type {
 	Account,
+	AdminStats,
+	AdminUser,
 	GuestLookup,
+	HelloMessage,
+	LibraryFile,
+	Member,
 	Order,
 	Plan,
 	RoomInfo,
 	SiteInfo,
+	SiteSettings,
 	Subscription,
-	User
+	User,
+	UserRef,
+	Voucher
 } from '../src/lib/api/types.ts';
 import * as fx from './fixtures.ts';
+import * as lib from './library-fixtures.ts';
 
 const OUT = path.resolve(process.env.SHOTS_DIR ?? '.screenshots-hosted');
 const PORT = 5176;
@@ -112,10 +122,11 @@ const SITE: SiteInfo = {
 	hasTerms: true,
 	hasPrivacy: true,
 	payments: { manual: true, stripe: false },
-	plans: PLANS,
-	paymentInstructions:
-		'Transfer the amount to:\nIBAN DE89 3704 0044 0532 0130 00\nAccount holder: Sameframe Hosting\n\nPut the order number in the transfer note.'
+	plans: PLANS
 };
+
+const INSTRUCTIONS =
+	'Transfer the amount to:\nIBAN DE89 3704 0044 0532 0130 00\nAccount holder: Sameframe Hosting\n\nPut the order number in the transfer note.';
 
 const user: User = {
 	...fx.viewer,
@@ -153,19 +164,22 @@ const ACCOUNTS = {
 		email: user.email,
 		subscription: null,
 		limits: LIMITS_NONE,
-		usage: { storageBytes: 0, rooms: 0 }
+		usage: { storageBytes: 0, rooms: 0 },
+		paymentInstructions: INSTRUCTIONS
 	},
 	active: {
 		email: user.email,
 		subscription: proSub,
 		limits: proSub.limits,
-		usage: { storageBytes: 1.24 * GB, rooms: 2 }
+		usage: { storageBytes: 1.24 * GB, rooms: 2 },
+		paymentInstructions: INSTRUCTIONS
 	},
 	ended: {
 		email: user.email,
 		subscription: { ...proSub, expiresAt: NOW - 3 * DAY, active: false },
 		limits: LIMITS_NONE,
-		usage: { storageBytes: 0.8 * GB, rooms: 1 }
+		usage: { storageBytes: 0.8 * GB, rooms: 1 },
+		paymentInstructions: INSTRUCTIONS
 	}
 } satisfies Record<string, Account>;
 
@@ -229,6 +243,216 @@ const GUEST: GuestLookup = {
 	full: false
 };
 
+/* ---- admin ---- */
+
+const SETTINGS: SiteSettings = {
+	siteName: 'Sameframe',
+	tagline: 'Watch together, in sync.',
+	heroTitle: '',
+	heroText: '',
+	contact: 'hello@sameframe.example',
+	signupOpen: true,
+	manualPayments: true,
+	paymentInstructions: INSTRUCTIONS,
+	showGithub: true,
+	guestLinks: true,
+	demo: { enabled: true, media: { kind: 'url', url: 'https://example.com/demo.mp4' }, seats: 2 },
+	terms: '',
+	privacy: ''
+};
+
+const ADMIN_PLANS: Plan[] = [
+	{ ...PLANS[0], subscribers: 41 },
+	{ ...PLANS[1], subscribers: 17 },
+	{ ...PLANS[2], subscribers: 3 },
+	plan({
+		id: 'p_old',
+		name: 'Launch offer',
+		priceMinor: 300,
+		storageMb: 1024,
+		visible: false,
+		sort: 9,
+		subscribers: 0
+	})
+];
+
+const buyer = (id: string, name: string, username: string, email: string) => ({
+	id,
+	name,
+	username,
+	email,
+	avatarColor: '#3e63dd'
+});
+const ADMIN_ORDERS: Order[] = [
+	order({
+		id: 'ord_1',
+		status: 'pending',
+		paidAt: null,
+		createdAt: NOW - 12 * 60_000,
+		reference: 'Transfer from A. Stone, Tuesday',
+		user: buyer('u_ava', 'Ava Stone', 'ava.stone', 'ava@example.com')
+	}),
+	order({
+		id: 'ord_2',
+		status: 'pending',
+		paidAt: null,
+		planName: 'Film club',
+		amountMinor: 9900,
+		periodDays: 365,
+		createdAt: NOW - 5 * 3_600_000,
+		user: buyer('u_kai', 'Kai Nakamura-Whitfield the Third', 'kai_n', 'kai@example.com')
+	}),
+	order({
+		id: 'ord_3',
+		provider: 'voucher',
+		amountMinor: 0,
+		reference: 'K7QM-2XWD-9HPA-T4RE',
+		createdAt: NOW - 2 * DAY,
+		user: buyer('u_sam', 'Sam Rivera', 'sam', 'sam@example.com')
+	}),
+	order({
+		id: 'ord_4',
+		status: 'cancelled',
+		paidAt: null,
+		note: 'Paid twice by mistake',
+		createdAt: NOW - 9 * DAY,
+		user: buyer('u_sam', 'Sam Rivera', 'sam', 'sam@example.com')
+	})
+];
+
+const voucher = (code: string, over: Partial<Voucher> = {}): Voucher => ({
+	code,
+	planId: 'p_pro',
+	planName: 'Movie night',
+	periodDays: null,
+	maxUses: 1,
+	uses: 0,
+	expiresAt: null,
+	note: null,
+	createdAt: NOW - DAY,
+	...over
+});
+const VOUCHERS: Voucher[] = [
+	voucher('K7QM-2XWD-9HPA-T4RE', { uses: 1, note: 'Sam, birthday' }),
+	voucher('PX3N-8FJV-C6YT-HM2A', { maxUses: 50, uses: 12, expiresAt: NOW + 20 * DAY }),
+	voucher('WD5R-K9TC-3QEB-7NXV', { periodDays: 0, expiresAt: NOW - 2 * DAY })
+];
+const BATCH = ['A7KM-3PXD-9WQT-H2RE', 'C4NB-8VJY-6FTM-K3XA', 'E9RT-2HQW-7DPC-N5VM'];
+
+const ADMIN_USERS: AdminUser[] = fx.users.map((u) => ({
+	...u,
+	email: `${u.username}@example.com`,
+	storageBytes: { u_admin: 38 * GB, u_ava: 1.24 * GB, u_sam: 0.8 * GB }[u.id] ?? 0,
+	subscription:
+		u.id === 'u_ava'
+			? proSub
+			: u.id === 'u_sam'
+				? { ...proSub, expiresAt: NOW - 3 * DAY, active: false }
+				: u.id === 'u_kai'
+					? { ...proSub, planName: 'Watch', expiresAt: null }
+					: null
+}));
+
+const STATS: AdminStats = {
+	...fx.stats,
+	mode: 'hosted',
+	subscribers: 61,
+	pendingOrders: 2,
+	guests: 4,
+	revenue: [
+		{ currency: 'EUR', last30Minor: 0, totalMinor: 4500 },
+		{ currency: 'USD', last30Minor: 18_400, totalMinor: 96_250 }
+	]
+};
+
+/* ---- room ---- */
+
+const ref = (u: User): UserRef => ({ id: u.id, name: u.displayName, avatarColor: u.avatarColor });
+const allPerms = { control: true, queue: true, chat: true, call: true };
+const noOverrides = { control: null, queue: null, chat: null, call: null };
+const member = (who: UserRef, over: Partial<Member> = {}): Member => ({
+	user: who,
+	role: 'member',
+	isAdmin: false,
+	perms: allPerms,
+	overrides: noOverrides,
+	status: 'ready',
+	connections: 1,
+	...over
+});
+const guestRef = (id: string, name: string, avatarColor: string): UserRef => ({
+	id,
+	name,
+	avatarColor,
+	guest: true
+});
+const guestPerms = { ...allPerms, control: false, queue: false };
+
+const MEMBERS: Member[] = [
+	member(ref(user), { role: 'owner' }),
+	member(guestRef('g_1', 'Lina', '#46a758'), { perms: guestPerms }),
+	member(guestRef('g_2', 'Uncle Theo', '#d6409f'), { perms: guestPerms })
+];
+
+const LINK = '/g/Tk9xQ2mW7rB4nV8c';
+const myRoom = (over: Partial<RoomInfo> = {}): RoomInfo => {
+	const base = room({ ownerId: user.id, owner: ref(user), capacity: 5, guestLink: LINK });
+	return { ...base, settings: { ...base.settings, guestAccess: true }, ...over };
+};
+
+function hello(info: RoomInfo, me: User, members: Member[]): HelloMessage {
+	const self = members.find((m) => m.user.id === me.id) ?? member(ref(me));
+	return {
+		t: 'hello',
+		self: { userId: me.id, role: self.role, isAdmin: self.isAdmin, perms: self.perms },
+		room: { id: info.id, name: info.name, ownerId: info.ownerId, settings: info.settings },
+		members,
+		playback: { media: null, playing: false, position: 0, rate: 1, at: NOW, seq: 1 },
+		queue: [],
+		chat: info.demo
+			? []
+			: [
+					{ id: 'c1', kind: 'system', user: null, text: 'Lina joined', at: NOW - 120_000 },
+					{
+						id: 'c2',
+						kind: 'user',
+						user: MEMBERS[1].user,
+						text: 'Hi! Which one are we watching?',
+						at: NOW - 60_000
+					}
+				],
+		bans: [],
+		call: { peers: [], max: 8 },
+		now: Date.now()
+	};
+}
+
+const guestUser: User = {
+	...fx.viewer,
+	id: 'g_1',
+	username: 'guest-1',
+	displayName: 'Lina',
+	avatarColor: '#46a758',
+	email: null,
+	guest: true,
+	guestRoomId: 'mv8Kq2xA1z'
+};
+
+const withStorage = (used: number): Account => ({
+	...ACCOUNTS.active,
+	usage: { storageBytes: used, rooms: 1 }
+});
+const streaming: Account = {
+	...ACCOUNTS.active,
+	subscription: {
+		...proSub,
+		planName: 'Watch',
+		limits: { ...proSub.limits, storageBytes: 0 }
+	},
+	limits: { ...proSub.limits, storageBytes: 0 },
+	usage: { storageBytes: 0, rooms: 1 }
+};
+
 /* ---------------------------------------------------------------- scenarios ------------ */
 
 type Ctx = {
@@ -238,6 +462,10 @@ type Ctx = {
 	orders?: Order[];
 	rooms?: { mine: RoomInfo[]; listed: RoomInfo[]; recent: RoomInfo[] };
 	guest?: GuestLookup | 'dead';
+	settings?: Partial<SiteSettings>;
+	files?: LibraryFile[];
+	/** `GET /rooms/:id` and, unless blocked, the room's socket. */
+	room?: { info: RoomInfo; full?: boolean; members?: Member[] };
 };
 
 type Viewport = { name: string; width: number; height: number };
@@ -255,7 +483,272 @@ type Scenario = {
 	act?: (page: Page) => Promise<void>;
 };
 
+const uploader: User = { ...user, canUpload: true, canCreateRooms: true };
+const PRIVATE: Partial<SiteInfo> = { mode: 'private', plans: [], tagline: '' };
+const adminCtx: Ctx = { me: fx.admin };
+const roomPath = '/room/mv8Kq2xA1z';
+const dialog = async (page: Page) => {
+	await page.locator('[role=dialog][data-state=open]').first().waitFor();
+	await page.waitForTimeout(300);
+};
+
 const SCENARIOS: Scenario[] = [
+	{ name: 'admin-overview', path: '/admin', ctx: adminCtx, fullPage: true },
+	{ name: 'admin-users', path: '/admin?tab=users', ctx: adminCtx, fullPage: true },
+	{
+		name: 'admin-set-plan',
+		path: '/admin?tab=users',
+		ctx: adminCtx,
+		act: async (page) => {
+			await page
+				.getByRole('button', { name: /Ava Stone/ })
+				.filter({ visible: true })
+				.first()
+				.click();
+			await page.getByText('Set plan…').click();
+			await dialog(page);
+			await page.getByText('On a date').click();
+			await page.waitForTimeout(150);
+		}
+	},
+	{
+		name: 'admin-user-form',
+		path: '/admin?tab=users',
+		ctx: adminCtx,
+		viewports: [DESKTOP],
+		act: async (page) => {
+			await page
+				.getByRole('button', { name: /Ava Stone/ })
+				.filter({ visible: true })
+				.first()
+				.click();
+			await page.getByRole('menuitem', { name: /Edit/ }).click();
+			await dialog(page);
+		}
+	},
+	{ name: 'admin-plans', path: '/admin?tab=plans', ctx: adminCtx, fullPage: true },
+	{
+		name: 'admin-plan-editor',
+		path: '/admin?tab=plans',
+		ctx: adminCtx,
+		act: async (page) => {
+			await page
+				.getByRole('button', { name: 'Actions for Movie night' })
+				.filter({ visible: true })
+				.click();
+			await page.getByText('Edit', { exact: true }).click();
+			await dialog(page);
+		}
+	},
+	{
+		name: 'admin-plan-in-use',
+		path: '/admin?tab=plans',
+		ctx: adminCtx,
+		viewports: [PHONE],
+		act: async (page) => {
+			await page
+				.getByRole('button', { name: 'Actions for Movie night' })
+				.filter({ visible: true })
+				.click();
+			await page.getByText('Delete', { exact: true }).click();
+			await page.getByText('is in use').waitFor();
+			await page.waitForTimeout(300);
+		}
+	},
+	{ name: 'admin-orders', path: '/admin?tab=orders', ctx: adminCtx, fullPage: true },
+	{
+		name: 'admin-order-paid',
+		path: '/admin?tab=orders',
+		ctx: adminCtx,
+		viewports: [DESKTOP],
+		act: async (page) => {
+			await page
+				.getByRole('button', { name: /^Mark the order of Ava/ })
+				.filter({ visible: true })
+				.click();
+			await dialog(page);
+		}
+	},
+	{
+		name: 'admin-codes',
+		path: '/admin?tab=codes',
+		ctx: adminCtx,
+		fullPage: true,
+		act: async (page) => {
+			await page.getByRole('button', { name: 'Generate codes' }).click();
+			await dialog(page);
+			await page.getByLabel('How many codes').fill('3');
+			await page.getByRole('button', { name: 'Generate', exact: true }).click();
+			await page.getByTestId('code-batch').waitFor();
+			await page.waitForTimeout(300);
+		}
+	},
+	{ name: 'admin-site', path: '/admin?tab=site', ctx: adminCtx, fullPage: true },
+	{
+		name: 'admin-site-error',
+		path: '/admin',
+		ctx: adminCtx,
+		viewports: [DESKTOP],
+		act: async (page) => {
+			// From the checklist to the group it is about, then a save the server refuses.
+			await page.getByRole('button', { name: 'Set up: Terms and privacy' }).click();
+			await page.getByLabel('Tagline').fill('Refused');
+			await page.getByRole('button', { name: 'Save Identity' }).click();
+			await page.getByRole('alert').waitFor();
+		}
+	},
+	{
+		name: 'admin-demo-picker',
+		path: '/admin?tab=site',
+		ctx: { ...adminCtx, files: lib.files().slice(0, 6) },
+		viewports: [DESKTOP],
+		act: async (page) => {
+			await page.getByText('My library', { exact: true }).click();
+			await page.getByRole('button', { name: 'Choose from my library' }).click();
+			await dialog(page);
+			await page.getByText('Big Buck Bunny').last().click();
+			await page.getByRole('button', { name: 'Use as the demo' }).click();
+			await page.getByRole('dialog').waitFor({ state: 'detached' });
+			await page.getByRole('button', { name: 'Save Demo' }).scrollIntoViewIfNeeded();
+			await page.waitForTimeout(300);
+		}
+	},
+	{
+		name: 'admin-site-private',
+		path: '/admin?tab=site',
+		ctx: { ...adminCtx, site: PRIVATE },
+		fullPage: true
+	},
+	{
+		name: 'library-storage',
+		path: '/library',
+		ctx: { me: uploader, account: withStorage(1.24 * GB), files: lib.files().slice(0, 6) }
+	},
+	{
+		name: 'library-full',
+		path: '/library',
+		ctx: { me: uploader, account: withStorage(2 * GB), files: lib.files().slice(0, 6) }
+	},
+	{
+		name: 'downloads-quota',
+		path: '/downloads',
+		ctx: { me: { ...uploader, canDownload: true }, account: withStorage(1.9 * GB) },
+		act: async (page) => {
+			await page.getByRole('textbox').first().fill('https://example.com/film.mp4');
+			await page.keyboard.press('Enter');
+			await page.waitForTimeout(500);
+			await page
+				.getByRole('button', { name: /^Download/ })
+				.first()
+				.click();
+			await page.getByTestId('plan-notice').waitFor();
+		}
+	},
+	{
+		name: 'private-library',
+		path: '/library',
+		ctx: { me: uploader, site: PRIVATE, files: lib.files().slice(0, 3) },
+		viewports: [DESKTOP]
+	},
+	{
+		name: 'private-room',
+		path: roomPath,
+		ctx: {
+			me: uploader,
+			site: PRIVATE,
+			room: {
+				info: myRoom({
+					capacity: null,
+					guestLink: null,
+					settings: { ...myRoom().settings, guestAccess: false }
+				}),
+				members: [MEMBERS[0], member(ref(fx.users[2]))]
+			}
+		},
+		viewports: [DESKTOP]
+	},
+	{
+		name: 'private-users',
+		path: '/admin',
+		ctx: { me: fx.admin, site: PRIVATE },
+		viewports: [DESKTOP]
+	},
+	{ name: 'library-streaming', path: '/library', ctx: { me: user, account: streaming, files: [] } },
+	{
+		name: 'room-share',
+		path: roomPath,
+		ctx: {
+			me: uploader,
+			account: ACCOUNTS.active,
+			room: { info: myRoom(), members: MEMBERS }
+		},
+		act: async (page) => {
+			const invite = page.getByRole('button', { name: 'Invite', exact: true });
+			if (await invite.isVisible()) await invite.click();
+			else {
+				await page.getByTestId('room-topbar').getByRole('button').last().click();
+				await page.getByText('Invite people…').click();
+			}
+			await page.waitForTimeout(400);
+		}
+	},
+	{
+		name: 'room-guests',
+		path: roomPath,
+		ctx: {
+			me: uploader,
+			account: ACCOUNTS.active,
+			room: { info: myRoom(), members: MEMBERS }
+		},
+		act: async (page) => {
+			await page.getByRole('tab', { name: /People/ }).click();
+			await page.waitForTimeout(300);
+		}
+	},
+	{
+		name: 'room-as-guest',
+		path: roomPath,
+		ctx: { me: guestUser, room: { info: myRoom(), members: MEMBERS } },
+		viewports: [PHONE]
+	},
+	{
+		name: 'room-full',
+		path: roomPath,
+		ctx: {
+			me: { ...user, id: 'u_other' },
+			room: { info: myRoom({ online: 5 }), full: true }
+		}
+	},
+	{
+		name: 'room-suspended-owner',
+		path: roomPath,
+		ctx: { me: user, account: ACCOUNTS.ended, room: { info: myRoom({ suspended: true }) } }
+	},
+	{
+		name: 'room-suspended',
+		path: roomPath,
+		ctx: { me: { ...user, id: 'u_other' }, room: { info: myRoom({ suspended: true }) } },
+		viewports: [DESKTOP]
+	},
+	{
+		name: 'room-demo',
+		path: roomPath,
+		ctx: {
+			me: user,
+			account: ACCOUNTS.none,
+			room: {
+				info: myRoom({
+					name: 'Demo room',
+					demo: true,
+					capacity: 2,
+					guestLink: null,
+					calls: false,
+					settings: { ...myRoom().settings, guestAccess: false }
+				}),
+				members: [MEMBERS[0]]
+			}
+		}
+	},
 	{
 		name: 'landing',
 		path: '/',
@@ -416,6 +909,16 @@ Each purchase covers one period. Nothing renews by itself.`;
 
 async function mockApi(page: Page, ctx: Ctx) {
 	const site = { ...SITE, ...ctx.site };
+	const { me, room: r } = ctx;
+	if (me && r) {
+		await page.routeWebSocket(/\/api\/rooms\/[^/]+\/ws/, (ws) => {
+			ws.onMessage((data) => {
+				const msg = JSON.parse(String(data)) as { t: string; c?: number };
+				if (msg.t === 'ping') ws.send(JSON.stringify({ t: 'pong', c: msg.c, s: Date.now() }));
+			});
+			ws.send(JSON.stringify(hello(r.info, me, r.members ?? [])));
+		});
+	}
 	await page.route(
 		(u) => u.pathname.startsWith('/thumbs/'),
 		(route) => route.fulfill({ contentType: 'image/svg+xml', body: THUMB })
@@ -441,6 +944,59 @@ async function mockApi(page: Page, ctx: Ctx) {
 					: json(route, 200, ctx.guest);
 			}
 			if (!ctx.me) return err(route, 401, 'unauthorized', 'Sign in first.');
+			if (p === '/admin/site' && m === 'PATCH') {
+				return err(route, 400, 'bad_request', 'tagline: at most 120 characters on one line.');
+			}
+			if (p === '/admin/site') {
+				return json(route, 200, { settings: { ...SETTINGS, ...ctx.settings } });
+			}
+			if (p === '/admin/plans') return json(route, 200, { plans: ADMIN_PLANS });
+			if (p === '/admin/users') return json(route, 200, { users: ADMIN_USERS });
+			if (p === '/admin/invites') return json(route, 200, { invites: fx.invites });
+			if (p === '/admin/stats') return json(route, 200, STATS);
+			if (p === '/admin/orders') {
+				const status = new URL(req.url()).searchParams.get('status');
+				const orders = ADMIN_ORDERS.filter((o) => !status || o.status === status);
+				return json(route, 200, { orders });
+			}
+			if (p === '/admin/vouchers') {
+				const vouchers =
+					m === 'POST' ? BATCH.map((c) => voucher(c, { createdAt: Date.now() })) : VOUCHERS;
+				return json(route, 200, { vouchers });
+			}
+			if (p === '/downloads') {
+				return m === 'POST'
+					? err(route, 413, 'quota_exceeded', 'This file needs 700 MB; 102 MB are free.')
+					: json(route, 200, { downloads: [] });
+			}
+			if (p === '/downloads/probe') {
+				return json(route, 200, {
+					title: 'film.mp4',
+					thumbnail: null,
+					duration: null,
+					isVideo: true,
+					extractor: null
+				});
+			}
+			if (p === '/library') {
+				return json(route, 200, {
+					folder: null,
+					breadcrumbs: [],
+					folders: [],
+					files: ctx.files ?? []
+				});
+			}
+			if (p === '/library/folders') return json(route, 200, { folders: [] });
+			if (/^\/files\/[^/]+\/thumb$/.test(p)) {
+				return route.fulfill({ contentType: 'image/svg+xml', body: THUMB });
+			}
+			if (ctx.room && p === `/rooms/${ctx.room.info.id}`) {
+				return json(route, 200, {
+					room: ctx.room.info,
+					banned: false,
+					full: ctx.room.full ?? false
+				});
+			}
 			if (p === '/account') return json(route, 200, ctx.account ?? ACCOUNTS.none);
 			if (p === '/billing/orders' && m === 'GET')
 				return json(route, 200, { orders: ctx.orders ?? [] });

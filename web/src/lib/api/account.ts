@@ -25,6 +25,11 @@ export async function listOrders(signal?: AbortSignal): Promise<Order[]> {
 	return (await api.get<OrdersList>('/billing/orders', { signal })).orders;
 }
 
+/** GET /billing/orders/:id — one own order (polled after a card payment). */
+export async function getOrder(id: string, signal?: AbortSignal): Promise<Order> {
+	return (await api.get<OrderResponse>(`/billing/orders/${seg(id)}`, { signal })).order;
+}
+
 /**
  * POST /billing/orders → `{ order, checkoutUrl? }`. Free plans come back already `paid`;
  * manual ones `pending`; Stripe ones with the Checkout URL to send the buyer to.

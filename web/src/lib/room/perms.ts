@@ -26,20 +26,29 @@ export function isOwnerLike(a: { role: RoomRole; isAdmin: boolean }): boolean {
 
 /** Effective permissions of a member: privileged → all; members → override ?? room default. */
 export function effectivePerms(
-	m: { role: RoomRole; isAdmin: boolean; overrides: PermOverrides },
+	m: { role: RoomRole; isAdmin: boolean; overrides: PermOverrides; user?: { guest?: boolean } },
 	settings: RoomSettings
 ): Perms {
 	if (isPrivileged(m)) return { control: true, queue: true, chat: true, call: true };
+	const guest = !!m.user?.guest;
 	return {
-		control: m.overrides.control ?? settings.defaultControl,
-		queue: m.overrides.queue ?? settings.defaultQueue,
-		chat: m.overrides.chat ?? settings.defaultChat,
-		call: m.overrides.call ?? settings.defaultCall
+		control: m.overrides.control ?? permDefault(settings, 'control', guest),
+		queue: m.overrides.queue ?? permDefault(settings, 'queue', guest),
+		chat: m.overrides.chat ?? permDefault(settings, 'chat', guest),
+		call: m.overrides.call ?? permDefault(settings, 'call', guest)
 	};
 }
 
-/** The room default a permission falls back to when a member has no override. */
-export function permDefault(settings: RoomSettings | null | undefined, perm: PermName): boolean {
+/**
+ * The room default a permission falls back to when a member has no override. A guest starts
+ * without control and queue whatever the room says (HOSTED §3.3).
+ */
+export function permDefault(
+	settings: RoomSettings | null | undefined,
+	perm: PermName,
+	guest = false
+): boolean {
+	if (guest && (perm === 'control' || perm === 'queue')) return false;
 	if (!settings) return true;
 	return {
 		control: settings.defaultControl,
@@ -56,9 +65,10 @@ export function permDefault(settings: RoomSettings | null | undefined, perm: Per
 export function overrideFor(
 	settings: RoomSettings | null | undefined,
 	perm: PermName,
-	allowed: boolean
+	allowed: boolean,
+	guest = false
 ): boolean | null {
-	return allowed === permDefault(settings, perm) ? null : allowed;
+	return allowed === permDefault(settings, perm, guest) ? null : allowed;
 }
 
 /**
@@ -78,9 +88,17 @@ export function canModerate(
 	return target.role === 'member' && !target.isAdmin;
 }
 
-/** Whether `actor` may transfer ownership to `target` (owner-like, any other member). */
+/**
+ * Whether `actor` may transfer ownership to `target` (owner-like, any other member). A guest
+ * can neither own nor moderate a room (HOSTED §3.3).
+ */
 export function canTransfer(actor: Actor, target: Pick<Member, 'user' | 'role'>): boolean {
-	return isOwnerLike(actor) && target.user.id !== actor.userId && target.role !== 'owner';
+	return (
+		isOwnerLike(actor) &&
+		target.user.id !== actor.userId &&
+		target.role !== 'owner' &&
+		!target.user.guest
+	);
 }
 
 /**

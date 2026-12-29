@@ -6,14 +6,62 @@
 	import Lock from '@lucide/svelte/icons/lock';
 	import LogIn from '@lucide/svelte/icons/log-in';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+	import CirclePause from '@lucide/svelte/icons/circle-pause';
+	import CreditCard from '@lucide/svelte/icons/credit-card';
 	import SearchX from '@lucide/svelte/icons/search-x';
+	import UserPlus from '@lucide/svelte/icons/user-plus';
+	import Users from '@lucide/svelte/icons/users';
 	import { Button, EmptyState } from '#lib/ui';
+	import { PLANS_HREF } from '#lib/plan-required.ts';
+	import { goneActions } from '#lib/room/gone.ts';
 	import type { GoneReason } from '#lib/room/room.svelte.ts';
+	import { site } from '#lib/site.svelte.ts';
 
-	type Props = { reason: GoneReason; onRejoin: () => void };
-	let { reason, onRejoin }: Props = $props();
+	type Props = {
+		reason: GoneReason;
+		onRejoin: () => void;
+		/** The visitor came in as a guest: nothing else in the app is open to them. */
+		guest?: boolean;
+		/** The visitor owns the room. */
+		owner?: boolean;
+		capacity?: number | null;
+	};
+	let { reason, onRejoin, guest = false, owner = false, capacity = null }: Props = $props();
 
-	const COPY: Record<GoneReason, { title: string; description?: string; icon: typeof Ban }> = {
+	const COPY = $derived<
+		Record<GoneReason, { title: string; description?: string; icon: typeof Ban }>
+	>({
+		full: {
+			title: `This room is full${capacity ? ` (${capacity} of ${capacity})` : ''}.`,
+			description: 'Try again when somebody has left.',
+			icon: Users
+		},
+		suspended: owner
+			? {
+					title: 'This room is paused until you renew your plan.',
+					description: 'Nothing was deleted. The room opens again as soon as you have a plan.',
+					icon: CirclePause
+				}
+			: {
+					title: 'This room is paused until its owner renews their plan.',
+					description: 'Nothing was deleted. Ask the owner when it opens again.',
+					icon: CirclePause
+				},
+		plan_required: {
+			title: 'You need a plan to enter this room.',
+			icon: CreditCard
+		},
+		no_access: {
+			title: 'You can’t enter this room.',
+			description: 'You came in as a guest, which only opens the room of your link.',
+			icon: Lock
+		},
+		left: { title: 'You left the room.', icon: DoorOpen },
+		left_for_good: {
+			title: 'You left the room.',
+			description: 'To come back, open the link you were given again.',
+			icon: DoorOpen
+		},
 		kick: {
 			title: 'You were removed from this room.',
 			description: 'You can join again.',
@@ -56,11 +104,23 @@
 				'You opened this room in more than 8 tabs or devices, so the oldest one was disconnected.',
 			icon: DoorOpen
 		}
-	};
+	});
 	// A reason this build doesn't know yet (newer server) falls back to the plain kick copy.
 	const known = $derived(Object.hasOwn(COPY, reason));
 	const c = $derived(known ? COPY[reason] : COPY.kick);
-	const canRejoin = $derived(!known || reason === 'kick' || reason === 'too_many_connections');
+	const actions = $derived(
+		goneActions(known ? reason : 'kick', {
+			guest,
+			owner,
+			canSignUp: site.hosted && site.info.signupOpen
+		})
+	);
+	// Being removed deletes a guest: only the link leads back (HOSTED §3.3).
+	const description = $derived(
+		guest && (reason === 'kick' || reason === 'signed_out' || !known)
+			? 'To come back, open the link you were given again.'
+			: c.description
+	);
 	const here = $derived(typeof location !== 'undefined' ? location.pathname : '/');
 </script>
 
@@ -69,15 +129,21 @@
 	data-testid="room-gone"
 	data-reason={reason}
 >
-	<EmptyState icon={c.icon} title={c.title} description={c.description} class="w-full max-w-md">
-		{#if canRejoin}
-			<Button variant="primary" icon={RotateCcw} onclick={onRejoin}>Rejoin</Button>
+	<EmptyState icon={c.icon} title={c.title} {description} class="w-full max-w-md">
+		{#if actions.rejoin}
+			<Button variant="primary" icon={RotateCcw} onclick={onRejoin}>{actions.rejoin}</Button>
 		{/if}
-		{#if reason === 'signed_out'}
+		{#if actions.plans}
+			<Button variant="primary" icon={CreditCard} href={PLANS_HREF}>See plans</Button>
+		{/if}
+		{#if actions.signIn}
 			<Button variant="primary" icon={LogIn} href="/login?next={encodeURIComponent(here)}">
 				Sign in
 			</Button>
 		{/if}
-		<Button href="/" icon={ArrowLeft}>Back to rooms</Button>
+		{#if actions.signUp}
+			<Button icon={UserPlus} href="/signup">Create an account</Button>
+		{/if}
+		{#if actions.rooms}<Button href="/" icon={ArrowLeft}>Back to rooms</Button>{/if}
 	</EmptyState>
 </main>

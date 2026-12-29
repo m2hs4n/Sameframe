@@ -1,7 +1,12 @@
 <script lang="ts">
 	import { admin, errorMessage, type AdminStats } from '#lib/api';
 	import { formatBytes } from '#lib/format.ts';
+	import { formatMoney } from '#lib/billing/price.ts';
 	import { Card, ErrorState, Skeleton } from '#lib/ui';
+	import type { Snippet } from 'svelte';
+
+	/** `top`: hosted mode puts the setup checklist above. */
+	let { top, hosted = false }: { top?: Snippet; hosted?: boolean } = $props();
 
 	let stats = $state<AdminStats | null>(null);
 	let loadError = $state<string | null>(null);
@@ -36,6 +41,7 @@
 	});
 </script>
 
+{#if top}<div class="mb-4">{@render top()}</div>{/if}
 {#if loadError}
 	<ErrorState title="Couldn’t load server status" message={loadError} onRetry={load} />
 {:else if !stats}
@@ -53,6 +59,40 @@
 	</div>
 {:else}
 	<div class="grid gap-4 lg:grid-cols-3">
+		{#if hosted}
+			<div class="grid grid-cols-3 gap-3 sm:gap-4 lg:col-span-3">
+				{#each [['Subscribers', stats.subscribers], ['Pending orders', stats.pendingOrders], ['Guests', stats.guests]] as [label, n] (label)}
+					{@render figure(String(label), Number(n ?? 0))}
+				{/each}
+			</div>
+			<Card class="lg:col-span-3">
+				<h2 class="text-md font-semibold">Revenue</h2>
+				{#if stats.revenue?.length}
+					<table class="mt-3 w-full text-left text-base sm:max-w-lg">
+						<thead class="border-b border-line text-sm text-muted">
+							<tr>
+								<th scope="col" class="py-2 font-medium">Currency</th>
+								<th scope="col" class="py-2 text-right font-medium">Last 30 days</th>
+								<th scope="col" class="py-2 text-right font-medium">In total</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-line">
+							{#each stats.revenue as r (r.currency)}
+								<tr>
+									<th scope="row" class="py-2 font-normal text-muted">{r.currency}</th>
+									<td class="py-2 text-right font-medium tabular">
+										{formatMoney(r.last30Minor, r.currency)}
+									</td>
+									<td class="py-2 text-right tabular">{formatMoney(r.totalMinor, r.currency)}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				{:else}
+					<p class="mt-2 text-sm text-muted">No paid orders yet.</p>
+				{/if}
+			</Card>
+		{/if}
 		<Card class="lg:col-span-2">
 			<h2 class="text-md font-semibold">Storage</h2>
 			{#if disk}
@@ -112,11 +152,15 @@
 
 		<div class="grid grid-cols-3 gap-3 sm:gap-4 lg:col-span-3">
 			{#each [['Users', stats.users], ['Rooms', stats.rooms], ['Files', stats.files]] as [label, n] (label)}
-				<Card padding="sm" class="sm:p-5">
-					<p class="text-xl font-semibold tabular sm:text-2xl">{Number(n).toLocaleString()}</p>
-					<p class="text-sm text-muted">{label}</p>
-				</Card>
+				{@render figure(String(label), Number(n))}
 			{/each}
 		</div>
 	</div>
 {/if}
+
+{#snippet figure(label: string, n: number)}
+	<Card padding="sm" class="sm:p-5">
+		<p class="text-xl font-semibold tabular sm:text-2xl">{n.toLocaleString()}</p>
+		<p class="text-sm text-muted">{label}</p>
+	</Card>
+{/snippet}

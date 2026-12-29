@@ -8,12 +8,13 @@
 	import X from '@lucide/svelte/icons/x';
 	import { rooms as roomsApi, type RoomSettings } from '#lib/api';
 	import { Button, ConfirmDialog, Field, Input, Switch, toast } from '#lib/ui';
+	import { site } from '#lib/site.svelte.ts';
 	import type { RoomStore } from '#lib/room/room.svelte.ts';
 
 	type Props = { store: RoomStore; class?: string };
 	let { store, class: klass = '' }: Props = $props();
 
-	const ROWS: { key: keyof RoomSettings; label: string; description?: string }[] = [
+	const ALL_ROWS: { key: keyof RoomSettings; label: string; description?: string }[] = [
 		{ key: 'defaultControl', label: 'Members can control playback' },
 		{ key: 'defaultQueue', label: 'Members can edit the queue' },
 		{ key: 'defaultChat', label: 'Members can chat' },
@@ -30,6 +31,16 @@
 			description: 'People who joined before can still come back.'
 		}
 	];
+	const DEMO_ROWS: (keyof RoomSettings)[] = ['defaultControl', 'defaultChat', 'locked'];
+	// Hosted rooms are never listed (HOSTED §5.3); a demo room has one film and no calls.
+	const ROWS = $derived(
+		ALL_ROWS.filter(
+			({ key }) =>
+				(key !== 'listed' || !site.hosted) &&
+				(key !== 'defaultCall' || store.callsAvailable) &&
+				(!store.demo || DEMO_ROWS.includes(key))
+		)
+	);
 
 	const editable = $derived(store.ownerLike);
 	const settings = $derived(store.room?.settings);
@@ -68,25 +79,27 @@
 >
 	{#if settings}
 		{#if editable}
-			<form
-				class="flex items-end gap-2"
-				onsubmit={(e) => {
-					e.preventDefault();
-					saveName();
-				}}
-			>
-				<Field
-					label="Room name"
-					error={name !== store.room?.name ? nameError : null}
-					class="flex-1"
+			{#if !store.demo}
+				<form
+					class="flex items-end gap-2"
+					onsubmit={(e) => {
+						e.preventDefault();
+						saveName();
+					}}
 				>
-					{#snippet children(props)}
-						<Input {...props} bind:value={name} maxlength={60} onblur={saveName} />
-					{/snippet}
-				</Field>
-			</form>
+					<Field
+						label="Room name"
+						error={name !== store.room?.name ? nameError : null}
+						class="flex-1"
+					>
+						{#snippet children(props)}
+							<Input {...props} bind:value={name} maxlength={60} onblur={saveName} />
+						{/snippet}
+					</Field>
+				</form>
+			{/if}
 
-			<div class="mt-4 flex flex-col divide-y divide-line">
+			<div class={['flex flex-col divide-y divide-line', !store.demo && 'mt-4']}>
 				{#each ROWS as row (row.key)}
 					<Switch
 						label={row.label}

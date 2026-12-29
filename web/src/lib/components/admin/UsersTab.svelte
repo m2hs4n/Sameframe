@@ -1,13 +1,14 @@
 <script lang="ts">
 	import Ban from '@lucide/svelte/icons/ban';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
+	import CreditCard from '@lucide/svelte/icons/credit-card';
 	import KeyRound from '@lucide/svelte/icons/key-round';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Search from '@lucide/svelte/icons/search';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import UsersIcon from '@lucide/svelte/icons/users';
-	import { admin, errorMessage, type CapabilityFlag, type User } from '#lib/api';
+	import { admin, errorMessage, type AdminUser, type CapabilityFlag } from '#lib/api';
 	import {
 		Avatar,
 		Badge,
@@ -23,11 +24,15 @@
 		toast
 	} from '#lib/ui';
 	import { session } from '#lib/session.svelte.ts';
+	import { planCell } from '#lib/admin/grant.ts';
+	import { formatBytes } from '#lib/format.ts';
+	import { site } from '#lib/site.svelte.ts';
+	import SetPlanModal from './SetPlanModal.svelte';
 	import { CAPABILITIES, capabilityChange } from './perms';
 	import ResetPasswordModal from './ResetPasswordModal.svelte';
 	import UserFormModal from './UserFormModal.svelte';
 
-	let users = $state<User[] | null>(null);
+	let users = $state<AdminUser[] | null>(null);
 	let loadError = $state<string | null>(null);
 	let query = $state('');
 
@@ -44,12 +49,16 @@
 	});
 
 	const meId = $derived(session.user?.id);
+	const hosted = $derived(site.hosted);
 	const filtered = $derived.by(() => {
 		if (!users) return [];
 		const q = query.trim().toLowerCase();
 		const list = q
 			? users.filter(
-					(u) => u.username.toLowerCase().includes(q) || u.displayName.toLowerCase().includes(q)
+					(u) =>
+						u.username.toLowerCase().includes(q) ||
+						u.displayName.toLowerCase().includes(q) ||
+						(hosted && !!u.email?.toLowerCase().includes(q))
 				)
 			: users;
 		// Admins first, then by name; disabled accounts last.
@@ -61,12 +70,17 @@
 		);
 	});
 
-	function replace(u: User) {
+	function replace(u: AdminUser) {
 		if (users) users = users.map((x) => (x.id === u.id ? u : x));
 		if (u.id === meId) session.set(u);
 	}
 
-	async function patch(user: User, changes: Partial<User>, message: string, undo?: Partial<User>) {
+	async function patch(
+		user: AdminUser,
+		changes: Partial<AdminUser>,
+		message: string,
+		undo?: Partial<AdminUser>
+	) {
 		const before = user;
 		replace({ ...user, ...changes });
 		try {
@@ -82,7 +96,7 @@
 		}
 	}
 
-	async function revert(user: User, changes: Partial<User>) {
+	async function revert(user: AdminUser, changes: Partial<AdminUser>) {
 		try {
 			replace(await admin.updateUser(user.id, changes));
 		} catch (e) {
@@ -90,11 +104,11 @@
 		}
 	}
 
-	function toggle(user: User, key: CapabilityFlag, on: boolean) {
+	function toggle(user: AdminUser, key: CapabilityFlag, on: boolean) {
 		void patch(user, { [key]: on }, capabilityChange(user.displayName, key, on), { [key]: !on });
 	}
 
-	function setDisabled(user: User, disabled: boolean) {
+	function setDisabled(user: AdminUser, disabled: boolean) {
 		void patch(
 			user,
 			{ disabled },
@@ -106,12 +120,13 @@
 	}
 
 	let formOpen = $state(false);
-	let editing = $state<User | null>(null);
+	let editing = $state<AdminUser | null>(null);
+	let planOpen = $state(false);
 	let resetOpen = $state(false);
 	let deleteOpen = $state(false);
-	let target = $state<User | null>(null);
+	let target = $state<AdminUser | null>(null);
 
-	function menuFor(u: User) {
+	function menuFor(u: AdminUser) {
 		const self = u.id === meId;
 		return [
 			{
@@ -122,6 +137,18 @@
 					formOpen = true;
 				}
 			},
+			...(hosted && u.role !== 'admin'
+				? [
+						{
+							label: 'Set plan…',
+							icon: CreditCard,
+							onSelect: () => {
+								target = u;
+								planOpen = true;
+							}
+						}
+					]
+				: []),
 			{
 				label: 'Reset password',
 				icon: KeyRound,
@@ -211,17 +238,29 @@
 		<div class="hidden overflow-hidden rounded-card border border-line bg-surface lg:block">
 			<table class="w-full table-fixed text-left">
 				<colgroup>
-					<col class="w-[30%]" />
-					{#each CAPABILITIES as c (c.key)}<col class="w-[12%]" />{/each}
+					{#if hosted}
+						<col class="w-[28%]" /><col class="w-[25%]" /><col class="w-[18%]" /><col
+							class="w-[11%]"
+						/>
+					{:else}
+						<col class="w-[30%]" />
+						{#each CAPABILITIES as c (c.key)}<col class="w-[12%]" />{/each}
+					{/if}
 					<col class="w-[14%]" />
 					<col class="w-14" />
 				</colgroup>
 				<thead class="border-b border-line text-sm text-muted">
 					<tr>
 						<th scope="col" class="px-4 py-2.5 font-medium">Person</th>
-						{#each CAPABILITIES as c (c.key)}
-							<th scope="col" class="px-2 py-2.5 text-center font-medium">{c.label}</th>
-						{/each}
+						{#if hosted}
+							<th scope="col" class="px-2 py-2.5 font-medium">E-mail</th>
+							<th scope="col" class="px-2 py-2.5 font-medium">Plan</th>
+							<th scope="col" class="px-2 py-2.5 font-medium">Storage</th>
+						{:else}
+							{#each CAPABILITIES as c (c.key)}
+								<th scope="col" class="px-2 py-2.5 text-center font-medium">{c.label}</th>
+							{/each}
+						{/if}
 						<th scope="col" class="px-4 py-2.5 font-medium">Last seen</th>
 						<th scope="col" class="px-2 py-2.5"><span class="sr-only">Actions</span></th>
 					</tr>
@@ -237,7 +276,13 @@
 							<td class="px-4 py-3">
 								{@render person(u)}
 							</td>
-							{#if u.role === 'admin'}
+							{#if hosted}
+								<td class="truncate px-2 py-3 text-sm" title={u.email}>{u.email ?? '–'}</td>
+								<td class="px-2 py-3">{@render plan(u)}</td>
+								<td class="px-2 py-3 text-sm whitespace-nowrap tabular">
+									{formatBytes(u.storageBytes ?? 0)}
+								</td>
+							{:else if u.role === 'admin'}
 								<td colspan={CAPABILITIES.length} class="px-2 py-3 text-center text-sm text-muted">
 									Admins can do everything
 								</td>
@@ -274,7 +319,16 @@
 						<Menu items={menuFor(u)} label="Actions for {u.displayName}" />
 					</div>
 					<div class="border-t border-line px-4 py-2">
-						{#if u.role === 'admin'}
+						{#if hosted}
+							<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 py-2 text-sm">
+								<dt class="text-muted">E-mail</dt>
+								<dd class="truncate">{u.email ?? '–'}</dd>
+								<dt class="text-muted">Plan</dt>
+								<dd>{@render plan(u)}</dd>
+								<dt class="text-muted">Storage</dt>
+								<dd class="tabular">{formatBytes(u.storageBytes ?? 0)}</dd>
+							</dl>
+						{:else if u.role === 'admin'}
 							<p class="py-2 text-sm text-muted">Admins can do everything.</p>
 						{:else}
 							<div class="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
@@ -297,7 +351,19 @@
 	{/if}
 </div>
 
-{#snippet person(u: User)}
+{#snippet plan(u: AdminUser)}
+	{@const cell = planCell(u.subscription)}
+	{#if u.role === 'admin'}
+		<span class="text-sm text-muted">No limits</span>
+	{:else if cell}
+		<p class={['truncate text-sm', !cell.active && 'text-muted']} title={cell.name}>{cell.name}</p>
+		<p class={['text-sm', cell.active ? 'text-muted' : 'text-warn']}>{cell.detail}</p>
+	{:else}
+		<span class="text-sm text-muted">No plan</span>
+	{/if}
+{/snippet}
+
+{#snippet person(u: AdminUser)}
 	<div class="flex min-w-0 items-center gap-3">
 		<Avatar
 			name={u.displayName}
@@ -326,11 +392,14 @@
 	onsaved={(u) =>
 		(users = editing ? users!.map((x) => (x.id === u.id ? u : x)) : [...(users ?? []), u])}
 />
+{#if hosted}<SetPlanModal bind:open={planOpen} user={target} onsaved={replace} />{/if}
 <ResetPasswordModal bind:open={resetOpen} user={target} />
 <ConfirmDialog
 	bind:open={deleteOpen}
 	title="Delete {target?.displayName ?? ''} (@{target?.username ?? ''})?"
-	message="Their rooms are deleted; files they uploaded stay in the library. This can’t be undone."
+	message={hosted
+		? 'Their rooms, files and folders are deleted with the account. This can’t be undone.'
+		: 'Their rooms are deleted; files they uploaded stay in the library. This can’t be undone.'}
 	confirmLabel="Delete account"
 	onConfirm={confirmDelete}
 />

@@ -46,6 +46,9 @@
 	} from '#lib/ui';
 	import { plural } from '#lib/format.ts';
 	import { session } from '#lib/session.svelte.ts';
+	import { account } from '#lib/account.svelte.ts';
+	import { storageState } from '#lib/billing/storage.ts';
+	import { notifyError, PLANS_HREF } from '#lib/plan-required.ts';
 	import { uploads } from '#lib/upload/uploads.svelte.ts';
 	import AddDownloadModal from '#lib/components/downloads/AddDownloadModal.svelte';
 	import Breadcrumbs from './Breadcrumbs.svelte';
@@ -69,6 +72,7 @@
 	import NameModal from './NameModal.svelte';
 	import PreviewModal from './PreviewModal.svelte';
 	import { fileKey, folderKey } from './types';
+	import StorageHeader from './StorageHeader.svelte';
 	import WatchInRoomModal from './WatchInRoomModal.svelte';
 
 	let { folderId }: { folderId: string | null } = $props();
@@ -76,7 +80,37 @@
 	const user = $derived(session.user);
 	const canUpload = $derived(session.can('upload'));
 	const canDownload = $derived(session.can('download'));
-	const NO_UPLOAD = 'Your account can’t upload files. Ask an administrator.';
+	/** Hosted: what the plan's storage still allows (HOSTED §12.3). */
+	const storage = $derived(storageState(site.hosted ? account.data : null));
+	const noUpload = $derived(
+		storage.reason ??
+			(canUpload
+				? null
+				: site.hosted
+					? 'Adding files needs a plan with storage.'
+					: 'Your account can’t upload files. Ask an administrator.')
+	);
+	// A full storage still takes folders: they need no space.
+	const noFolder = $derived(canUpload ? null : noUpload);
+
+	$effect(() => {
+		const id = user?.id;
+		if (site.hosted && id) untrack(() => void account.ensure(id).then(() => usageChanged()));
+		return () => clearTimeout(usageTimer);
+	});
+	let usageTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Something was added or removed: read the usage again (several events → one request). */
+	function usageChanged() {
+		if (!site.hosted || session.isAdmin) return;
+		clearTimeout(usageTimer);
+		usageTimer = setTimeout(() => void account.refresh(), 500);
+	}
+	// Open uploads count too: starting, finishing or cancelling one changes the figure.
+	const uploadCount = $derived(`${uploads.summary.count}/${uploads.summary.active}`);
+	$effect(() => {
+		void uploadCount;
+		untrack(usageChanged);
+	});
 
 	/* ------------------------------------------------------------ listing ---------- */
 
@@ -308,8 +342,14 @@
 
 	$effect(() => {
 		const offs = [
-			events.on('file', upsertFile),
-			events.on('file.removed', ({ id }) => dropFile(id)),
+			events.on('file', (f) => {
+				upsertFile(f);
+				usageChanged();
+			}),
+			events.on('file.removed', ({ id }) => {
+				dropFile(id);
+				usageChanged();
+			}),
 			events.on('folder', ({ parentId }) => {
 				// Our listing, or a folder on our path (renamed / deleted), changed.
 				const path = new Set<string | null>([null, ...crumbs.map((c) => c.id)]);
@@ -341,9 +381,15 @@
 
 	let picker = $state<HTMLInputElement | null>(null);
 
+	function showStorageNotice() {
+		toast.info(storage.reason ?? '', {
+			action: { label: 'See plans', onClick: () => void goto(PLANS_HREF) }
+		});
+	}
+
 	function startUpload(list: File[]) {
 		if (!list.length) return;
-		if (!canUpload) return toast.error(NO_UPLOAD);
+		if (noUpload) return storage.reason ? showStorageNotice() : toast.error(noUpload);
 		const { duplicates } = uploads.add(list, { id: folderId, name: currentName });
 		if (duplicates.length) {
 			toast.info(
@@ -366,7 +412,7 @@
 		const over = (e: DragEvent) => {
 			if (!isFileDrag(e)) return;
 			e.preventDefault();
-			if (e.dataTransfer) e.dataTransfer.dropEffect = canUpload ? 'copy' : 'none';
+			if (e.dataTransfer) e.dataTransfer.dropEffect = noUpload ? 'none' : 'copy';
 		};
 		const leave = (e: DragEvent) => {
 			if (!isFileDrag(e)) return;
@@ -378,7 +424,7 @@
 			e.preventDefault();
 			depth = 0;
 			dragging = false;
-			if (e.dataTransfer && canUpload) startUpload(droppedFiles(e.dataTransfer));
+			if (e.dataTransfer && !noUpload) startUpload(droppedFiles(e.dataTransfer));
 		};
 		window.addEventListener('dragenter', enter);
 		window.addEventListener('dragover', over);
@@ -433,7 +479,7 @@
 			upsertFile(await library.convertFile(file.id));
 			toast.info(`Converting “${file.name}”. It will play everywhere once it’s ready.`);
 		} catch (e) {
-			toast.error(errorMessage(e));
+			notifyError(e);
 		}
 	}
 
@@ -515,6 +561,7 @@
 			i.kind === 'file' ? library.deleteFile(i.file.id) : library.deleteFolder(i.folder.id)
 		);
 		removeLocal(done);
+		usageChanged();
 		toast.success(
 			done.length === 1
 				? `Deleted “${itemName(done[0])}”`
@@ -684,6 +731,7 @@
 					variant="ghost"
 					icon={Link}
 					class="max-lg:hidden"
+					disabledReason={storage.reason}
 					onclick={() => (addUrlOpen = true)}
 				>
 					Add from URL
@@ -694,13 +742,14 @@
 					aria-label="Add from URL"
 					tooltip="Add from URL"
 					class="lg:hidden"
+					disabledReason={storage.reason}
 					onclick={() => (addUrlOpen = true)}
 				/>
 			{/if}
 			<Button
 				icon={FolderPlus}
 				class="max-sm:hidden"
-				disabledReason={canUpload ? null : NO_UPLOAD}
+				disabledReason={noFolder}
 				onclick={() => (newFolderOpen = true)}
 			>
 				New folder
@@ -710,19 +759,21 @@
 				aria-label="New folder"
 				tooltip="New folder"
 				class="sm:hidden"
-				disabledReason={canUpload ? null : NO_UPLOAD}
+				disabledReason={noFolder}
 				onclick={() => (newFolderOpen = true)}
 			/>
 			<Button
 				variant="primary"
 				icon={Upload}
-				disabledReason={canUpload ? null : NO_UPLOAD}
+				disabledReason={noUpload}
 				onclick={() => picker?.click()}
 			>
 				Upload
 			</Button>
 		</div>
 	</div>
+
+	<StorageHeader {storage} />
 
 	<!-- Row 2: search / sort / view — or the bulk bar while items are selected -->
 	<div
@@ -861,7 +912,7 @@
 			<EmptyState icon={SearchX} title="No files match “{term}”." compact>
 				<Button size="sm" onclick={() => (query = '')}>Clear search</Button>
 			</EmptyState>
-		{:else if canUpload}
+		{:else if !noUpload}
 			<EmptyState icon={FolderOpen} title="This folder is empty. Drop files here or use Upload.">
 				<Button variant="primary" icon={Upload} onclick={() => picker?.click()}>Upload</Button>
 			</EmptyState>
@@ -893,7 +944,12 @@
 
 <div aria-hidden="true" style:height="var(--upload-tray-space, 0px)"></div>
 
-<DropOverlay visible={dragging} folderName={currentName} allowed={canUpload} />
+<DropOverlay
+	visible={dragging}
+	folderName={currentName}
+	allowed={!noUpload}
+	reason={storage.reason}
+/>
 
 <NameModal
 	bind:open={newFolderOpen}

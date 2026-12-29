@@ -47,7 +47,9 @@ export function canEditPerms(store: RoomStore, m: Member): boolean {
 /** Flips one permission; going back to the room default clears the override. */
 export function togglePerm(store: RoomStore, m: Member, perm: PermName) {
 	const next = !m.perms[perm];
-	store.setPerms(m.user.id, { [perm]: overrideFor(store.room?.settings, perm, next) });
+	store.setPerms(m.user.id, {
+		[perm]: overrideFor(store.room?.settings, perm, next, m.user.guest)
+	});
 }
 
 /** Every action the current user may take on `m`, grouped with separators. */
@@ -72,13 +74,16 @@ export function memberActions(store: RoomStore, m: Member): MenuEntry[] {
 				label: m.perms.chat ? 'Mute chat' : 'Allow chat',
 				icon: m.perms.chat ? MessageSquareOff : MessageSquare,
 				onSelect: () => togglePerm(store, m, 'chat')
-			},
-			{
+			}
+		);
+		if (store.demo) out.splice(1, 1); // the demo's queue is fixed
+		if (store.callsAvailable) {
+			out.push({
 				label: m.perms.call ? 'Don’t allow mic and camera' : 'Allow mic and camera',
 				icon: m.perms.call ? MicOff : Mic,
 				onSelect: () => togglePerm(store, m, 'call')
-			}
-		);
+			});
+		}
 	}
 	if (canTransfer(me, m)) {
 		if (out.length) out.push({ separator: true });
@@ -97,11 +102,13 @@ export function memberActions(store: RoomStore, m: Member): MenuEntry[] {
 						}
 			);
 		}
-		out.push({
-			label: 'Transfer ownership…',
-			icon: Crown,
-			onSelect: () => memberConfirm.ask('transfer', m)
-		});
+		if (!store.demo) {
+			out.push({
+				label: 'Transfer ownership…',
+				icon: Crown,
+				onSelect: () => memberConfirm.ask('transfer', m)
+			});
+		}
 	}
 	if (mod) {
 		if (out.length) out.push({ separator: true });

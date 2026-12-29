@@ -52,7 +52,7 @@ export type RunResult =
 	/** `state.uploadId` may name a session created after the abort and never reported
 	 *  through `onSession`; see `settleRun()`. */
 	| { kind: 'aborted'; state: RunState }
-	| { kind: 'failed'; message: string; state: RunState };
+	| { kind: 'failed'; message: string; planLimit?: true; state: RunState };
 
 /** Consecutive failed attempts (without any progress in between) before giving up. */
 export const MAX_ATTEMPTS = 10;
@@ -129,7 +129,12 @@ export async function runUpload(
 					return { kind: 'aborted', state: snapshot() };
 
 				case 'fatal':
-					return { kind: 'failed', message: action.message, state: snapshot() };
+					return {
+						kind: 'failed',
+						message: action.message,
+						...(action.planLimit ? { planLimit: true as const } : {}),
+						state: snapshot()
+					};
 
 				case 'missing':
 					if (state.uploadId === null || recreated) {

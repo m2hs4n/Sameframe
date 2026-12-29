@@ -18,7 +18,6 @@ import { CallStore } from '../call/call.svelte';
 import { formatDuration } from '../format';
 import {
 	rooms as roomsApi,
-	isApiError,
 	type ChatMessage,
 	type KickReason,
 	type Media,
@@ -28,6 +27,7 @@ import {
 	type Playback,
 	type PlaybackMessage,
 	type QueueAddMode,
+	type RoomInfo,
 	type RoomMeta,
 	type RoomSettings,
 	type SelfInfo,
@@ -35,12 +35,19 @@ import {
 	type UserRef
 } from '../api';
 import { ClockSync } from './clock';
+import { entryBlock, entryErrorBlock, type EntryBlock } from './entry';
 import { RoomConnection, type CloseInfo, type ConnectionState } from './connection';
 import { isOwnerLike, isPrivileged, LOCK_REASON, permDefault } from './perms';
 import { isReaction, RateWindow, REACTION_SHOW_MS } from './reactions';
 import { targetPosition, type SyncState } from './sync';
 
-export type GoneReason = KickReason | 'locked' | 'not_found';
+export type GoneReason =
+	| KickReason
+	| EntryBlock
+	/** we went ourselves (a guest's back arrow): the session is kept */
+	| 'left'
+	/** a guest ended their visit: signed out, only the link leads back */
+	| 'left_for_good';
 
 /** A transient "who did what" notice (DESIGN §6.4), e.g. "Sam paused". */
 export type RoomEvent = { id: number; text: string };
@@ -100,6 +107,8 @@ export class RoomStore {
 
 	self = $state<SelfInfo | null>(null);
 	room = $state<RoomMeta | null>(null);
+	/** What only REST knows: seats, demo, calls, the public link (HOSTED §10.1). */
+	info = $state<RoomInfo | null>(null);
 	members = $state<Member[]>([]);
 	playback = $state<Playback>(EMPTY_PLAYBACK);
 	queue = $state<Media[]>([]);
@@ -136,6 +145,7 @@ export class RoomStore {
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	#reactionTimers = new Set<ReturnType<typeof setTimeout>>();
 	#lastCheck = 0;
+	#destroyed = false;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	#playbackListeners = new Set<() => void>();
 
@@ -174,11 +184,26 @@ export class RoomStore {
 		});
 	}
 
+	/** Asks whether we may come in, then connects; otherwise the room is `gone` with the reason. */
+	async enter() {
+		const verdict = await this.#lookup({});
+		if (this.#destroyed || this.phase === 'gone') return;
+		if (verdict) this.#leave(verdict);
+		else this.connect();
+	}
+
 	connect() {
 		this.#conn.connect();
 	}
 
+	/** Leaves on our own account: the page shows `reason`, nothing reconnects. */
+	leaveRoom(reason: 'left' | 'left_for_good') {
+		this.#conn.close();
+		this.#leave(reason);
+	}
+
 	destroy() {
+		this.#destroyed = true;
 		this.call.destroy();
 		for (const t of this.#reactionTimers) clearTimeout(t);
 		this.#reactionTimers.clear();
@@ -229,6 +254,21 @@ export class RoomStore {
 		return this.playback.media;
 	}
 
+	/** A demo room: one fixed film (HOSTED §6). */
+	get demo(): boolean {
+		return this.info?.demo ?? false;
+	}
+
+	/** Seats; null = unlimited. */
+	get capacity(): number | null {
+		return this.info?.capacity ?? null;
+	}
+
+	/** Voice and video are available here (the owner's plan; always in private mode). */
+	get callsAvailable(): boolean {
+		return this.info?.calls ?? true;
+	}
+
 	memberById(id: string | null | undefined): Member | undefined {
 		return id ? this.members.find((m) => m.user.id === id) : undefined;
 	}
@@ -263,6 +303,8 @@ export class RoomStore {
 				this.#clearPending();
 				this.phase = 'live';
 				this.gone = null;
+				// Reconnected: seats, calls or the link may have changed meanwhile.
+				if (this.everJoined) void this.refreshInfo();
 				this.everJoined = true;
 				// The server resets our status to idle on a new connection.
 				this.#lastStatus = null;
@@ -287,9 +329,19 @@ export class RoomStore {
 				if (i >= 0 && this.members[i].status !== m.status) this.members[i].status = m.status;
 				return;
 			}
-			case 'room':
+			case 'room': {
+				const before = this.room;
 				this.room = m.room;
+				// A new owner may have another plan; the public link is only in the REST answer.
+				if (
+					before &&
+					(before.ownerId !== m.room.ownerId ||
+						before.settings.guestAccess !== m.room.settings.guestAccess)
+				) {
+					void this.refreshInfo();
+				}
 				return;
+			}
 			case 'bans':
 				this.bans = m.bans;
 				return;
@@ -447,22 +499,38 @@ export class RoomStore {
 		// An upgrade that never produced `hello` may have been refused: ask REST why.
 		if (!info.beforeHello || Date.now() - this.#lastCheck < 4000) return;
 		this.#lastCheck = Date.now();
+		const verdict = await this.#lookup({ refused: true, everJoined: this.everJoined });
+		// It may have worked out in the meantime (or we left).
+		if (!verdict || this.#destroyed || this.phase === 'gone' || this.connection === 'open') return;
+		this.#conn.close();
+		this.#leave(verdict === 'not_found' && this.everJoined ? 'room_deleted' : verdict);
+	}
+
+	/** `GET /rooms/:id`: keeps the facts and says what speaks against entering. */
+	async #lookup(opts: { refused?: boolean; everJoined?: boolean }): Promise<EntryBlock | null> {
 		try {
-			const { room, banned } = await roomsApi.getRoom(this.id);
-			if (banned) {
-				this.#conn.close();
-				this.#leave('ban');
-			} else if (room.settings.locked && !this.everJoined) {
-				this.#conn.close();
-				this.#leave('locked');
-			}
+			const res = await roomsApi.getRoom(this.id);
+			this.info = res.room;
+			return entryBlock(res, opts);
 		} catch (e) {
-			if (isApiError(e) && e.status === 404) {
-				this.#conn.close();
-				this.#leave(this.everJoined ? 'room_deleted' : 'not_found');
-			}
 			// 401 → the API client's handler redirects to sign in; network → keep retrying.
+			return entryErrorBlock(e);
 		}
+	}
+
+	/** Reads the REST facts again; on failure the old ones stay. */
+	async refreshInfo() {
+		try {
+			this.info = (await roomsApi.getRoom(this.id)).room;
+		} catch {
+			/* the socket tells when something is really wrong */
+		}
+	}
+
+	/** An answer of `PATCH /rooms/:id` or a link reset. */
+	setInfo(info: RoomInfo) {
+		this.info = info;
+		if (this.room) this.room = { ...this.room, name: info.name, settings: info.settings };
 	}
 
 	/* ---------------------------------------------------------------------------------- */
@@ -716,11 +784,12 @@ export class RoomStore {
 			m.overrides = o;
 			if (m.role === 'member' && !m.isAdmin) {
 				const s = this.room.settings;
+				const guest = !!m.user.guest;
 				m.perms = {
-					control: o.control ?? permDefault(s, 'control'),
-					queue: o.queue ?? permDefault(s, 'queue'),
-					chat: o.chat ?? permDefault(s, 'chat'),
-					call: o.call ?? permDefault(s, 'call')
+					control: o.control ?? permDefault(s, 'control', guest),
+					queue: o.queue ?? permDefault(s, 'queue', guest),
+					chat: o.chat ?? permDefault(s, 'chat', guest),
+					call: o.call ?? permDefault(s, 'call', guest)
 				};
 			}
 		}

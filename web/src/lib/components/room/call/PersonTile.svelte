@@ -28,6 +28,7 @@
 	const describe = $derived(
 		[
 			p.self ? `${p.user.name} (you)` : p.user.name,
+			p.user.guest && 'guest',
 			!p.inCall
 				? 'not in the call'
 				: p.link === 'failed'
@@ -50,6 +51,12 @@
 		<span class="flex size-full items-center justify-center">
 			<Avatar name={p.user.name} color={p.user.avatarColor} size={avatar} decorative />
 		</span>
+	{/if}
+{/snippet}
+
+{#snippet guestTag()}
+	{#if p.user.guest}
+		<span class="rounded-full bg-surface-3 px-1.5 text-[11px] leading-4 text-muted">Guest</span>
 	{/if}
 {/snippet}
 
@@ -88,6 +95,7 @@
 			>
 				{#if muted}<MicOff size={12} strokeWidth={2.25} aria-hidden="true" />{/if}
 				<span class="truncate">{label}</span>
+				{#if p.user.guest}<span class="shrink-0 font-normal text-white/75">Guest</span>{/if}
 			</span>
 			{#if p.link === 'connecting'}
 				<span class="absolute top-1.5 right-1.5 rounded-full bg-black/60 p-1 text-white">
@@ -113,6 +121,7 @@
 		>
 			<Avatar name={p.user.name} color={p.user.avatarColor} size="md" decorative />
 			<span class="w-full truncate text-center text-xs text-muted">{label}</span>
+			{@render guestTag()}
 		</button>
 	{:else if variant === 'mini'}
 		<button
@@ -164,6 +173,7 @@
 				{/if}
 			</span>
 			<span class="w-full truncate text-center text-xs text-muted">{label}</span>
+			{@render guestTag()}
 		</button>
 	{:else}
 		<span

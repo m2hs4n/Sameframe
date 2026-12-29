@@ -7,18 +7,22 @@ export class ApiError extends Error {
 	readonly status: number;
 	readonly code: ErrorCode | 'network' | 'aborted';
 	readonly headers: Headers | null;
+	/** The field the server blamed (`error.field`), when it named one. */
+	readonly field: string | null;
 
 	constructor(
 		status: number,
 		code: ApiError['code'],
 		message: string,
-		headers: Headers | null = null
+		headers: Headers | null = null,
+		field: string | null = null
 	) {
 		super(message);
 		this.name = 'ApiError';
 		this.status = status;
 		this.code = code;
 		this.headers = headers;
+		this.field = field;
 	}
 }
 
@@ -41,7 +45,8 @@ const STATUS_CODES: Record<number, ErrorCode> = {
 	409: 'conflict',
 	413: 'too_large',
 	415: 'unsupported_media',
-	429: 'rate_limited'
+	429: 'rate_limited',
+	502: 'bad_gateway'
 };
 
 const FALLBACK_MESSAGES: Partial<Record<ApiError['code'], string>> = {
@@ -55,6 +60,7 @@ const FALLBACK_MESSAGES: Partial<Record<ApiError['code'], string>> = {
 	limit_reached: 'Your plan’s limit is reached.',
 	room_full: 'This room is full.',
 	signup_closed: 'Sign-up is closed.',
+	bad_gateway: 'The payment provider did not answer. Try again.',
 	internal: 'The server ran into a problem. Please try again.',
 	network: 'Can’t reach the server. Check your connection and try again.'
 };
@@ -100,10 +106,14 @@ export function buildUrl(path: string, query?: Query): string {
 export async function toApiError(res: Response): Promise<ApiError> {
 	let code: ApiError['code'] = STATUS_CODES[res.status] ?? 'internal';
 	let message = '';
+	let field: string | null = null;
 	try {
-		const body = (await res.json()) as { error?: { code?: ErrorCode; message?: string } };
+		const body = (await res.json()) as {
+			error?: { code?: ErrorCode; message?: string; field?: unknown };
+		};
 		if (body?.error?.code) code = body.error.code;
 		if (body?.error?.message) message = body.error.message;
+		if (typeof body?.error?.field === 'string' && body.error.field) field = body.error.field;
 	} catch {
 		/* non-JSON error body */
 	}
@@ -111,7 +121,8 @@ export async function toApiError(res: Response): Promise<ApiError> {
 		res.status,
 		code,
 		message || FALLBACK_MESSAGES[code] || `Request failed (${res.status}).`,
-		res.headers
+		res.headers,
+		field
 	);
 }
 

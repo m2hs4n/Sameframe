@@ -25,6 +25,8 @@
 		toast
 	} from '#lib/ui';
 	import { formatDayTime, formatDuration } from '#lib/format.ts';
+	import { isPlanLimit } from '#lib/billing/storage.ts';
+	import PlanNotice from '#lib/components/billing/PlanNotice.svelte';
 	import FolderPickerModal from '#lib/components/library/FolderPickerModal.svelte';
 	import { folderTree } from '#lib/components/library/folders.svelte.ts';
 	import { folderLabel, siteOf } from '#lib/components/library/library.ts';
@@ -60,6 +62,8 @@
 	let submitted = $state(false);
 	let busy = $state(false);
 	let submitError = $state<string | null>(null);
+	/** The error is a plan limit (HOSTED §5): explained calmly, with the way to the plans. */
+	let planLimit = $state(false);
 	let pickerOpen = $state(false);
 	let urlEl = $state<HTMLInputElement | null>(null);
 
@@ -196,6 +200,7 @@
 			oncreated?.(job);
 		} catch (err) {
 			submitError = errorMessage(err);
+			planLimit = isPlanLimit(err);
 		} finally {
 			busy = false;
 		}
@@ -349,7 +354,11 @@
 	<div class="flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
 		<p class="min-w-0 flex-1 text-sm text-muted">
 			{#if submitError && submitError !== urlError}
-				<span class="text-danger" role="alert">{submitError}</span>
+				{#if planLimit}
+					<PlanNotice message={submitError} />
+				{:else}
+					<span class="text-danger" role="alert">{submitError}</span>
+				{/if}
 			{:else if whenHint}
 				{whenHint}
 			{:else}

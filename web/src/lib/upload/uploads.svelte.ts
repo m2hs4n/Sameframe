@@ -57,6 +57,8 @@ export class UploadTask {
 	speed = $state<number | null>(null);
 	/** Permanent error (status `failed`). */
 	error = $state<string | null>(null);
+	/** The error is a plan limit: the row offers the plans. */
+	planLimit = $state(false);
 	/** Cause of the current retry wait, e.g. "Connection lost.". */
 	notice = $state<string | null>(null);
 	/** Epoch ms of the next retry (status `retrying`). */
@@ -423,6 +425,7 @@ class UploadManager {
 		} else {
 			task.status = 'failed';
 			task.error = result.message;
+			task.planLimit = !!result.planLimit;
 			task.speed = null;
 			task.sent = task.confirmed;
 		}

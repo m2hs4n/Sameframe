@@ -7,7 +7,7 @@
 	import ListPlus from '@lucide/svelte/icons/list-plus';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
 	import { tick } from 'svelte';
-	import { Avatar, EmptyState } from '#lib/ui';
+	import { Avatar, Badge, EmptyState } from '#lib/ui';
 	import { formatAbsolute } from '#lib/format.ts';
 	import { groupChat, isMediaUrl, linkify } from '#lib/room/chat.ts';
 	import type { RoomStore } from '#lib/room/room.svelte.ts';
@@ -121,6 +121,7 @@
 												(you)
 											</span>{/if}
 									</span>
+									{#if g.user.guest}<Badge class="self-center">Guest</Badge>{/if}
 									<time
 										class="shrink-0 text-xs text-faint tabular opacity-0 transition-opacity group-hover:opacity-100 max-md:opacity-100"
 										datetime={new Date(g.at).toISOString()}

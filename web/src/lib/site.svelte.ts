@@ -74,9 +74,7 @@ export function normalizeSite(raw: unknown): SiteInfo {
 			stripe: hosted && bool(payments.stripe, false)
 		},
 		plans: hosted && Array.isArray(r.plans) ? (r.plans as Plan[]) : [],
-		...(typeof r.paymentInstructions === 'string'
-			? { paymentInstructions: r.paymentInstructions }
-			: {})
+		...(typeof r.guestLinks === 'boolean' ? { guestLinks: r.guestLinks } : {})
 	};
 }
 

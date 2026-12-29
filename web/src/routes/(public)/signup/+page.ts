@@ -11,6 +11,7 @@ export const load: PageLoad = async ({ url }) => {
 	const demo = url.searchParams.get('demo') === '1';
 	const next = demo ? '/demo' : '/billing';
 	const user = await session.ensure().catch(() => null);
-	if (user && !user.guest) redirect(307, next);
+	if (user?.guest) await session.endGuest();
+	else if (user) redirect(307, next);
 	return { demo, next };
 };

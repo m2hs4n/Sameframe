@@ -3,8 +3,14 @@
 	import Upload from '@lucide/svelte/icons/upload';
 
 	/** Whole-page drop target: dashed accent overlay "Drop to upload to *Folder*". */
-	type Props = { visible: boolean; folderName: string; allowed: boolean };
-	let { visible, folderName, allowed }: Props = $props();
+	type Props = {
+		visible: boolean;
+		folderName: string;
+		allowed: boolean;
+		/** Why not, when `allowed` is false. */
+		reason?: string | null;
+	};
+	let { visible, folderName, allowed, reason = null }: Props = $props();
 </script>
 
 {#if visible}
@@ -36,8 +42,12 @@
 				</p>
 				<p class="text-base text-muted">Video and audio files. Several at once is fine.</p>
 			{:else}
-				<p class="text-lg font-semibold text-text">You can’t upload files</p>
-				<p class="text-base text-muted">Ask an administrator for upload permission.</p>
+				<p class="text-lg font-semibold text-text">
+					{reason ? 'Nothing can be added' : 'You can’t upload files'}
+				</p>
+				<p class="text-base text-muted">
+					{reason ?? 'Ask an administrator for upload permission.'}
+				</p>
 			{/if}
 		</div>
 	</div>

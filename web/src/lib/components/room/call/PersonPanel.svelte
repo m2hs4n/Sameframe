@@ -6,7 +6,7 @@
 	 */
 	import MicOff from '@lucide/svelte/icons/mic-off';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import { Avatar, Button, Slider, Switch } from '#lib/ui';
+	import { Avatar, Badge, Button, Slider, Switch } from '#lib/ui';
 	import type { Person } from '#lib/call/people.ts';
 	import type { RoomStore } from '#lib/room/room.svelte.ts';
 	import { memberActions } from '../member-actions.svelte';
@@ -21,6 +21,7 @@
 	const actions = $derived(p.member ? memberActions(store, p.member) : []);
 
 	const status = $derived.by(() => {
+		if (!store.callsAvailable) return 'Watching';
 		if (!p.inCall) return p.self ? 'Not in the call' : 'Watching, not in the call';
 		if (p.link === 'failed') return 'Couldn’t connect';
 		if (p.link === 'connecting') return 'Connecting…';
@@ -47,7 +48,10 @@
 	<div class="flex items-center gap-2.5">
 		{#if !large}<Avatar name={p.user.name} color={p.user.avatarColor} size="md" decorative />{/if}
 		<div class="min-w-0 flex-1">
-			<p class="truncate font-semibold">{p.self ? `${p.user.name} (you)` : p.user.name}</p>
+			<p class="flex min-w-0 items-center gap-1.5 font-semibold">
+				<span class="truncate">{p.self ? `${p.user.name} (you)` : p.user.name}</span>
+				{#if p.user.guest}<Badge>Guest</Badge>{/if}
+			</p>
 			<p class="flex items-center gap-1 text-sm text-muted">
 				{#if p.inCall && !p.audio}<MicOff size={13} strokeWidth={2} aria-hidden="true" />{/if}
 				{status}

@@ -317,16 +317,34 @@ same message. Limit: 10 attempts per user per 10 minutes → `429`.
 
 ### 7.4 Stripe (optional)
 
-Active when both Stripe variables are set and the plan's price is above 0.
-`POST /billing/orders {provider:"stripe"}` creates a Checkout Session in `payment` mode
-(one line item built from the plan's name, price and currency; `client_reference_id` = the
-order id; success URL `{public}/billing?paid={orderId}`, cancel URL
-`{public}/billing?cancelled={orderId}`) and returns its `checkoutUrl`. `POST
-/billing/stripe/webhook` verifies the `Stripe-Signature` header (HMAC-SHA256 over
-`{t}.{body}`, 5 minutes tolerance) and, on `checkout.session.completed` with
-`payment_status: "paid"`, marks the order paid. The webhook is the only thing that marks a
-Stripe order paid; the return URL only makes the page poll. The endpoint is exempt from the
-`Origin` rule and from session auth.
+Active when both Stripe variables and `SAMEFRAME_PUBLIC_URL` are set (Stripe needs
+absolute return addresses), for plans whose price is above 0. Written from Stripe's
+documentation and tested against a stand-in; verify it with a Stripe test key before
+taking money.
+
+`POST /billing/orders {provider:"stripe"}` creates a `pending` order and a Checkout Session
+in `payment` mode — one line item built from the plan's price and currency, named
+`"{siteName} — {planName}"`; `client_reference_id` = the order id; the buyer's e-mail;
+success URL `{public}/billing?paid={orderId}`, cancel URL
+`{public}/billing?cancelled={orderId}` — stores the session id as the order's `reference`
+and returns its `checkoutUrl`. If Stripe refuses (`502 bad_gateway`) or cannot be reached
+(`503 unavailable`) the order is cancelled and the buyer sees "The payment provider did
+not answer. Try again."; Stripe's own message goes to the log only.
+
+`POST /billing/stripe/webhook` (no session, exempt from the `Origin` rule, body up to
+512 KiB) verifies the `Stripe-Signature` header (HMAC-SHA256 over `{t}.{body}`, 5 minutes
+tolerance, constant-time comparison; `400` when it fails) and handles four events:
+`checkout.session.completed` and `checkout.session.async_payment_succeeded` with
+`payment_status: "paid"` mark the order paid when the session id, amount and currency
+match the order; `checkout.session.expired` and `checkout.session.async_payment_failed`
+cancel it. Everything else, and everything that matches no pending order, is answered
+`200` and changes nothing. A payment that arrives for an order cancelled in the meantime
+is logged as a warning for the operator to refund or grant by hand. The webhook is the
+only thing that marks a Stripe order paid; the return URL only makes the page poll.
+
+`priceMinor` goes to Stripe unchanged as `unit_amount`, so it must be in Stripe's smallest
+unit for the currency (see Stripe's currency page for zero-decimal and special-case
+currencies and for minimum charge amounts).
 
 ### 7.5 Admin grant
 
@@ -414,7 +432,7 @@ admins only (the admin's own library is "files I own plus the shared ones").
 ## 10. API
 
 Conventions as in `PROTOCOL.md`. New error codes: `plan_required` 402, `quota_exceeded`
-413, `limit_reached` 403, `room_full` 403, `signup_closed` 403.
+413, `limit_reached` 403, `room_full` 403, `signup_closed` 403, `bad_gateway` 502.
 
 ### 10.1 Changed shapes
 

@@ -83,6 +83,9 @@ pub struct Config {
     /// Stripe Checkout is available only when both are set.
     pub stripe_secret_key: Option<String>,
     pub stripe_webhook_secret: Option<String>,
+    /// Where Stripe's API is: always [`crate::stripe::API_BASE`]. Not read from the
+    /// environment; tests set it to a local stand-in.
+    pub stripe_api_base: String,
 }
 
 impl Config {
@@ -189,6 +192,7 @@ impl Config {
             ice,
             stripe_secret_key: secret("SAMEFRAME_STRIPE_SECRET_KEY"),
             stripe_webhook_secret: secret("SAMEFRAME_STRIPE_WEBHOOK_SECRET"),
+            stripe_api_base: crate::stripe::API_BASE.to_owned(),
         })
     }
 

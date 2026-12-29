@@ -21,6 +21,7 @@ pub mod room;
 pub mod security;
 pub mod site;
 pub mod state;
+pub mod stripe;
 pub mod util;
 pub mod web;
 

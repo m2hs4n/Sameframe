@@ -41,6 +41,8 @@ pub const GUEST_ALLOWLIST: &[(&str, &str, GuestRule)] = &[
     // The guest link itself: the same guest comes back, another room's guest is replaced.
     ("GET", "/guest/{token}", GuestRule::Any),
     ("POST", "/guest/{token}", GuestRule::Any),
+    // Stripe's webhook: authenticated by its signature, the session is never read.
+    ("POST", "/billing/stripe/webhook", GuestRule::Any),
     // Their own session.
     ("GET", "/auth/me", GuestRule::Any),
     ("POST", "/auth/logout", GuestRule::Any),

@@ -109,6 +109,16 @@ pub fn origin_allowed(config: &Config, headers: &HeaderMap) -> bool {
     host.is_some_and(|h| h.eq_ignore_ascii_case(authority))
 }
 
+/// The Stripe webhook (HOSTED §7.4): Stripe sends no `Origin`; the request is
+/// authenticated by its signature instead. Matched exactly, as mounted under `/api`.
+pub const STRIPE_WEBHOOK_PATH: &str = "/billing/stripe/webhook";
+
+fn is_origin_exempt(req: &Request) -> bool {
+    let path = req.uri().path();
+    *req.method() == Method::POST
+        && (path == STRIPE_WEBHOOK_PATH || path.strip_prefix("/api") == Some(STRIPE_WEBHOOK_PATH))
+}
+
 /// Rejects state-changing requests and WebSocket upgrades from foreign origins (CSRF).
 pub async fn origin_guard(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let state_changing = matches!(
@@ -116,6 +126,7 @@ pub async fn origin_guard(State(state): State<AppState>, req: Request, next: Nex
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     );
     if (state_changing || is_websocket_upgrade(req.headers()))
+        && !is_origin_exempt(&req)
         && !origin_allowed(&state.config, req.headers())
     {
         return ApiError::forbidden("Cross-origin request refused.").into_response();

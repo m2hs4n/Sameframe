@@ -55,7 +55,21 @@ pub async fn spawn_with_env(env: &[(&str, &str)]) -> TestApp {
     spawn_full(&[], env).await
 }
 
+/// Like [`spawn_with_env`], then `tweak` adjusts the parsed config (settings that are not
+/// read from the environment, such as the Stripe API base).
+pub async fn spawn_with_config(env: &[(&str, &str)], tweak: impl FnOnce(&mut Config)) -> TestApp {
+    spawn_inner(&[], env, tweak).await
+}
+
 async fn spawn_full(files: &[(&str, &[u8])], env: &[(&str, &str)]) -> TestApp {
+    spawn_inner(files, env, |_| {}).await
+}
+
+async fn spawn_inner(
+    files: &[(&str, &[u8])],
+    env: &[(&str, &str)],
+    tweak: impl FnOnce(&mut Config),
+) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().to_str().unwrap().to_owned();
     let web = format!("{data}/web");
@@ -74,6 +88,8 @@ async fn spawn_full(files: &[(&str, &[u8])], env: &[(&str, &str)]) -> TestApp {
             .map(|(_, v)| (*v).to_owned()),
     })
     .unwrap();
+    let mut config = config;
+    tweak(&mut config);
     let (router, state) = sameframe_server::build(config).await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

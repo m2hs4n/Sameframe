@@ -507,6 +507,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("PATCH", "/billing/orders/{id}"),
     ("POST", "/billing/orders/{id}/cancel"),
     ("POST", "/billing/redeem"),
+    ("POST", "/billing/stripe/webhook"),
     ("POST", "/demo"),
     ("GET", "/admin/users"),
     ("POST", "/admin/users"),

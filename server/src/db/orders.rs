@@ -244,6 +244,20 @@ pub async fn set_reference(
     Ok(r.rows_affected() > 0)
 }
 
+/// Stores the Checkout Session id of a pending Stripe order. `false` when the order is no
+/// longer pending (a newer order replaced it meanwhile).
+pub async fn set_stripe_session(db: &SqlitePool, id: &str, session_id: &str) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE orders SET reference = ?
+         WHERE id = ? AND status = 'pending' AND provider = 'stripe'",
+    )
+    .bind(session_id)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() > 0)
+}
+
 /// Cancels a pending order; `note` replaces the admin note when given.
 pub async fn cancel(
     db: impl SqliteExecutor<'_>,

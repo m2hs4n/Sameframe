@@ -196,9 +196,15 @@ impl Config {
         })
     }
 
-    /// Stripe Checkout is configured (both variables set).
-    pub fn stripe_enabled(&self) -> bool {
+    /// Both Stripe variables are set (whether or not Stripe can be used).
+    pub fn stripe_configured(&self) -> bool {
         self.stripe_secret_key.is_some() && self.stripe_webhook_secret.is_some()
+    }
+
+    /// Stripe Checkout is active (HOSTED §7.4): both Stripe variables and
+    /// `SAMEFRAME_PUBLIC_URL` are set (Checkout needs absolute return addresses).
+    pub fn stripe_enabled(&self) -> bool {
+        self.stripe_configured() && self.public_origin.is_some()
     }
 
     /// Whether cookies must carry `Secure`.
@@ -378,6 +384,15 @@ mod tests {
         let c = cfg(&[
             ("SAMEFRAME_STRIPE_SECRET_KEY", "sk"),
             ("SAMEFRAME_STRIPE_WEBHOOK_SECRET", "wh"),
+        ])
+        .unwrap();
+        // Without a public address Stripe stays off (no return URLs).
+        assert!(c.stripe_configured());
+        assert!(!c.stripe_enabled());
+        let c = cfg(&[
+            ("SAMEFRAME_STRIPE_SECRET_KEY", "sk"),
+            ("SAMEFRAME_STRIPE_WEBHOOK_SECRET", "wh"),
+            ("SAMEFRAME_PUBLIC_URL", "https://watch.example.com"),
         ])
         .unwrap();
         assert!(c.stripe_enabled());

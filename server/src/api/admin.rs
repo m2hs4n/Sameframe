@@ -139,9 +139,10 @@ async fn create_user(
         )),
         Err(e) if db::users::is_email_violation(&e) => Err(ApiError::conflict(
             "That e-mail address is already registered.",
-        )),
+        )
+        .with_field("email")),
         Err(e) if db::users::is_unique_violation(&e) => {
-            Err(ApiError::conflict("That username is taken."))
+            Err(ApiError::conflict("That username is taken.").with_field("username"))
         }
         Err(e) => Err(e.into()),
     }
@@ -298,7 +299,8 @@ pub(super) async fn set_email(
         Ok(_) => Ok(()),
         Err(e) if db::users::is_unique_violation(&e) => Err(ApiError::conflict(
             "That e-mail address is already registered.",
-        )),
+        )
+        .with_field("email")),
         Err(e) => Err(e.into()),
     }
 }

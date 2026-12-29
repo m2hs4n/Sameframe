@@ -4,7 +4,7 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::{get, patch, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,7 +35,7 @@ pub fn router() -> Router<AppState> {
 pub fn hosted_router() -> Router<AppState> {
     Router::new()
         .route("/billing/orders", get(list_orders).post(create_order))
-        .route("/billing/orders/{id}", patch(set_reference))
+        .route("/billing/orders/{id}", get(get_order).patch(set_reference))
         .route("/billing/orders/{id}/cancel", post(cancel_order))
         .route("/billing/redeem", post(redeem))
         .layer(DefaultBodyLimit::max(SMALL_BODY))
@@ -53,6 +53,9 @@ pub struct Account {
     pub subscription: Option<Subscription>,
     pub limits: Option<Limits>,
     pub usage: Usage,
+    /// The operator's manual-payment text (HOSTED §7.2); `""` when manual payments are off
+    /// or in private mode.
+    pub payment_instructions: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -67,6 +70,16 @@ pub async fn account_of(state: &AppState, user: &UserRow, ent: &Entitlement) -> 
         entitlements::storage_used(&state.db, &state.downloads, &user.id),
         entitlements::rooms_owned(&state.db, &user.id)
     )?;
+    let payment_instructions = if state.config.mode.is_hosted() {
+        let site = crate::site::load(&state.db).await?;
+        if site.manual_payments {
+            site.payment_instructions
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
     Ok(Account {
         email: user.email.clone(),
         subscription: ent.subscription.clone(),
@@ -75,6 +88,7 @@ pub async fn account_of(state: &AppState, user: &UserRow, ent: &Entitlement) -> 
             storage_bytes,
             rooms,
         },
+        payment_instructions,
     })
 }
 
@@ -171,12 +185,6 @@ async fn create_order(
 
     let site = crate::site::load(&state.db).await?;
     let provider = choose_provider(&state, &site, req.provider.as_deref())?;
-    if provider == "stripe" && state.config.public_origin.is_none() {
-        return Err(ApiError::bad_request(
-            "Card payment is not set up on this server (it has no public address). \
-             Choose another payment method or contact the operator.",
-        ));
-    }
     let mut tx = billing::begin(&state.db).await?;
     // At most one pending order per user, whatever the provider: a new one replaces the
     // previous.
@@ -301,6 +309,18 @@ async fn own_order(state: &AppState, auth: &AuthUser, id: &str) -> ApiResult<db:
         .ok_or_else(|| ApiError::not_found("No such order."))
 }
 
+/// `GET /billing/orders/:id`: one of the caller's own orders (the billing page polls it
+/// after a card payment).
+async fn get_order(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    require_account(&auth)?;
+    let order = own_order(&state, &auth, &id).await?;
+    Ok(Json(json!({ "order": order.to_api() })))
+}
+
 #[derive(Deserialize)]
 struct SetReference {
     reference: Option<String>,
@@ -406,9 +426,11 @@ async fn redeem(
 /// `Stripe-Signature` header authenticates the raw body. The only thing that marks a
 /// Stripe order paid.
 ///
-/// Answers: `404` when Stripe is not configured, `400` when the signature does not verify
-/// or the body is not an event, `500` on a database failure (Stripe retries), otherwise
-/// `200` — also for events that match nothing, so that Stripe stops retrying them.
+/// Answers: `404` when the Stripe variables are not set (it keeps working without
+/// `SAMEFRAME_PUBLIC_URL`, so orders already at Stripe are still settled), `400` when the
+/// signature does not verify or the body is not an event, `500` on a database failure
+/// (Stripe retries), otherwise `200` — also for events that match nothing, so that Stripe
+/// stops retrying them.
 async fn stripe_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -418,7 +440,7 @@ async fn stripe_webhook(
         .config
         .stripe_webhook_secret
         .as_deref()
-        .filter(|_| state.config.stripe_enabled())
+        .filter(|_| state.config.stripe_configured())
     else {
         return Err(ApiError::not_found("No such API endpoint."));
     };

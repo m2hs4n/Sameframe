@@ -92,6 +92,12 @@ async fn main() -> anyhow::Result<()> {
              return URLs cannot be built; set it to the address people use"
         );
     }
+    if config.stripe_configured() && config.public_origin.is_none() {
+        tracing::warn!(
+            "SAMEFRAME_STRIPE_* is set without SAMEFRAME_PUBLIC_URL: Stripe Checkout stays off \
+             until the public address is set"
+        );
+    }
     let (router, state) = sameframe_server::build(config).await?;
     let listener = tokio::net::TcpListener::bind(bind)
         .await

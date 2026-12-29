@@ -121,7 +121,7 @@ async fn join(
     }
     let ua = headers.get(USER_AGENT).and_then(|v| v.to_str().ok());
     let (user, cookie) = guests::create(&state, &room.id, &name, ua).await?;
-    let user = entitlements::user_api(&state.db, state.config.mode, &user).await?;
+    let user = entitlements::own_user_api(&state.db, state.config.mode, &user).await?;
     let body = json!({ "user": user, "roomId": room.id });
     Ok((StatusCode::CREATED, cookie, Json(body)).into_response())
 }

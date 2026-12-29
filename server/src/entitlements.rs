@@ -167,9 +167,14 @@ impl Entitlement {
         self.limits.is_none_or(|l| l.public_links)
     }
 
-    /// The `User` wire shape with the effective flags.
+    /// The `User` wire shape with the effective flags, as others (admins) see it.
     pub fn user_api(&self, user: &UserRow) -> User {
         user.to_api(self.caps(user))
+    }
+
+    /// The user's own `User` shape (with `guestRoomId`).
+    pub fn own_user_api(&self, user: &UserRow) -> User {
+        user.to_own_api(self.caps(user))
     }
 }
 
@@ -311,9 +316,9 @@ pub async fn of_many(
         .collect())
 }
 
-/// The `User` wire shape of `user` with their effective flags.
-pub async fn user_api(db: &SqlitePool, mode: Mode, user: &UserRow) -> sqlx::Result<User> {
-    Ok(of(db, mode, user).await?.user_api(user))
+/// The own `User` wire shape of `user` with their effective flags (with `guestRoomId`).
+pub async fn own_user_api(db: &SqlitePool, mode: Mode, user: &UserRow) -> sqlx::Result<User> {
+    Ok(of(db, mode, user).await?.own_user_api(user))
 }
 
 /// Storage a user uses (HOSTED §5.1): their library files, the declared size of their open

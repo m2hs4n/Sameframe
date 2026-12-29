@@ -57,7 +57,7 @@ fn wrong_credentials() -> ApiError {
 
 /// `{ user }` with the effective capability flags.
 async fn user_json(state: &AppState, u: &UserRow) -> ApiResult<Json<Value>> {
-    let user = entitlements::user_api(&state.db, state.config.mode, u).await?;
+    let user = entitlements::own_user_api(&state.db, state.config.mode, u).await?;
     Ok(Json(json!({ "user": user })))
 }
 
@@ -232,7 +232,9 @@ async fn update_me(
     .await?
     .ok_or_else(ApiError::unauthorized)?;
     state.rooms.user_updated(user.brief()).await;
-    Ok(Json(json!({ "user": auth.entitlement.user_api(&user) })))
+    Ok(Json(
+        json!({ "user": auth.entitlement.own_user_api(&user) }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -322,7 +324,7 @@ async fn register(
     let user = match db::users::insert(&mut *tx, &util::new_id(), &new, now).await {
         Ok(u) => u,
         Err(e) if db::users::is_unique_violation(&e) => {
-            return Err(ApiError::conflict("That username is taken."));
+            return Err(ApiError::conflict("That username is taken.").with_field("username"));
         }
         Err(e) => return Err(e.into()),
     };
@@ -368,8 +370,9 @@ async fn signup(
             "Too many sign-ups from your network. Try again later.",
         ));
     }
-    let username_taken = || ApiError::conflict("That username is taken.");
-    let email_taken = || ApiError::conflict("That e-mail address is already registered.");
+    let username_taken = || ApiError::conflict("That username is taken.").with_field("username");
+    let email_taken =
+        || ApiError::conflict("That e-mail address is already registered.").with_field("email");
     if db::users::by_username(&state.db, username).await?.is_some() {
         return Err(username_taken());
     }

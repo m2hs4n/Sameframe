@@ -45,6 +45,8 @@ pub struct User {
     /// Only in the user's own and in admin responses (the only places a `User` is sent).
     pub email: Option<String>,
     pub guest: bool,
+    /// The room a guest belongs to; only in the user's own `User` (`None` elsewhere).
+    pub guest_room_id: Option<String>,
 }
 
 /// Capability flags (admins implicitly have all of them).
@@ -94,6 +96,15 @@ impl UserRow {
             last_seen_at: self.last_seen_at,
             email: self.email.clone(),
             guest: self.is_guest(),
+            guest_room_id: None,
+        }
+    }
+
+    /// The user's own wire shape: as `to_api`, plus `guestRoomId` (HOSTED §10.1).
+    pub fn to_own_api(&self, caps: Caps) -> User {
+        User {
+            guest_room_id: self.guest_room_id.clone(),
+            ..self.to_api(caps)
         }
     }
 

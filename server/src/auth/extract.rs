@@ -42,7 +42,7 @@ impl AuthUser {
 
     /// The user's own `User` shape.
     pub fn to_api(&self) -> User {
-        self.entitlement.user_api(&self.user)
+        self.entitlement.own_user_api(&self.user)
     }
 }
 

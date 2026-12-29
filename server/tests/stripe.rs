@@ -732,7 +732,9 @@ async fn provider_selection() {
     let (s, _) = webhook(&plain, body, signed(body)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 
-    // Stripe configured but no public URL: Stripe orders are refused with a reason.
+    // Stripe variables set but no public URL: Stripe is not active (HOSTED §7.4). `/site`
+    // says so, the default falls back to manual, an explicit Stripe order is refused like
+    // any unavailable provider; the webhook still settles orders already at Stripe.
     let nourl = app_with(
         &[
             ("SAMEFRAME_STRIPE_SECRET_KEY", KEY),
@@ -741,24 +743,30 @@ async fn provider_selection() {
         &base,
     )
     .await;
+    assert!(!nourl.state.config.stripe_enabled());
     let nadmin = sign_in_admin(&nourl).await;
     let npro = plan(&nourl, &nadmin, "Pro", 900).await;
     let nuser = signup(&nourl, "sam").await;
+    let (s, v) = call(&nourl, &nuser, Method::GET, "/api/site", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["payments"], json!({ "manual": true, "stripe": false }));
     let (s, v) = order(&nourl, &nuser, json!({ "planId": npro })).await;
-    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
-    assert!(
-        v["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("public address")
-    );
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["order"]["provider"], "manual");
+    assert!(v.get("checkoutUrl").is_none());
     let (s, v) = order(
         &nourl,
         &nuser,
-        json!({ "planId": npro, "provider": "manual" }),
+        json!({ "planId": npro, "provider": "stripe" }),
     )
     .await;
-    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(
+        v["error"]["message"],
+        "This payment method is not available."
+    );
+    let (s, _) = webhook(&nourl, body, signed(body)).await;
+    assert_ne!(s, StatusCode::NOT_FOUND);
     assert_eq!(fake.seen().len(), before);
 
     // Private mode: no webhook either.

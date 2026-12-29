@@ -345,6 +345,7 @@ async fn joining_by_link() {
     let user = &v["user"];
     let gid = user["id"].as_str().unwrap().to_owned();
     assert_eq!(user["guest"], true);
+    assert_eq!(user["guestRoomId"], room);
     assert_eq!(user["displayName"], "Visitor");
     assert_eq!(user["role"], "user");
     assert!(user["username"].as_str().unwrap().starts_with("guest-"));
@@ -359,6 +360,7 @@ async fn joining_by_link() {
     let (s, v) = g.get("/api/auth/me").await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["user"]["guest"], true);
+    assert_eq!(v["user"]["guestRoomId"], room);
     let (s, v) = g.get(&format!("/api/rooms/{room}")).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["room"]["guestLink"], Value::Null);
@@ -504,6 +506,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/account/delete"),
     ("GET", "/billing/orders"),
     ("POST", "/billing/orders"),
+    ("GET", "/billing/orders/{id}"),
     ("PATCH", "/billing/orders/{id}"),
     ("POST", "/billing/orders/{id}/cancel"),
     ("POST", "/billing/redeem"),

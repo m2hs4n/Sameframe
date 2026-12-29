@@ -1,4 +1,5 @@
-//! REST error type, rendered as `{ "error": { "code", "message" } }` (PROTOCOL conventions).
+//! REST error type, rendered as `{ "error": { "code", "message" } }` (PROTOCOL conventions),
+//! plus `field` when an error names the request field it is about (HOSTED §10.2).
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -10,6 +11,9 @@ pub struct ApiError {
     pub status: StatusCode,
     pub code: &'static str,
     pub message: String,
+    /// The request field the error is about (e.g. the taken `"username"` / `"email"` of a
+    /// `409`); rendered only when set.
+    pub field: Option<&'static str>,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -20,7 +24,13 @@ impl ApiError {
             status,
             code,
             message: message.into(),
+            field: None,
         }
+    }
+    /// Names the request field the error is about.
+    pub fn with_field(mut self, field: &'static str) -> Self {
+        self.field = Some(field);
+        self
     }
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
@@ -89,7 +99,11 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = json!({ "error": { "code": self.code, "message": self.message } });
+        let mut error = json!({ "code": self.code, "message": self.message });
+        if let Some(field) = self.field {
+            error["field"] = field.into();
+        }
+        let body = json!({ "error": error });
         (self.status, Json(body)).into_response()
     }
 }

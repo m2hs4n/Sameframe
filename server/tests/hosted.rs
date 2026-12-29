@@ -133,6 +133,7 @@ async fn private_mode_keeps_billing_out() {
             (Method::GET, "/api/billing/orders"),
             (Method::POST, "/api/billing/orders"),
             (Method::POST, "/api/billing/redeem"),
+            (Method::GET, "/api/billing/orders/x"),
             (Method::PATCH, "/api/billing/orders/x"),
             (Method::POST, "/api/billing/orders/x/cancel"),
             (Method::GET, "/api/admin/plans"),
@@ -148,12 +149,21 @@ async fn private_mode_keeps_billing_out() {
         }
     }
 
-    // `/account`, `/site` and `/admin/site` exist in both modes.
+    // `/account`, `/site` and `/admin/site` exist in both modes. The payment text stays
+    // out of the account in private mode even when one is stored.
+    let (s, _) = admin
+        .patch(
+            "/api/admin/site",
+            json!({ "paymentInstructions": "Bank 1234" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
     let (user, _) = app.user(&admin, "sam", json!({ "canUpload": true })).await;
     let a = account(&user).await;
     assert_eq!(a["subscription"], Value::Null);
     assert_eq!(a["limits"], Value::Null);
     assert_eq!(a["usage"]["rooms"], 0);
+    assert_eq!(a["paymentInstructions"], "");
     let u = me(&user).await;
     // Private mode: the stored flags, as before.
     assert_eq!(caps(&u), [true, true, false, false]);
@@ -226,10 +236,11 @@ async fn signup_rules_and_login_by_email() {
     assert_eq!(u["email"], "Anna@Example.com");
     assert_eq!(u["displayName"], "Anna K");
     assert_eq!(u["guest"], false);
+    assert_eq!(u.get("guestRoomId"), Some(&Value::Null));
     assert_eq!(caps(u), [false; 4]);
     assert_eq!(me(&c).await["username"], "anna");
 
-    // Taken: the message says which.
+    // Taken: the message and `field` say which.
     let (s, v) = try_signup(
         &mut app.client(),
         json!({ "username": "ANNA", "email": "x@example.com", "password": "password-123" }),
@@ -240,6 +251,8 @@ async fn signup_rules_and_login_by_email() {
         v["error"]["message"].as_str().unwrap().contains("username"),
         "{v}"
     );
+    assert_eq!(v["error"]["code"], "conflict");
+    assert_eq!(v["error"]["field"], "username");
     let (s, v) = try_signup(
         &mut app.client(),
         json!({ "username": "other", "email": "anna@EXAMPLE.com", "password": "password-123" }),
@@ -250,6 +263,8 @@ async fn signup_rules_and_login_by_email() {
         v["error"]["message"].as_str().unwrap().contains("e-mail"),
         "{v}"
     );
+    assert_eq!(v["error"]["code"], "conflict");
+    assert_eq!(v["error"]["field"], "email");
 
     // Sign in with the address, in any case; the username still works.
     let mut by_mail = app.client();
@@ -270,6 +285,7 @@ async fn signup_rules_and_login_by_email() {
         )
         .await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"]["field"], "email");
     let (s, v) = admin
         .post(
             "/api/admin/users",
@@ -278,6 +294,29 @@ async fn signup_rules_and_login_by_email() {
         .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
     assert_eq!(v["user"]["email"], "bo@example.com");
+    let bob = format!("/api/admin/users/{}", v["user"]["id"].as_str().unwrap());
+    let (s, v) = admin
+        .post(
+            "/api/admin/users",
+            json!({ "username": "BOB", "password": "password-123", "email": "b2@example.com" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"]["field"], "username");
+    // Changing to a taken address, by an admin or by the user.
+    let (s, v) = admin
+        .patch(&bob, json!({ "email": "anna@example.com" }))
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"]["field"], "email");
+    let (s, v) = c
+        .patch(
+            "/api/auth/me",
+            json!({ "email": "BO@example.com", "password": "password-123" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"]["field"], "email");
 
     // Closed sign-up.
     let (s, _) = admin
@@ -292,6 +331,8 @@ async fn signup_rules_and_login_by_email() {
     .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     assert_eq!(v["error"]["code"], "signup_closed");
+    // Errors that are not about one field have no such key.
+    assert!(v["error"].get("field").is_none(), "{v}");
 }
 
 #[tokio::test]
@@ -633,8 +674,23 @@ async fn manual_order_lifecycle() {
         .await;
     assert_eq!(s, StatusCode::CONFLICT);
 
-    // The buyer attaches a reference; nobody else can touch the order.
+    // The buyer reads one order; nobody else can, not even an admin on this path.
     let path = format!("/api/billing/orders/{second_id}");
+    let (s, v) = user.get(&path).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["order"], orders[0]);
+    for (c, p) in [
+        (&other, path.as_str()),
+        (&admin, path.as_str()),
+        (&user, "/api/billing/orders/nope"),
+    ] {
+        let (s, _) = c.get(p).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{p}");
+    }
+    let (s, _) = app.client().get(&path).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    // The buyer attaches a reference; nobody else can touch the order.
     let (s, _) = other.patch(&path, json!({ "reference": "mine" })).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
     let (s, _) = user
@@ -957,6 +1013,13 @@ async fn vouchers() {
     assert_eq!(v["vouchers"][0]["uses"], 0);
     assert_eq!(v["vouchers"][0]["note"], "launch");
 
+    let (s, _) = admin
+        .patch(
+            "/api/admin/site",
+            json!({ "paymentInstructions": "Bank 1234" }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
     // Without dashes, lower case: accepted. The voucher's period applies.
     let raw = codes[0].replace('-', "").to_lowercase();
     let (s, v) = a.post("/api/billing/redeem", json!({ "code": raw })).await;
@@ -966,6 +1029,7 @@ async fn vouchers() {
     assert_eq!(v["order"]["amountMinor"], 0);
     assert_eq!(v["order"]["reference"], codes[0].as_str());
     assert_eq!(v["order"]["periodDays"], 7);
+    assert_eq!(v["account"]["paymentInstructions"], "Bank 1234");
     assert_eq!(v["account"]["subscription"]["planName"], "Gift");
     let e = v["account"]["subscription"]["expiresAt"].as_i64().unwrap();
     assert!((e - now_ms() - 7 * DAY_MS).abs() < 60_000);
@@ -1068,6 +1132,32 @@ async fn vouchers() {
         .post("/api/billing/redeem", json!({ "code": codes[2] }))
         .await;
     assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn payment_instructions_are_for_accounts_only() {
+    let app = hosted().await;
+    let admin = app.admin().await;
+    let user = signup(&app, "sam").await;
+    assert_eq!(account(&user).await["paymentInstructions"], "");
+
+    let set = async |body: Value| {
+        let (s, v) = admin.patch("/api/admin/site", body).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    };
+    set(json!({ "paymentInstructions": "Bank 1234\nName: Sam" })).await;
+    assert_eq!(
+        account(&user).await["paymentInstructions"],
+        "Bank 1234\nName: Sam"
+    );
+    // Never in the public site info.
+    let (s, site) = app.client().get("/api/site").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!site.to_string().contains("Bank 1234"), "{site}");
+    assert!(site.get("paymentInstructions").is_none());
+
+    set(json!({ "manualPayments": false })).await;
+    assert_eq!(account(&user).await["paymentInstructions"], "");
 }
 
 #[tokio::test]

@@ -11,6 +11,8 @@
   emoji reactions
 - [Library](#library): folders, uploads, conversion
 - [Downloads](#downloads): saving videos from links on the server, scheduling
+- [Plans and public links](#plans-and-public-links): what a plan gives you, paying, storage
+  and seats, friends without an account, the demo room, and the seller's side
 
 ## For the administrator
 
@@ -431,3 +433,86 @@ You see your own downloads; admins see everyone's.
 If downloads fail with messages like "Sign in to confirm you're not a bot", the server
 needs an updated yt-dlp or YouTube cookies — see
 [CONFIGURATION.md](CONFIGURATION.md#yt-dlp-configuration-cookies-proxy).
+
+## Plans and public links
+
+This chapter is about sites that sell access (the production edition). On such a site
+anyone can create an account; what the account may do depends on the plan it has.
+
+### Your plan
+
+**Plans** in the navigation shows the plan you are on, when it ends, how much storage you
+have used and how many rooms you own, and the plans you can buy.
+
+- **Without a plan** you can sign in, open the demo room and join rooms other people
+  invite you to. You cannot create rooms or add files.
+- **Storage** is the space for your uploads and downloads. Your library is private: nobody
+  else on the site can list or open your files. A file is streamed only to the people in
+  a room that is playing it. A plan without storage is *streaming only*: YouTube and
+  links, no files.
+- **People per room** is how many can be in one of your rooms at the same time, you
+  included. The room shows it as "3 / 5". When it is full, the next person sees "This
+  room is full" and can try again when somebody leaves.
+- **Rooms** is how many rooms you can own.
+- **Downloads**, **calls** and the **public link** are extras a plan may or may not
+  include.
+
+Every purchase buys one period. Nothing renews by itself. Buying the plan you already have
+adds a period to it; buying a different plan starts that plan now, and the time left on
+the old one is not carried over (the page tells you before you confirm).
+
+### Paying
+
+Depending on how the site is set up:
+
+- **Free plans** start with one click.
+- **Card**: you are sent to the payment page and come back to *Plans*; the plan starts
+  when the payment has arrived, usually within seconds.
+- **Manual payment**: you place an order, pay the way the seller describes on the order
+  card, and can type a reference (a transaction number, your name). The plan starts when
+  the seller has confirmed the payment.
+- **A code**: type it under "Have a code?" and the plan starts at once.
+
+### When a plan ends
+
+Your rooms are paused — nobody can enter them, you included — and your files stay where
+they are. Nothing is deleted. Buying a plan again reopens everything. If the new plan has
+less storage than you use, delete files until it fits before adding new ones.
+
+### Friends without an account
+
+If your plan includes it, the **Invite** button in a room has a switch **Public link**.
+Whoever opens that link types a name and is in the room as a guest, without an account.
+
+- A guest takes a seat like anyone else.
+- Guests start without the right to control playback or edit the queue; you can give it to
+  a guest in the people list, like to any member. They can chat, and join the call if the
+  room allows it.
+- **Reset link** makes a new link and removes the guests who came in with the old one.
+  Switching the public link off does the same. Use it when a link has travelled too far:
+  a banned guest could otherwise come back under another name.
+- Guests are forgotten after 24 hours or when they leave.
+
+Friends with an account do not need the public link: the normal room link works for them.
+
+### The demo room
+
+When the seller has set one up, **Try the demo** opens a room with one film. Playback,
+chat and reactions work as everywhere; the film cannot be changed, and one friend with an
+account can join to see the sync. A demo room disappears after 24 hours.
+
+### Your account
+
+Under **Profile** you can change your e-mail address (the current password is asked) and
+delete your account. Deleting removes your rooms, files and folders for good. There is no
+"forgot password" e-mail: if you are locked out, write to the site's contact address and
+the seller sets a new password for you.
+
+### For the seller
+
+Setting up plans, payments, codes, the demo and the site's texts is described step by
+step in [examples/hosted](../examples/hosted/README.md). In short: **Admin → Plans**
+defines what you sell, **Admin → Orders** is where you confirm manual payments, **Admin →
+Codes** generates voucher codes, **Admin → Site** holds the name, texts, payment
+instructions, demo and legal pages, and **Admin → Users → Set plan…** gives or removes a
+plan by hand.

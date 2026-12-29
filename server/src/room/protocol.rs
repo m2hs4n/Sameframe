@@ -382,6 +382,8 @@ pub enum KickReason {
     /// The user opened more connections to the room than allowed; the oldest one goes.
     /// Closed with 4001 so the displaced tab does not reconnect and push out another one.
     TooManyConnections,
+    /// The room's public link was switched off or reset; its guests are gone (HOSTED §3.3).
+    GuestAccessOff,
 }
 
 impl KickReason {
@@ -391,7 +393,8 @@ impl KickReason {
             KickReason::Kick
             | KickReason::Ban
             | KickReason::RoomDeleted
-            | KickReason::TooManyConnections => CLOSE_KICKED,
+            | KickReason::TooManyConnections
+            | KickReason::GuestAccessOff => CLOSE_KICKED,
             KickReason::AccountDisabled | KickReason::SignedOut => CLOSE_SESSION_ENDED,
         }
     }

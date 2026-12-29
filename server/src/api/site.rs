@@ -57,5 +57,9 @@ async fn admin_update(
         s.demo.media = Some(site::check_demo_media(&state.db, m).await?);
     }
     site::save(&state.db, &s).await?;
+    // Demo rooms go when the demo is switched off or its medium changes (HOSTED §6).
+    if !s.demo_available() || s.demo.media != before.demo.media {
+        crate::demo::delete_all(&state).await?;
+    }
     Ok(Json(json!({ "settings": s })))
 }

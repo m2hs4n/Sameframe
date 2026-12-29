@@ -85,6 +85,21 @@ impl Entitlement {
         }
     }
 
+    /// The plan decides what this user may do (hosted mode, role `user`): a refusal is
+    /// `402 plan_required` rather than `403 forbidden` (HOSTED §5.3).
+    pub fn plan_decides(&self) -> bool {
+        self.derived && !self.guest
+    }
+
+    /// `402 plan_required` when the plan decides, else `403 forbidden` (private mode).
+    pub fn refusal(&self, plan: &str, forbidden: &str) -> crate::error::ApiError {
+        if self.plan_decides() {
+            crate::error::ApiError::plan_required(plan)
+        } else {
+            crate::error::ApiError::forbidden(forbidden)
+        }
+    }
+
     /// No limits at all (private mode, admins).
     pub fn is_unlimited(&self) -> bool {
         self.limits.is_none()
@@ -168,6 +183,9 @@ pub struct RoomTerms {
     pub suspended: bool,
     /// Calls are available.
     pub calls: bool,
+    /// The owner's plan allows a public link (hosted; private mode: the site setting
+    /// decides and is not read here). Never for demo rooms.
+    pub public_links: bool,
 }
 
 impl RoomTerms {
@@ -176,6 +194,7 @@ impl RoomTerms {
         capacity: None,
         suspended: false,
         calls: true,
+        public_links: true,
     };
 
     /// The terms of a room whose owner has `owner`; `demo_seats` is set for a demo room
@@ -186,11 +205,13 @@ impl RoomTerms {
                 capacity: Some(seats),
                 suspended: false,
                 calls: false,
+                public_links: false,
             },
             None => Self {
                 capacity: owner.max_viewers(),
                 suspended: !owner.in_good_standing(),
                 calls: owner.calls_allowed(),
+                public_links: owner.in_good_standing() && owner.public_links_allowed(),
             },
         }
     }

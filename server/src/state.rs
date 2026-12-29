@@ -29,6 +29,11 @@ pub struct Inner {
     pub signup_limiter: WindowLimiter,
     /// `POST /billing/redeem`: 10 per user per 10 minutes (HOSTED §7.3).
     pub redeem_limiter: WindowLimiter,
+    /// `POST /guest/:token`: 10 joins per IP per 10 minutes (HOSTED §3.3).
+    pub guest_limiter: WindowLimiter,
+    /// Wrong current passwords (e-mail change, password change, account deletion): 10 per
+    /// user per 5 minutes; only failures count.
+    pub password_limiter: WindowLimiter,
     /// Outbound HTTP (YouTube oEmbed only).
     pub http: reqwest::Client,
     /// The `Content-Security-Policy` header value (includes hashes of the SPA's inline scripts).

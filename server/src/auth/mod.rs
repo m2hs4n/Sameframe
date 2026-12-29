@@ -2,6 +2,7 @@
 
 pub mod bootstrap;
 pub mod extract;
+pub mod guard;
 pub mod password;
 pub mod ratelimit;
 pub mod session;

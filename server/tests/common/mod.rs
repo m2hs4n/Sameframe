@@ -27,6 +27,8 @@ pub struct TestApp {
     pub base: String,
     /// The data directory (`SAMEFRAME_DATA_DIR`).
     pub data: PathBuf,
+    /// The running server's state (e.g. to run housekeeping as if time had passed).
+    pub state: sameframe_server::state::AppState,
     _dir: TempDir,
     stop: Option<oneshot::Sender<()>>,
 }
@@ -79,7 +81,7 @@ async fn spawn_full(files: &[(&str, &[u8])], env: &[(&str, &str)]) -> TestApp {
     tokio::spawn(sameframe_server::serve(
         listener,
         router,
-        state,
+        state.clone(),
         async move {
             let _ = stopped.await;
         },
@@ -88,6 +90,7 @@ async fn spawn_full(files: &[(&str, &[u8])], env: &[(&str, &str)]) -> TestApp {
         addr,
         base: format!("http://{addr}"),
         data: dir.path().to_owned(),
+        state,
         _dir: dir,
         stop: Some(stop),
     }

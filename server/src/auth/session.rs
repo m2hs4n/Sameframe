@@ -34,13 +34,22 @@ pub fn token_from_headers(headers: &HeaderMap) -> Option<&str> {
         .filter(|v| !v.is_empty())
 }
 
+/// A guest session lasts this long, whatever `SAMEFRAME_SESSION_DAYS` says, and does not
+/// slide (HOSTED §3.3).
+pub const GUEST_LIFETIME_MS: i64 = DAY_MS;
+
 pub fn lifetime_ms(state: &AppState) -> i64 {
     state.config.session_days * DAY_MS
 }
 
 /// `Set-Cookie` value carrying `token` for the configured lifetime.
 pub fn cookie(state: &AppState, token: &str) -> HeaderValue {
-    let max_age = lifetime_ms(state) / 1000;
+    cookie_for(state, token, lifetime_ms(state))
+}
+
+/// `Set-Cookie` value carrying `token` for `lifetime_ms`.
+pub fn cookie_for(state: &AppState, token: &str, lifetime_ms: i64) -> HeaderValue {
+    let max_age = lifetime_ms.max(0) / 1000;
     let secure = if state.config.secure_cookies() {
         "; Secure"
     } else {

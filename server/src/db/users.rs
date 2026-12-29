@@ -322,6 +322,68 @@ pub async fn delete(db: &SqlitePool, id: &str) -> sqlx::Result<bool> {
     Ok(r.rows_affected() > 0)
 }
 
+/// A password hash that no password verifies against (it is not a PHC string).
+pub const NO_PASSWORD: &str = "!guest";
+
+/// Inserts a guest of `room_id` (HOSTED §3.3): generated username, no usable password,
+/// role `user`, no capabilities.
+pub async fn insert_guest(
+    db: impl SqliteExecutor<'_>,
+    id: &str,
+    room_id: &str,
+    display_name: &str,
+    avatar_color: &str,
+    now: i64,
+) -> sqlx::Result<UserRow> {
+    let username = format!("guest-{}", crate::util::random_id(16));
+    sqlx::query_as(
+        "INSERT INTO users (id, username, display_name, password_hash, role, can_create_rooms,
+             can_upload, can_download, can_manage_library, disabled, avatar_color, created_at,
+             guest_room_id)
+         VALUES (?, ?, ?, ?, 'user', 0, 0, 0, 0, 0, ?, ?, ?)
+         RETURNING *",
+    )
+    .bind(id)
+    .bind(username)
+    .bind(display_name)
+    .bind(NO_PASSWORD)
+    .bind(avatar_color)
+    .bind(now)
+    .bind(room_id)
+    .fetch_one(db)
+    .await
+}
+
+/// Deletes a guest (their sessions and membership go with them). Accounts are untouched.
+pub async fn delete_guest(db: &SqlitePool, id: &str) -> sqlx::Result<bool> {
+    let r = sqlx::query("DELETE FROM users WHERE id = ? AND guest_room_id IS NOT NULL")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// Deletes every guest of a room and returns their ids.
+pub async fn delete_guests_of_room(db: &SqlitePool, room_id: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar("DELETE FROM users WHERE guest_room_id = ? RETURNING id")
+        .bind(room_id)
+        .fetch_all(db)
+        .await
+}
+
+/// Guests without a live session, as `(id, room id)`.
+pub async fn stale_guests(db: &SqlitePool, now: i64) -> sqlx::Result<Vec<(String, String)>> {
+    sqlx::query_as(
+        "SELECT u.id, u.guest_room_id FROM users u
+         WHERE u.guest_room_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM sessions s
+                           WHERE s.user_id = u.id AND s.expires_at > ?)",
+    )
+    .bind(now)
+    .fetch_all(db)
+    .await
+}
+
 pub fn is_unique_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(d) if d.is_unique_violation())
 }

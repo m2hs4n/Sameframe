@@ -232,6 +232,14 @@ impl WindowLimiter {
         self.hit(&ip_key(ip), now)
     }
 
+    /// Whether `key` is below the limit, without recording anything. Used where only
+    /// failures count (wrong passwords): check first, [`hit`](Self::hit) on failure.
+    pub fn allows(&self, key: &str, now: i64) -> bool {
+        let map = self.keys.lock().expect("limiter lock");
+        map.get(key)
+            .is_none_or(|q| q.iter().filter(|t| **t > now - self.window_ms).count() < self.max)
+    }
+
     /// Drops keys whose hits have all expired.
     pub fn prune(&self, now: i64) {
         let window = self.window_ms;
@@ -259,6 +267,9 @@ mod tests {
         assert!(l.hit_ip("2001:db8:1:2::1", 0));
         assert!(l.hit_ip("2001:db8:1:2::2", 0));
         assert!(!l.hit_ip("2001:db8:1:2::3", 0));
+        assert!(!l.allows("a", 100));
+        assert!(l.allows("a", 120));
+        assert!(l.allows("c", 0));
         l.prune(1000);
         assert!(l.keys.lock().unwrap().is_empty());
     }

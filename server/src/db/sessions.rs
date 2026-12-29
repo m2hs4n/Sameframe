@@ -1,11 +1,11 @@
 //! `sessions` table. Only the SHA-256 of a token is ever stored.
 
-use sqlx::SqlitePool;
+use sqlx::{SqliteExecutor, SqlitePool};
 
 use super::users::UserRow;
 
 pub async fn insert(
-    db: &SqlitePool,
+    db: impl SqliteExecutor<'_>,
     token_hash: &[u8; 32],
     user_id: &str,
     now: i64,
@@ -51,21 +51,25 @@ pub async fn lookup(
     .await
 }
 
-/// Sliding expiry: pushes `expires_at` out and records use (also the user's last seen).
+/// Sliding expiry: pushes `expires_at` out (`None` keeps it) and records use (also the
+/// user's last seen).
 pub async fn touch(
     db: &SqlitePool,
     token_hash: &[u8; 32],
     user_id: &str,
     now: i64,
-    expires_at: i64,
+    expires_at: Option<i64>,
 ) -> sqlx::Result<()> {
     let mut tx = db.begin().await?;
-    sqlx::query("UPDATE sessions SET last_used_at = ?, expires_at = ? WHERE token_hash = ?")
-        .bind(now)
-        .bind(expires_at)
-        .bind(&token_hash[..])
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE sessions SET last_used_at = ?, expires_at = COALESCE(?, expires_at)
+         WHERE token_hash = ?",
+    )
+    .bind(now)
+    .bind(expires_at)
+    .bind(&token_hash[..])
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE users SET last_seen_at = ? WHERE id = ?")
         .bind(now)
         .bind(user_id)

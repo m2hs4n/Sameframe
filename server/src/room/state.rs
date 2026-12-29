@@ -125,6 +125,9 @@ pub struct RoomPolicy {
     /// Calls are available (the owner's plan includes them). Without, nobody's effective
     /// `call` permission is true.
     pub calls: bool,
+    /// A demo room (HOSTED §6): the queue is locked for everyone, the owner included; the
+    /// name, the public link and the ownership are fixed.
+    pub demo: bool,
 }
 
 impl Default for RoomPolicy {
@@ -132,6 +135,7 @@ impl Default for RoomPolicy {
         Self {
             hosted: false,
             calls: true,
+            demo: false,
         }
     }
 }
@@ -181,6 +185,9 @@ pub enum PersistOp {
         overrides: PermOverrides,
         banned: bool,
     },
+    /// A guest was kicked or banned: delete them (HOSTED §3.3). Their session and
+    /// membership go with the user row.
+    DeleteGuest(String),
 }
 
 /// What to resolve for a `queue.add`.
@@ -243,6 +250,13 @@ pub enum Effect {
         user_id: String,
         peer_id: String,
         peers: Vec<RtcPeer>,
+    },
+    /// Hosted mode: check that `target`'s plan has room for one more room, then feed the
+    /// answer to [`RoomState::transfer_checked`] (HOSTED §5.3).
+    CheckTransfer {
+        conn: ConnId,
+        id: Option<Number>,
+        target: String,
     },
 }
 
@@ -484,25 +498,33 @@ impl RoomState {
         self.is_admin(user_id) || self.role_of(user_id) == RoomRole::Owner
     }
 
-    /// Effective permissions; `call` is never true when the room's policy has no calls.
+    /// Whether `user_id` is a guest (HOSTED §3.3).
+    pub fn is_guest(&self, user_id: &str) -> bool {
+        self.roster.get(user_id).is_some_and(|m| m.user.guest)
+    }
+
+    /// Effective permissions; `call` is never true when the room's policy has no calls, and
+    /// `queue` never in a demo room. A guest's `control` and `queue` default to off whatever
+    /// the room's defaults are; the owner's overrides apply to guests as to anyone.
     pub fn perms_of(&self, user_id: &str) -> Perms {
         let calls = self.policy.calls;
+        let queue = !self.policy.demo;
         if self.is_privileged(user_id) {
             return Perms {
                 call: calls,
+                queue,
                 ..Perms::ALL
             };
         }
-        let o = self
-            .roster
-            .get(user_id)
-            .map(|m| m.overrides)
-            .unwrap_or_default();
+        let rec = self.roster.get(user_id);
+        let o = rec.map(|m| m.overrides).unwrap_or_default();
+        let guest = rec.is_some_and(|m| m.user.guest);
+        let s = &self.settings;
         Perms {
-            control: o.control.unwrap_or(self.settings.default_control),
-            queue: o.queue.unwrap_or(self.settings.default_queue),
-            chat: o.chat.unwrap_or(self.settings.default_chat),
-            call: calls && o.call.unwrap_or(self.settings.default_call),
+            control: o.control.unwrap_or(s.default_control && !guest),
+            queue: queue && o.queue.unwrap_or(s.default_queue && !guest),
+            chat: o.chat.unwrap_or(s.default_chat),
+            call: calls && o.call.unwrap_or(s.default_call),
         }
     }
 
@@ -918,6 +940,27 @@ impl RoomState {
         fx
     }
 
+    /// Users deleted elsewhere (guests: link switched off or reset, session ended, cleanup):
+    /// their connections are closed with `reason` and the room forgets them.
+    pub fn remove_users(&mut self, user_ids: &[String], reason: KickReason) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        let mut was_online = false;
+        for uid in user_ids {
+            was_online |= self.online.contains_key(uid);
+            let conns = self.drop_user(uid);
+            if !conns.is_empty() {
+                fx.push(Effect::Kick { conns, reason });
+            }
+            fx.extend(self.end_call(uid, None));
+            self.roster.remove(uid);
+            self.call_join_times.remove(uid);
+        }
+        if was_online {
+            fx.push(self.members_msg());
+        }
+        fx
+    }
+
     /// A library file's subtitle tracks changed (through REST or a download). The current
     /// media and queued entries of that file take the new list; clients get a `playback`
     /// (cause `media`) and/or `queue` broadcast.
@@ -1076,7 +1119,20 @@ impl RoomState {
                 })
             }
             ClientCmd::MemberRole { user_id, role } => self.set_role(&uid, &user_id, role),
-            ClientCmd::RoomTransfer { user_id } => self.transfer(&uid, &user_id),
+            ClientCmd::RoomTransfer { user_id } => {
+                self.check_transfer(&uid, &user_id).and_then(|()| {
+                    if self.policy.hosted {
+                        // The new owner's plan is checked off the actor first.
+                        Ok(vec![Effect::CheckTransfer {
+                            conn,
+                            id: id.clone(),
+                            target: user_id,
+                        }])
+                    } else {
+                        self.transfer(&uid, &user_id)
+                    }
+                })
+            }
             ClientCmd::RoomUpdate { name, settings } => self.room_update(&uid, name, settings),
             ClientCmd::RtcJoin { audio, video } => self.rtc_join(now, conn, &uid, audio, video),
             ClientCmd::RtcLeave => Ok(self.rtc_leave(conn, &uid)),
@@ -1319,6 +1375,11 @@ impl RoomState {
     // ------------------------------------------------------------------ queue
 
     fn require_queue(&self, uid: &str) -> Result<(), CmdError> {
+        if self.policy.demo {
+            return Err(CmdError::forbidden(
+                "The demo room plays one film; the queue is locked.",
+            ));
+        }
         if self.perms_of(uid).queue {
             Ok(())
         } else {
@@ -1578,6 +1639,7 @@ impl RoomState {
         self.require_privileged(actor)?;
         self.check_target(actor, target)?;
         let name = self.name_of(target);
+        let guest = self.is_guest(target);
         let conns = self.drop_user(target);
         let mut fx = Vec::new();
         if !conns.is_empty() {
@@ -1591,7 +1653,15 @@ impl RoomState {
             });
         }
         fx.extend(self.end_call(target, None));
-        if ban {
+        if guest {
+            // Kicked or banned, a guest is deleted (HOSTED §3.3); there is nobody to keep a
+            // ban for. The room forgets them too.
+            self.roster.remove(target);
+            self.call_join_times.remove(target);
+            fx.push(Effect::Persist(PersistOp::DeleteGuest(target.to_owned())));
+            let verb = if ban { "banned" } else { "kicked" };
+            fx.push(self.system_line(now, format!("{name} was {verb}")));
+        } else if ban {
             self.roster.get_mut(target).expect("checked").banned = true;
             fx.extend(self.persist_member(target));
             fx.push(self.bans_msg());
@@ -1631,6 +1701,9 @@ impl RoomState {
     fn set_role(&mut self, actor: &str, target: &str, role: AssignableRole) -> CmdResult {
         self.require_owner_like(actor)?;
         self.check_target(actor, target)?;
+        if role == AssignableRole::Moderator && self.is_guest(target) {
+            return Err(CmdError::forbidden("Guests cannot be moderators."));
+        }
         let was_privileged = self.is_privileged(target);
         let rec = self.roster.get_mut(target).expect("checked");
         rec.role = match role {
@@ -1654,8 +1727,12 @@ impl RoomState {
         Ok(fx)
     }
 
-    fn transfer(&mut self, actor: &str, target: &str) -> CmdResult {
+    /// Everything `room.transfer` needs that the room itself can tell.
+    fn check_transfer(&self, actor: &str, target: &str) -> Result<(), CmdError> {
         self.require_owner_like(actor)?;
+        if self.policy.demo {
+            return Err(CmdError::forbidden("A demo room cannot be given away."));
+        }
         if target == self.owner_id {
             return Err(CmdError::bad_request("They already own this room."));
         }
@@ -1666,6 +1743,37 @@ impl RoomState {
         if rec.banned {
             return Err(CmdError::bad_request("Unban them first."));
         }
+        if rec.user.guest {
+            return Err(CmdError::forbidden("A guest cannot own a room."));
+        }
+        Ok(())
+    }
+
+    /// Second half of a hosted-mode `room.transfer`: `result` says whether the new owner's
+    /// plan has room for one more room. Everything else is checked again (things may have
+    /// changed meanwhile).
+    pub fn transfer_checked(
+        &mut self,
+        conn: ConnId,
+        id: Option<Number>,
+        target: &str,
+        result: Result<(), CmdError>,
+    ) -> Vec<Effect> {
+        let Some(uid) = self.conns.get(&conn).cloned() else {
+            return Vec::new();
+        };
+        let res = result
+            .and_then(|()| self.check_transfer(&uid, target))
+            .and_then(|()| self.transfer(&uid, target));
+        match res {
+            Ok(fx) => fx,
+            Err(e) => vec![Self::error(conn, id, e)],
+        }
+    }
+
+    /// Hands the room to `target` (already checked by [`Self::check_transfer`]).
+    fn transfer(&mut self, actor: &str, target: &str) -> CmdResult {
+        self.check_transfer(actor, target)?;
         let previous = std::mem::replace(&mut self.owner_id, target.to_owned());
         if let Some(prev) = self.roster.get_mut(&previous) {
             prev.role = StoredRole::Moderator;
@@ -1699,10 +1807,17 @@ impl RoomState {
             Some(n) => Some(validate_room_name(&n).map_err(CmdError::bad_request)?),
             None => None,
         };
-        // Public links are switched on through REST, where the plan can be checked.
-        if settings.is_some_and(|s| s.guest_access == Some(true)) && !self.settings.guest_access {
+        if self.policy.demo && name.is_some() {
+            return Err(CmdError::forbidden("The demo room cannot be renamed."));
+        }
+        // Public links are switched on and off through REST (`PATCH /rooms/:id`), where the
+        // plan is checked and the room's guests are removed.
+        if settings.is_some_and(|s| {
+            s.guest_access
+                .is_some_and(|g| g != self.settings.guest_access)
+        }) {
             return Err(CmdError::forbidden(
-                "The public link cannot be switched on here.",
+                "The public link is switched in the room's share settings.",
             ));
         }
         let mut fx = self.update_room(name, settings);

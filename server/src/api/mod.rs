@@ -4,8 +4,10 @@ pub mod admin;
 pub mod admin_billing;
 pub mod auth;
 pub mod billing;
+pub mod demo;
 pub mod downloads;
 pub mod events;
+pub mod guest;
 pub mod library;
 pub mod media;
 pub mod rooms;
@@ -36,6 +38,7 @@ pub fn router(mode: Mode) -> Router<AppState> {
         .route("/meta", get(meta))
         .merge(auth::router())
         .merge(site::router())
+        .merge(guest::router())
         .merge(billing::router())
         .merge(admin::router())
         .merge(rooms::router())
@@ -49,6 +52,7 @@ pub fn router(mode: Mode) -> Router<AppState> {
     let api = if mode.is_hosted() {
         base.merge(auth::hosted_router())
             .merge(billing::hosted_router())
+            .merge(demo::hosted_router())
             .merge(admin_billing::router())
     } else {
         base

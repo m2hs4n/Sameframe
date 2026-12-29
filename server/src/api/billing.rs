@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Body;
-use crate::auth::{AuthUser, password, session};
+use crate::auth::{AuthUser, session};
 use crate::billing;
 use crate::db;
 use crate::db::orders::NewOrder;
@@ -102,9 +102,7 @@ async fn delete_account(
     Body(req): Body<DeleteAccount>,
 ) -> ApiResult<impl IntoResponse> {
     require_account(&auth)?;
-    if !password::verify(req.password, Some(auth.user.password_hash.clone())).await {
-        return Err(super::auth::wrong_password());
-    }
+    super::auth::check_password(&state, &auth.user, req.password).await?;
     super::admin::ensure_not_last_admin(&state, &auth.user).await?;
     super::admin::delete_account(&state, &auth.user).await?;
     let mut h = HeaderMap::new();

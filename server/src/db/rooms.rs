@@ -19,6 +19,8 @@ pub struct RoomRow {
     pub default_call: bool,
     pub autoplay_next: bool,
     pub guest_access: bool,
+    /// The public link's token (kept while the link is off, replaced by a reset).
+    pub guest_token: Option<String>,
     /// A demo room (HOSTED §6).
     pub demo: bool,
     pub playback: Option<String>,
@@ -69,7 +71,7 @@ macro_rules! room_select {
     () => {
         "SELECT r.id, r.name, r.owner_id, r.listed, r.locked, r.default_control,
                 r.default_queue, r.default_chat, r.default_call, r.autoplay_next,
-                r.guest_access, r.demo, r.playback,
+                r.guest_access, r.guest_token, r.demo, r.playback,
                 r.created_at,
                 r.last_active_at, u.display_name AS owner_name, u.avatar_color AS owner_color
          FROM rooms r JOIN users u ON u.id = r.owner_id "
@@ -139,7 +141,20 @@ pub async fn owned_ids(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<Strin
         .await
 }
 
-/// Creates a room and the owner's membership row.
+/// What [`insert`] needs besides name, owner and settings.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NewRoomOpts<'a> {
+    /// Refuse when the owner already owns this many rooms (demo rooms not counted); checked
+    /// in the same statement as the insert, so concurrent creations cannot both pass.
+    pub max_rooms: Option<i64>,
+    /// A demo room (HOSTED §6): refused when the owner already has one.
+    pub demo: bool,
+    /// Initial playback snapshot (JSON).
+    pub playback: Option<&'a str>,
+}
+
+/// Creates a room and the owner's membership row. `false` (nothing written) when a limit
+/// of `opts` refused it.
 pub async fn insert(
     db: &SqlitePool,
     id: &str,
@@ -147,13 +162,17 @@ pub async fn insert(
     owner_id: &str,
     s: &RoomSettings,
     now: i64,
-) -> sqlx::Result<()> {
+    opts: NewRoomOpts<'_>,
+) -> sqlx::Result<bool> {
     let mut tx = db.begin().await?;
-    sqlx::query(
+    let r = sqlx::query(
         "INSERT INTO rooms (id, name, owner_id, listed, locked, default_control, default_queue,
              default_chat, default_call, autoplay_next, guest_access, playback, created_at,
-             last_active_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+             last_active_at, demo)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14
+         WHERE (?15 IS NULL OR ?14
+                OR (SELECT COUNT(*) FROM rooms WHERE owner_id = ?3 AND demo = 0) < ?15)
+           AND NOT (?14 AND EXISTS (SELECT 1 FROM rooms WHERE owner_id = ?3 AND demo = 1))",
     )
     .bind(id)
     .bind(name)
@@ -166,10 +185,15 @@ pub async fn insert(
     .bind(s.default_call)
     .bind(s.autoplay_next)
     .bind(s.guest_access)
+    .bind(opts.playback)
     .bind(now)
-    .bind(now)
+    .bind(opts.demo)
+    .bind(opts.max_rooms)
     .execute(&mut *tx)
     .await?;
+    if r.rows_affected() == 0 {
+        return Ok(false);
+    }
     sqlx::query(
         "INSERT INTO room_members (room_id, user_id, role, banned, joined_at, last_seen_at)
          VALUES (?, ?, 'member', 0, ?, ?)",
@@ -180,7 +204,57 @@ pub async fn insert(
     .bind(now)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Gives the room a public-link token unless it has one; returns the token.
+pub async fn ensure_guest_token(db: &SqlitePool, id: &str, fresh: &str) -> sqlx::Result<String> {
+    sqlx::query_scalar(
+        "UPDATE rooms SET guest_token = COALESCE(guest_token, ?) WHERE id = ? RETURNING guest_token",
+    )
+    .bind(fresh)
+    .bind(id)
+    .fetch_one(db)
+    .await
+}
+
+/// Replaces the room's public-link token (the old link stops working).
+pub async fn set_guest_token(db: &SqlitePool, id: &str, token: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE rooms SET guest_token = ? WHERE id = ?")
+        .bind(token)
+        .bind(id)
+        .execute(db)
+        .await
+        .map(|_| ())
+}
+
+/// The room whose public link carries `token` (whether or not the link is on).
+pub async fn by_guest_token(db: &SqlitePool, token: &str) -> sqlx::Result<Option<RoomRow>> {
+    sqlx::query_as(concat!(room_select!(), "WHERE r.guest_token = ?"))
+        .bind(token)
+        .fetch_optional(db)
+        .await
+}
+
+/// The user's demo room, if any.
+pub async fn demo_of(db: &SqlitePool, user_id: &str) -> sqlx::Result<Option<RoomRow>> {
+    sqlx::query_as(concat!(
+        room_select!(),
+        "WHERE r.owner_id = ? AND r.demo = 1"
+    ))
+    .bind(user_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// Deletes demo rooms created at or before `before` (all of them with `i64::MAX`) and
+/// returns their ids.
+pub async fn delete_demos(db: &SqlitePool, before: i64) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar("DELETE FROM rooms WHERE demo = 1 AND created_at <= ? RETURNING id")
+        .bind(before)
+        .fetch_all(db)
+        .await
 }
 
 /// Updates name, owner and settings.

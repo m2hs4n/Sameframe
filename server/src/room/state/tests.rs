@@ -2639,3 +2639,149 @@ fn file_subtitle_changes_update_current_and_queued_media() {
     assert!(r.playback().media.as_ref().unwrap().subtitles.is_empty());
     assert!(r.queue()[0].subtitles.is_empty());
 }
+
+#[test]
+fn guests_start_without_control_and_queue_and_leave_no_trace() {
+    let mut r = room();
+    let guest = UserBrief {
+        guest: true,
+        ..user("gus", false)
+    };
+    const GUS: ConnId = 4;
+    join(&mut r, GUS, guest);
+    let p = r.perms_of("gus");
+    assert_eq!(
+        (p.control, p.queue, p.chat, p.call),
+        (false, false, true, true)
+    );
+    assert!(r.perms_of("alice").control && r.perms_of("alice").queue);
+    // An override works as for anyone; promotion and ownership do not.
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberPerms {
+            user_id: "gus".into(),
+            overrides: PermOverridesPatch {
+                queue: Some(Some(true)),
+                ..Default::default()
+            },
+        },
+    );
+    assert!(errors(&fx).is_empty());
+    assert!(r.perms_of("gus").queue);
+    for c in [
+        ClientCmd::MemberRole {
+            user_id: "gus".into(),
+            role: AssignableRole::Moderator,
+        },
+        ClientCmd::RoomTransfer {
+            user_id: "gus".into(),
+        },
+    ] {
+        assert_eq!(errors(&cmd(&mut r, T0, OWNER, c)), [ErrorCode::Forbidden]);
+    }
+    // Banned: deleted, not remembered as a ban.
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::MemberBan {
+            user_id: "gus".into(),
+        },
+    );
+    assert!(fx.contains(&Effect::Persist(PersistOp::DeleteGuest("gus".into()))));
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::Kick { conns, reason: KickReason::Ban } if conns == &vec![GUS]
+    )));
+    assert!(!r.is_online("gus") && !r.is_guest("gus"));
+    assert!(r.bans().is_empty());
+
+    // Removed from outside (link switched off).
+    join(
+        &mut r,
+        5,
+        UserBrief {
+            guest: true,
+            ..user("gwen", false)
+        },
+    );
+    let fx = r.remove_users(&["gwen".into()], KickReason::GuestAccessOff);
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::Kick {
+            reason: KickReason::GuestAccessOff,
+            ..
+        }
+    )));
+    assert_eq!(r.online_users(), 3);
+}
+
+#[test]
+fn a_demo_room_is_locked() {
+    let mut r = RoomState::new(RoomInit {
+        id: "demo1".into(),
+        name: "Demo room".into(),
+        owner_id: "owner".into(),
+        settings: RoomSettings::default(),
+        playback: Playback {
+            media: Some(media("m1", Some(10.0))),
+            ..Playback::idle(T0)
+        },
+        queue: Vec::new(),
+        roster: Vec::new(),
+        chat_id_prefix: "c-".into(),
+        call_max: CALL_MAX,
+        new_peer_id: peer_id,
+        policy: RoomPolicy {
+            hosted: true,
+            calls: false,
+            demo: true,
+        },
+    });
+    join(&mut r, OWNER, user("owner", false));
+    join(&mut r, ALICE, user("alice", true));
+    assert!(!r.perms_of("owner").queue && !r.perms_of("alice").queue);
+    assert!(r.perms_of("owner").control);
+    for c in [
+        ClientCmd::QueueAdd {
+            url: Some("https://x.example/b.mp4".into()),
+            file_id: None,
+            mode: QueueMode::Now,
+        },
+        ClientCmd::QueueNext,
+        ClientCmd::Stop,
+        ClientCmd::RoomUpdate {
+            name: Some("Mine".into()),
+            settings: None,
+        },
+        ClientCmd::RoomTransfer {
+            user_id: "alice".into(),
+        },
+    ] {
+        assert_eq!(errors(&cmd(&mut r, T0, OWNER, c)), [ErrorCode::Forbidden]);
+    }
+    // Played to the end, it stays there; seeking back revives it.
+    let fx = cmd(
+        &mut r,
+        T0,
+        OWNER,
+        ClientCmd::Play {
+            position: 9.0,
+            seq: 0,
+        },
+    );
+    assert_eq!(playbacks(&fx).len(), 1);
+    let fx = r.tick(T0 + 5_000);
+    assert_eq!(playbacks(&fx)[0].2, PlaybackCause::Ended);
+    assert!(r.playback().media.is_some() && !r.playback().playing);
+    let seq = r.playback().seq;
+    let fx = cmd(
+        &mut r,
+        T0 + 6_000,
+        OWNER,
+        ClientCmd::Seek { position: 1.0, seq },
+    );
+    assert_eq!(playbacks(&fx)[0].2, PlaybackCause::Seek);
+}

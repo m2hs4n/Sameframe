@@ -83,10 +83,12 @@ Admins are never limited. In private mode nothing here applies.
   `/room/{id}`.
 - A guest is a row in `users` with `guest_room_id` set: generated username (`guest-…`), no
   usable password, role `user`, no capabilities. `User.guest` and `UserRef.guest` are `true`.
-- **A guest session is deny-by-default.** One allowlist decides what it may call: `GET
-  /auth/me`, `POST /auth/logout`, `GET /meta`, `GET /site`, `GET /rooms/{its room}`, the
-  WebSocket of its room, and `stream` / `thumb` / subtitles of files that room is playing
-  or has queued. Everything else → `403`.
+- **A guest session is deny-by-default.** One allowlist (`server/src/auth/guard.rs`)
+  decides what it may call: `GET /health`, `GET /meta`, `GET /site`, `GET
+  /site/legal/:doc`, `GET`/`POST /guest/:token`, `GET /auth/me`, `POST /auth/logout`, `GET
+  /rooms/{its room}`, the WebSocket of its room, and `stream` / `thumb` / subtitle bytes of
+  files that room is playing or has queued. Everything else → `403`, signing in and
+  signing up included: the UI signs a guest out first (which deletes the guest).
 - In the room a guest is a member whose `control` and `queue` default to **off** whatever
   the room defaults are; `chat` and `call` follow the room defaults. The owner can change
   each one per guest like for any member.
@@ -95,8 +97,14 @@ Admins are never limited. In private mode nothing here applies.
   the link is reset (connected guests receive `kicked {reason:"guest_access_off"}`).
   A task removes leftover guests hourly.
 - Limits: 10 guest joins per IP per 10 minutes; a guest takes a seat (§5.2).
-- Who may switch it on: hosted — the owner's plan has `publicLinks` (admins always).
-  Private — the site setting `guestLinks` (default off) allows it for every room owner.
+- Who may switch it on: hosted — the room **owner's** plan has `publicLinks` (rooms owned
+  by an admin always may); whoever flips the switch, the owner's plan decides. Private —
+  the site setting `guestLinks` (default off) allows it for every room.
+- A link works only while that is still true: when the owner's plan loses `publicLinks` or
+  the site setting is switched off, `GET`/`POST /guest/:token` answer `404` from then on
+  and `RoomInfo.guestLink` is `null`, while `settings.guestAccess` keeps its value.
+- `guestAccess` is changed with `PATCH /rooms/:id` only; the WebSocket `room.update`
+  refuses a change to it (removing guests is a database operation).
 - Known limit: a banned guest can come back under a new name while the link is valid. The
   owner's remedy is to reset or switch off the link.
 
@@ -239,7 +247,8 @@ The operator sets one demo medium: a link (anything `POST /media/resolve` accept
 YouTube, direct or HLS) or one of the admin's library files. While it is set and enabled,
 every signed-in account can open a **demo room**:
 
-- `POST /demo` returns the caller's demo room, creating it if needed (one per user).
+- `POST /demo` returns the caller's demo room, creating it if needed (one per user; a
+  demo room older than 24 hours is replaced).
 - A demo room is a normal room owned by the user with `RoomInfo.demo = true`: the demo
   medium is loaded and paused at 0, the queue is locked (`queue` permission is false for
   everyone, `add`/`queue.*` commands are refused), calls are off, `guestAccess` cannot be
@@ -434,8 +443,8 @@ new address needs the current password (`400 wrong_password`), `409` when taken.
 | GET | `/site` | – | `SiteInfo` |
 | GET | `/site/legal/:doc` | `doc` = `terms` \| `privacy` | `{ text }`; `404` when empty |
 | POST | `/auth/signup` | `{ username, email, password, displayName? }` | `{ user }` + cookie, `201`. Hosted only (`404` in private mode). `403 signup_closed`; `409` when the username or the address is taken (the message says which); `429`. |
-| GET | `/guest/:token` | – | `{ room: { id, name, owner: UserRef, online, capacity }, full }`; `404` for an unknown token or a room without guest access |
-| POST | `/guest/:token` | `{ displayName }` (1–40) | `{ user, roomId }` + cookie, `201`. `403 room_full`, `429`. With an existing account session: `{ user, roomId }` for that account, nothing created. |
+| GET | `/guest/:token` | – | `{ room: { id, name, owner: UserRef, online, capacity }, full }`; `404` for an unknown token or a room without guest access; `402 plan_required` when the room is suspended |
+| POST | `/guest/:token` | `{ displayName }` (1–40) | `{ user, roomId }` + cookie, `201`. `403 room_full`, `403 forbidden` when the room is locked, `402` when suspended, `429`. With an account session, or as a guest of this room already: `200` with that user, nothing created. A guest of another room is replaced. |
 | POST | `/billing/stripe/webhook` | Stripe event | `200` |
 
 ### 10.3 Account and billing (signed in, not a guest)

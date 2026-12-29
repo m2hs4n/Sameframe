@@ -7,11 +7,14 @@ pub mod auth;
 pub mod billing;
 pub mod config;
 pub mod db;
+pub mod demo;
 pub mod downloads;
 pub mod entitlements;
 pub mod error;
 pub mod events;
 pub mod exec;
+pub mod guests;
+pub mod housekeeping;
 pub mod ice;
 pub mod media;
 pub mod room;
@@ -87,6 +90,11 @@ pub async fn build(config: Config) -> anyhow::Result<(Router, AppState)> {
         login_limiter: Default::default(),
         signup_limiter: auth::ratelimit::WindowLimiter::new(5, 60 * 60 * 1000),
         redeem_limiter: auth::ratelimit::WindowLimiter::new(10, 10 * 60 * 1000),
+        guest_limiter: auth::ratelimit::WindowLimiter::new(10, 10 * 60 * 1000),
+        password_limiter: auth::ratelimit::WindowLimiter::new(
+            auth::ratelimit::MAX_ATTEMPTS,
+            auth::ratelimit::WINDOW_MS,
+        ),
         events: events::EventBus::new(config.mode.is_hosted()),
         shutdown: CancellationToken::new(),
         tasks: TaskTracker::new(),
@@ -101,11 +109,12 @@ pub async fn build(config: Config) -> anyhow::Result<(Router, AppState)> {
     media::process::resume_pending(&state).await?;
     downloads::worker::start(&state).await?;
     spawn_janitor(state.clone());
-    if state.config.mode.is_hosted() {
-        spawn_hourly(state.clone());
-    }
+    spawn_hourly(state.clone());
 
+    // Every route, including ones added later, passes the guest guard (HOSTED §3.3): it is
+    // a route layer so that it sees the matched route.
     let api = api::router(state.config.mode)
+        .route_layer(from_fn_with_state(state.clone(), auth::guard::guest_guard))
         .layer(from_fn_with_state(state.clone(), security::origin_guard));
     let router = Router::new()
         .nest("/api", api)
@@ -169,6 +178,8 @@ fn spawn_janitor(state: AppState) {
             state.login_limiter.prune(now);
             state.signup_limiter.prune(now);
             state.redeem_limiter.prune(now);
+            state.guest_limiter.prune(now);
+            state.password_limiter.prune(now);
             match db::sessions::delete_expired(&state.db, now).await {
                 Ok(0) => {}
                 Ok(n) => tracing::debug!(sessions = n, "removed expired sessions"),
@@ -181,8 +192,7 @@ fn spawn_janitor(state: AppState) {
     });
 }
 
-/// Hosted-mode housekeeping, once an hour: pending orders older than 14 days are cancelled
-/// (HOSTED §7.2). Part 2 adds leftover guests and old demo rooms here.
+/// Housekeeping once an hour (see [`housekeeping::hourly`]).
 fn spawn_hourly(state: AppState) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(HOURLY);
@@ -194,11 +204,7 @@ fn spawn_hourly(state: AppState) {
             if state.db.is_closed() {
                 break;
             }
-            match billing::cancel_stale_orders(&state.db, util::now_ms()).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(orders = n, "cancelled stale pending orders"),
-                Err(e) => tracing::warn!(error = %e, "order cleanup failed"),
-            }
+            housekeeping::hourly(&state, util::now_ms()).await;
         }
     });
 }

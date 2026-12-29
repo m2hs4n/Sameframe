@@ -153,6 +153,19 @@ pub enum ActorMsg {
         filter: SessionFilter,
         reason: KickReason,
     },
+    /// Users already deleted from the database (guests): close their sockets with `reason`
+    /// and forget them.
+    RemoveUsers {
+        user_ids: Vec<String>,
+        reason: KickReason,
+    },
+    /// The answer to [`Effect::CheckTransfer`].
+    TransferChecked {
+        conn: ConnId,
+        id: Option<Number>,
+        target: String,
+        result: Result<(), CmdError>,
+    },
     Delete,
     Shutdown,
 }
@@ -176,6 +189,8 @@ struct Pending {
     members: Vec<(String, StoredRole, PermOverrides, bool)>,
     queue: Option<Vec<Media>>,
     playback: Option<(String, i64)>,
+    /// Guests to delete, after everything else of the batch.
+    guests: Vec<String>,
     /// The actor is gone: write what is left, then stop.
     closed: bool,
 }
@@ -186,6 +201,7 @@ impl Pending {
             && self.members.is_empty()
             && self.queue.is_none()
             && self.playback.is_none()
+            && self.guests.is_empty()
     }
 
     fn add(&mut self, op: PersistOp) {
@@ -206,6 +222,10 @@ impl Pending {
             },
             // Snapshotted by the actor once per batch (`Persister::queue`).
             PersistOp::Queue => {}
+            PersistOp::DeleteGuest(user_id) => {
+                self.members.retain(|m| m.0 != user_id);
+                self.guests.push(user_id);
+            }
         }
     }
 }
@@ -462,6 +482,19 @@ impl Actor {
                     self.apply(now, fx);
                 }
             }
+            ActorMsg::RemoveUsers { user_ids, reason } => {
+                let fx = self.state.remove_users(&user_ids, reason);
+                self.apply(now, fx);
+            }
+            ActorMsg::TransferChecked {
+                conn,
+                id,
+                target,
+                result,
+            } => {
+                let fx = self.state.transfer_checked(conn, id, &target, result);
+                self.apply(now, fx);
+            }
             ActorMsg::Delete => {
                 self.deleted = true;
                 for (_, e) in self.conns.drain() {
@@ -584,7 +617,38 @@ impl Actor {
                 };
                 self.apply_one(Effect::Send(Target::Conns(vec![conn]), msg), slow);
             }
+            Effect::CheckTransfer { conn, id, target } => {
+                self.spawn_check_transfer(conn, id, target)
+            }
         }
+    }
+
+    /// Hosted mode: whether `target` may own one more room (HOSTED §5.3), off the actor.
+    fn spawn_check_transfer(&self, conn: ConnId, id: Option<Number>, target: String) {
+        let me = self.me.clone();
+        let db = self.registry.db().clone();
+        let mode = self.registry.mode();
+        self.registry.tasks().spawn(async move {
+            let result = match transfer_allowed(&db, mode, &target).await {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::error!(error = %e, "transfer check failed");
+                    Err(CmdError::new(
+                        ErrorCode::BadRequest,
+                        "Could not check their plan. Try again.",
+                    ))
+                }
+            };
+            if let Some(tx) = me.upgrade() {
+                let msg = ActorMsg::TransferChecked {
+                    conn,
+                    id,
+                    target,
+                    result,
+                };
+                let _ = tx.send(msg).await;
+            }
+        });
     }
 
     /// Resolves `queue.add` media off the actor and feeds the result back.
@@ -701,6 +765,29 @@ impl Actor {
     }
 }
 
+/// Whether `user_id` may become the owner of one more room: admins always; a user with an
+/// active plan that has room for one more (demo rooms not counted).
+async fn transfer_allowed(
+    db: &sqlx::SqlitePool,
+    mode: crate::config::Mode,
+    user_id: &str,
+) -> sqlx::Result<Result<(), CmdError>> {
+    let refuse = |m: &str| Ok(Err(CmdError::new(ErrorCode::Forbidden, m)));
+    let Some((_, ent)) = crate::entitlements::of_user_id(db, mode, user_id).await? else {
+        return refuse("That user no longer exists.");
+    };
+    let Some(max) = ent.max_rooms() else {
+        return Ok(Ok(()));
+    };
+    if !ent.has_active_plan() {
+        return refuse("They need an active plan to own a room.");
+    }
+    if crate::entitlements::rooms_owned(db, user_id).await? >= max {
+        return refuse("Their plan has no room left for another room.");
+    }
+    Ok(Ok(()))
+}
+
 /// Turns a `queue.add` request into a queue entry.
 async fn resolve_media(
     db: &sqlx::SqlitePool,
@@ -799,6 +886,9 @@ async fn write_batch(db: &sqlx::SqlitePool, room_id: &str, batch: Pending) {
     if let Some((json, now)) = &batch.playback {
         results.push(db::rooms::save_playback(db, room_id, json, *now).await);
     }
+    for user_id in &batch.guests {
+        results.push(db::users::delete_guest(db, user_id).await.map(|_| ()));
+    }
     for e in results.into_iter().filter_map(Result::err) {
         // Expected when the room or user was deleted concurrently.
         tracing::debug!(room = %room_id, error = %e, "room write skipped");
@@ -878,7 +968,8 @@ mod tests {
             email: None,
         };
         db::users::insert(&db, "u1", &user, 1).await.unwrap();
-        db::rooms::insert(&db, "r1", "Room", "u1", &RoomSettings::default(), 1)
+        let opts = db::rooms::NewRoomOpts::default();
+        db::rooms::insert(&db, "r1", "Room", "u1", &RoomSettings::default(), 1, opts)
             .await
             .unwrap();
 

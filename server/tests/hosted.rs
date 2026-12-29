@@ -496,18 +496,18 @@ async fn free_plan_and_derived_capabilities() {
                 "calls": false, "publicLinks": false })
     );
     let (s, _) = user.post("/api/rooms", json!({ "name": "R" })).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
     let (s, _) = user
         .post("/api/uploads", json!({ "name": "a.mp4", "size": 10 }))
         .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
     let (s, _) = user
         .post(
             "/api/downloads",
             json!({ "url": "https://example.com/a.mp4" }),
         )
         .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
 
     let mut free = plan_body("Free", 0, 0);
     free["storageMb"] = json!(0);
@@ -536,7 +536,7 @@ async fn free_plan_and_derived_capabilities() {
     let (s, _) = user
         .post("/api/uploads", json!({ "name": "a.mp4", "size": 10 }))
         .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
     // The `guest` field travels in WebSocket payloads.
     let (_ws, hello) = user.ws(&room).await;
     assert!(hello.to_string().contains("\"guest\":false"), "{hello}");
@@ -573,7 +573,7 @@ async fn free_plan_and_derived_capabilities() {
     assert_eq!(caps(&v["user"]), [false; 4]);
     assert_eq!(caps(&me(&user).await), [false; 4]);
     let (s, _) = user.post("/api/rooms", json!({ "name": "R2" })).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
     let a = account(&user).await;
     assert_eq!(a["subscription"]["planName"], "Full");
     assert_eq!(a["limits"]["maxRooms"], 0);

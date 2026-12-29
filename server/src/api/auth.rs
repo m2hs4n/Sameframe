@@ -126,6 +126,13 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<
     if let Some(token) = session::token_from_headers(&headers) {
         let hash = session::hash_token(token);
         if let Some(found) = db::sessions::lookup(&state.db, &hash, util::now_ms()).await? {
+            if found.user.is_guest() {
+                // A guest ends with their session (HOSTED §3.3).
+                crate::guests::remove(&state, &found.user, KickReason::SignedOut).await?;
+                let mut h = HeaderMap::new();
+                h.insert(SET_COOKIE, session::clear_cookie(&state));
+                return Ok((StatusCode::NO_CONTENT, h));
+            }
             db::sessions::delete(&state.db, &hash).await?;
             state
                 .rooms
@@ -149,7 +156,8 @@ async fn me(
     headers: HeaderMap,
 ) -> impl IntoResponse {
     let mut h = HeaderMap::new();
-    if let Some(token) = session::token_from_headers(&headers) {
+    // A guest's session does not slide, so neither does their cookie.
+    if let Some(token) = session::token_from_headers(&headers).filter(|_| !auth.user.is_guest()) {
         h.insert(SET_COOKIE, session::cookie(&state, token));
     }
     (h, Json(json!({ "user": auth.to_api() })))
@@ -162,6 +170,26 @@ pub(super) fn wrong_password() -> ApiError {
         "wrong_password",
         "Your current password is not correct.",
     )
+}
+
+/// Checks the signed-in user's current password: `429` after 10 wrong ones within 5
+/// minutes (per user), `400 wrong_password` for a wrong one. Only failures count.
+pub(super) async fn check_password(
+    state: &AppState,
+    user: &UserRow,
+    password: String,
+) -> ApiResult<()> {
+    if !state.password_limiter.allows(&user.id, util::now_ms()) {
+        return Err(ApiError::rate_limited(
+            "Too many wrong passwords. Try again in a few minutes.",
+        ));
+    }
+    if password::verify(password, Some(user.password_hash.clone())).await {
+        Ok(())
+    } else {
+        state.password_limiter.hit(&user.id, util::now_ms());
+        Err(wrong_password())
+    }
 }
 
 #[derive(Deserialize)]
@@ -190,9 +218,7 @@ async fn update_me(
             validate_email(e)?;
         }
         let password = req.password.clone().unwrap_or_default();
-        if !password::verify(password, Some(auth.user.password_hash.clone())).await {
-            return Err(wrong_password());
-        }
+        check_password(&state, &auth.user, password).await?;
         super::admin::set_email(&state, &auth.user.id, email.as_deref()).await?;
     }
     // Only the profile columns: a stale snapshot must never write back role, flags or
@@ -223,9 +249,7 @@ async fn change_password(
     validate_password(&req.new, state.config.password_min_length)?;
     let user = auth.user;
     let wrong = wrong_password;
-    if !password::verify(req.current, Some(user.password_hash.clone())).await {
-        return Err(wrong());
-    }
+    check_password(&state, &user, req.current).await?;
     let hash = password::hash(req.new).await?;
     // Only if the hash we verified against is still current (an admin may have reset it).
     if !db::users::replace_password(&state.db, &user.id, &user.password_hash, &hash).await? {

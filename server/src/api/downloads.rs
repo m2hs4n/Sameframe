@@ -43,7 +43,8 @@ fn require_download(auth: &AuthUser) -> ApiResult<()> {
     if auth.caps().download {
         Ok(())
     } else {
-        Err(ApiError::forbidden(
+        Err(auth.entitlement.refusal(
+            "Downloading from links needs a plan that includes downloads.",
             "You are not allowed to download from links.",
         ))
     }

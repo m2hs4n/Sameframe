@@ -26,6 +26,9 @@ pub struct NowPlaying {
     pub title: String,
     pub thumbnail: Option<String>,
     pub kind: MediaKind,
+    /// A library file: its thumbnail is only for those who may load it (HOSTED §5.4).
+    #[serde(skip)]
+    pub library: bool,
 }
 
 impl From<&Media> for NowPlaying {
@@ -34,6 +37,7 @@ impl From<&Media> for NowPlaying {
             title: m.title.clone(),
             thumbnail: m.thumbnail.clone(),
             kind: m.kind,
+            library: m.source == MediaSource::File,
         }
     }
 }
@@ -143,6 +147,8 @@ impl Registry {
             hosted: self.0.mode.is_hosted(),
             // Every join brings the owner's current terms (`ActorMsg::Join::calls`).
             calls: true,
+            // Set from the row in `load`.
+            demo: false,
         };
         let Some(init) = load(&self.0.db, id, self.0.calls.max, policy).await? else {
             return Ok(None);
@@ -234,6 +240,16 @@ impl Registry {
         }
     }
 
+    /// Users of room `id` were deleted (guests): close their sockets and forget them.
+    pub async fn remove_users(&self, id: &str, user_ids: Vec<String>, reason: KickReason) {
+        if user_ids.is_empty() {
+            return;
+        }
+        if let Some(h) = self.get_live(id) {
+            let _ = h.tx.send(ActorMsg::RemoveUsers { user_ids, reason }).await;
+        }
+    }
+
     /// A user's profile or role changed.
     pub async fn user_updated(&self, user: UserBrief) {
         for h in self.all_live() {
@@ -305,6 +321,10 @@ async fn load(
     };
     // Library files may have gained or lost subtitle tracks since the snapshot.
     refresh_subtitles(db, playback.media.iter_mut().chain(queue.iter_mut())).await?;
+    let policy = RoomPolicy {
+        demo: row.demo,
+        ..policy
+    };
     Ok(Some(RoomInit {
         settings: row.settings(),
         id: row.id,

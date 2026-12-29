@@ -1,6 +1,7 @@
 //! Axum extractors for authenticated requests.
 
 use axum::extract::FromRequestParts;
+use axum::http::HeaderMap;
 use axum::http::request::Parts;
 
 use super::session;
@@ -8,7 +9,7 @@ use crate::config::Mode;
 use crate::db::users::{Caps, User, UserRow};
 use crate::db::{self, Scope};
 use crate::entitlements::{self, Entitlement};
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::util;
 
@@ -45,34 +46,47 @@ impl AuthUser {
     }
 }
 
+impl AuthUser {
+    /// The signed-in user of a request with these headers: `None` without a cookie, with
+    /// an unknown or expired session, or for a disabled account. Account sessions slide
+    /// (re-stamped at most every few minutes); guest sessions never do (HOSTED §3.3).
+    pub async fn resolve(headers: &HeaderMap, state: &AppState) -> ApiResult<Option<AuthUser>> {
+        let Some(token) = session::token_from_headers(headers) else {
+            return Ok(None);
+        };
+        let hash = session::hash_token(token);
+        let now = util::now_ms();
+        let Some(found) = db::sessions::lookup(&state.db, &hash, now).await? else {
+            return Ok(None);
+        };
+        if found.user.disabled {
+            return Ok(None);
+        }
+        if now - found.last_used_at > session::TOUCH_INTERVAL_MS {
+            // A guest's session keeps its expiry; only its use is recorded.
+            let expires = (!found.user.is_guest()).then(|| now + session::lifetime_ms(state));
+            db::sessions::touch(&state.db, &hash, &found.user.id, now, expires).await?;
+        }
+        let entitlement = entitlements::of(&state.db, state.config.mode, &found.user).await?;
+        Ok(Some(AuthUser {
+            user: found.user,
+            session: hash,
+            entitlement,
+        }))
+    }
+}
+
 impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        // Normally resolved once by the guest guard (`auth::guard`), which runs first.
         if let Some(existing) = parts.extensions.get::<AuthUser>() {
             return Ok(existing.clone());
         }
-        let token =
-            session::token_from_headers(&parts.headers).ok_or_else(ApiError::unauthorized)?;
-        let hash = session::hash_token(token);
-        let now = util::now_ms();
-        let found = db::sessions::lookup(&state.db, &hash, now)
+        let auth = Self::resolve(&parts.headers, state)
             .await?
             .ok_or_else(ApiError::unauthorized)?;
-        if found.user.disabled {
-            return Err(ApiError::unauthorized());
-        }
-        // Sliding expiry, written at most every few minutes.
-        if now - found.last_used_at > session::TOUCH_INTERVAL_MS {
-            let expires = now + session::lifetime_ms(state);
-            db::sessions::touch(&state.db, &hash, &found.user.id, now, expires).await?;
-        }
-        let entitlement = entitlements::of(&state.db, state.config.mode, &found.user).await?;
-        let auth = AuthUser {
-            user: found.user,
-            session: hash,
-            entitlement,
-        };
         parts.extensions.insert(auth.clone());
         Ok(auth)
     }

@@ -639,7 +639,7 @@ async fn uploads_respect_the_storage_quota() {
     let streaming = plan(&admin, "Stream", json!({ "storageMb": 0 })).await;
     grant(&admin, &id, &streaming).await;
     let (s, _) = sam.post("/api/uploads", upload(1)).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
 }
 
 #[tokio::test]
@@ -768,14 +768,15 @@ async fn room_limit_listing_and_public_link_switch() {
             json!({ "settings": { "guestAccess": true } }),
         )
         .await;
-    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED, "{v}");
+    assert_eq!(v["error"]["code"], "plan_required");
     let (s, _) = alice
         .post(
             "/api/rooms",
             json!({ "name": "X", "settings": { "guestAccess": true } }),
         )
         .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED);
 
     // Even a room listed in the database is not listed; a visitor finds it under recent.
     let db = open_db(&app).await;

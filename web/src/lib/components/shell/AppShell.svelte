@@ -2,13 +2,14 @@
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { session } from '#lib/session.svelte.ts';
-	import { NAV_ITEMS, isActive } from './nav';
+	import { site } from '#lib/site.svelte.ts';
+	import { isActive, navItems } from './nav';
 	import UserMenu from './UserMenu.svelte';
 	import Wordmark from './Wordmark.svelte';
 
 	let { children }: { children: Snippet } = $props();
 
-	const items = $derived(NAV_ITEMS.filter((i) => !i.requires || session.can(i.requires)));
+	const items = $derived(navItems((cap) => session.can(cap), site.hosted));
 	const path = $derived(page.url.pathname);
 </script>
 

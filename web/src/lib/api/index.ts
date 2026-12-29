@@ -11,4 +11,6 @@ export * as media from './media';
 export * as library from './library';
 export * as uploads from './uploads';
 export * as downloads from './downloads';
+export * as site from './site';
+export * as account from './account';
 export { events } from './events';

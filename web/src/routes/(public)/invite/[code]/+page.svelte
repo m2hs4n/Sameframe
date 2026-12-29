@@ -7,7 +7,7 @@
 	import { Button, Card, ErrorState, Field, Input, Skeleton } from '#lib/ui';
 	import PasswordInput from '#lib/components/PasswordInput.svelte';
 	import { checkDisplayName, checkPassword, checkUsername, passwordHint } from '#lib/validate.ts';
-	import { serverMeta } from '#lib/meta.svelte.ts';
+	import { site } from '#lib/site.svelte.ts';
 
 	const code = $derived(page.params.code ?? '');
 
@@ -41,9 +41,8 @@
 	const errors = $derived({
 		username: checkUsername(username.trim()),
 		displayName: displayName.trim() ? checkDisplayName(displayName) : null,
-		password: checkPassword(password, serverMeta.passwordMinLength)
+		password: checkPassword(password, site.passwordMinLength)
 	});
-	void serverMeta.load();
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
@@ -69,7 +68,7 @@
 	}
 </script>
 
-<svelte:head><title>Accept invite · Sameframe</title></svelte:head>
+<svelte:head><title>{site.title('Accept invite')}</title></svelte:head>
 
 {#if status === 'loading'}
 	<Card class="flex w-full flex-col gap-4">
@@ -101,7 +100,7 @@
 	<Card class="w-full" padding="none">
 		<form class="flex flex-col gap-4 p-5 sm:p-6" onsubmit={submit} novalidate>
 			<div>
-				<h1 class="text-lg font-semibold">You’ve been invited to Sameframe</h1>
+				<h1 class="text-lg font-semibold">You’ve been invited to {site.name}</h1>
 				<p class="mt-1 text-base text-muted">Choose how you’ll sign in.</p>
 			</div>
 			<Field
@@ -137,7 +136,7 @@
 			</Field>
 			<Field
 				label="Password"
-				hint={passwordHint(password, serverMeta.passwordMinLength)}
+				hint={passwordHint(password, site.passwordMinLength)}
 				error={touched ? errors.password : null}
 			>
 				{#snippet children(a)}

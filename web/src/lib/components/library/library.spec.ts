@@ -59,6 +59,8 @@ const user = (over: Partial<User>): User => ({
 	disabled: false,
 	createdAt: 0,
 	lastSeenAt: null,
+	email: null,
+	guest: false,
 	...over
 });
 

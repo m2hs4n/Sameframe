@@ -90,7 +90,8 @@ describe('room permissions', () => {
 		defaultQueue: false,
 		defaultChat: true,
 		defaultCall: false,
-		autoplayNext: true
+		autoplayNext: true,
+		guestAccess: false
 	};
 	const none = { control: null, queue: null, chat: null, call: null };
 	it('privileged roles hold everything; members follow override ?? default', () => {

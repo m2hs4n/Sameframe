@@ -12,10 +12,10 @@ import { session, type Capability } from './session.svelte';
  * ```
  */
 
-export async function requireUser(url: URL): Promise<User> {
-	let user: User | null;
+/** The signed-in user or null; a server that cannot be reached becomes the 503 error page. */
+export async function currentUser(): Promise<User | null> {
 	try {
-		user = await session.ensure();
+		return await session.ensure();
 	} catch (e) {
 		const message =
 			e instanceof ApiError
@@ -23,6 +23,10 @@ export async function requireUser(url: URL): Promise<User> {
 				: 'Can’t reach the server. Check your connection and try again.';
 		error(503, { message, code: 'network' });
 	}
+}
+
+export async function requireUser(url: URL): Promise<User> {
+	const user = await currentUser();
 	if (!user) {
 		const next = url.pathname + url.search;
 		redirect(307, next === '/' ? '/login' : `/login?next=${encodeURIComponent(next)}`);
@@ -30,9 +34,25 @@ export async function requireUser(url: URL): Promise<User> {
 	return user;
 }
 
+/**
+ * Signed in with an account. A guest (HOSTED §3.3) may only be in the room of its link; every
+ * other page explains that instead of failing on 403s from the server.
+ */
+export async function requireAccount(url: URL): Promise<User> {
+	const user = await requireUser(url);
+	if (user.guest) {
+		error(403, {
+			message:
+				'You joined a room as a guest, which only opens that room. Create an account to use the rest.',
+			code: 'forbidden'
+		});
+	}
+	return user;
+}
+
 /** Signed in AND holding a capability (`'admin'` for admin-only pages); otherwise 403 page. */
 export async function requireCapability(cap: Capability, url: URL): Promise<User> {
-	const user = await requireUser(url);
+	const user = await requireAccount(url);
 	if (!session.can(cap)) {
 		error(403, {
 			message:

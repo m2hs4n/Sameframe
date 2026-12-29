@@ -164,7 +164,8 @@ async function newPage(
 						defaultQueue: true,
 						defaultChat: true,
 						defaultCall: true,
-						autoplayNext: true
+						autoplayNext: true,
+						guestAccess: false
 					}
 				},
 				members: [],

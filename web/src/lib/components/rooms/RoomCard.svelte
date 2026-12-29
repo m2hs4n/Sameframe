@@ -12,21 +12,30 @@
 		room: RoomInfo;
 		/** Show the ⋯ menu (owner or admin). */
 		canManage?: boolean;
+		/** The viewer owns the room (wording of the "plan ended" state). */
+		owned?: boolean;
 		onRename?: (room: RoomInfo) => void;
 		onSettings?: (room: RoomInfo) => void;
 		onDelete?: (room: RoomInfo) => void;
 	};
 
-	let { room, canManage = false, onRename, onSettings, onDelete }: Props = $props();
+	let { room, canManage = false, owned = false, onRename, onSettings, onDelete }: Props = $props();
 	const href = $derived(`/room/${encodeURIComponent(room.id)}`);
 </script>
 
 <article
 	class="group relative flex flex-col overflow-hidden rounded-card border border-line bg-surface transition-colors duration-150 ease-out hover:border-faint/50 has-[a.card-link:focus-visible]:outline-2 has-[a.card-link:focus-visible]:outline-offset-2 has-[a.card-link:focus-visible]:outline-accent"
 >
-	<div class="relative">
+	<div class={['relative', room.suspended && 'opacity-45 grayscale']}>
 		<RoomThumb nowPlaying={room.nowPlaying} />
 		<div class="absolute inset-x-2 top-2 flex items-start justify-end gap-1.5">
+			{#if room.demo}
+				<span
+					class="mr-auto inline-flex h-6 items-center rounded-full bg-black/65 px-2.5 text-xs font-medium text-white backdrop-blur-sm"
+				>
+					Demo
+				</span>
+			{/if}
 			{#if room.settings.locked}
 				<span
 					class="inline-flex size-7 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm"
@@ -47,7 +56,20 @@
 		{/if}
 	</div>
 
-	<div class="flex items-start gap-2 p-3 pr-2">
+	{#if room.suspended}
+		<p
+			class="relative z-10 flex items-center gap-1.5 border-b border-line bg-surface-2 px-3 py-2 text-sm text-muted"
+		>
+			{#if owned}
+				Plan ended —
+				<a href="/billing" class="font-medium text-info hover:underline">renew to reopen</a>
+			{:else}
+				Paused until its owner renews their plan
+			{/if}
+		</p>
+	{/if}
+
+	<div class={['flex items-start gap-2 p-3 pr-2', room.suspended && 'opacity-60']}>
 		<div class="flex min-w-0 flex-1 flex-col gap-1">
 			<h3 class="truncate text-md font-semibold">
 				<a {href} class="card-link outline-none after:absolute after:inset-0 after:content-['']">

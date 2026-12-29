@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { LayoutProps } from './$types';
 	import Wordmark from '#lib/components/shell/Wordmark.svelte';
+	import { site } from '#lib/site.svelte.ts';
 	let { children }: LayoutProps = $props();
 </script>
 
@@ -13,7 +14,8 @@
 		aria-hidden="true"
 	></div>
 	<div class="relative flex w-full max-w-[360px] flex-col items-center gap-8">
-		<Wordmark size="lg" />
+		<!-- Hosted: the wordmark leads back to the landing page. -->
+		<Wordmark size="lg" href={site.hosted ? '/' : null} label={site.name} />
 		{@render children()}
 	</div>
 </main>

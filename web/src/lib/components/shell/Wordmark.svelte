@@ -1,6 +1,14 @@
 <script lang="ts">
-	type Props = { size?: 'sm' | 'md' | 'lg'; href?: string | null; class?: string };
-	let { size = 'md', href = null, class: klass = '' }: Props = $props();
+	import { site } from '#lib/site.svelte.ts';
+
+	type Props = {
+		size?: 'sm' | 'md' | 'lg';
+		href?: string | null;
+		/** Accessible name of the link (default: "{site name} — rooms"). */
+		label?: string;
+		class?: string;
+	};
+	let { size = 'md', href = null, label, class: klass = '' }: Props = $props();
 	const text = { sm: 'text-md', md: 'text-lg', lg: 'text-xl' };
 	const mark = { sm: 18, md: 22, lg: 28 };
 </script>
@@ -29,17 +37,19 @@
 			stroke-linejoin="round"
 		/>
 	</svg>
-	<span class={['font-semibold tracking-tight text-text', text[size]]}>Sameframe</span>
+	<span class={['min-w-0 truncate font-semibold tracking-tight text-text', text[size]]}>
+		{site.name}
+	</span>
 {/snippet}
 
 {#if href}
 	<a
 		{href}
-		class={['inline-flex items-center gap-2 rounded-control', klass]}
-		aria-label="Sameframe — rooms"
+		class={['inline-flex min-w-0 items-center gap-2 rounded-control', klass]}
+		aria-label={label ?? `${site.name} — rooms`}
 	>
 		{@render inner()}
 	</a>
 {:else}
-	<span class={['inline-flex items-center gap-2', klass]}>{@render inner()}</span>
+	<span class={['inline-flex min-w-0 items-center gap-2', klass]}>{@render inner()}</span>
 {/if}

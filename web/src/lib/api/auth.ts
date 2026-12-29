@@ -6,6 +6,7 @@ import type {
 	Meta,
 	LoginBody,
 	RegisterBody,
+	SignupBody,
 	UpdateMeBody,
 	User,
 	UserResponse
@@ -47,4 +48,12 @@ export async function checkInvite(code: string): Promise<boolean> {
 /** POST /auth/register (public; needs a valid invite) → user + session cookie. */
 export async function register(body: RegisterBody): Promise<User> {
 	return (await api.post<UserResponse>('/auth/register', body, { auth: false })).user;
+}
+
+/**
+ * POST /auth/signup (hosted only) → user + session cookie, 201.
+ * `403 signup_closed`; `409` when the username or the address is taken; `429`.
+ */
+export async function signup(body: SignupBody): Promise<User> {
+	return (await api.post<UserResponse>('/auth/signup', body, { auth: false })).user;
 }

@@ -3,6 +3,7 @@
 	import { errorMessage, rooms, type RoomInfo } from '#lib/api';
 	import { Button, Field, Input, Modal, Switch } from '#lib/ui';
 	import { checkRoomName } from '#lib/validate.ts';
+	import { isPlanRequired, showPlanRequired } from '#lib/plan-required.ts';
 
 	type Props = {
 		open?: boolean;
@@ -49,7 +50,10 @@
 			if (oncreated) oncreated(room);
 			else await goto(`/room/${encodeURIComponent(room.id)}`);
 		} catch (err) {
-			error = errorMessage(err);
+			if (isPlanRequired(err)) {
+				open = false;
+				showPlanRequired(err);
+			} else error = errorMessage(err);
 		} finally {
 			busy = false;
 		}

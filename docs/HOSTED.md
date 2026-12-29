@@ -37,6 +37,10 @@ an active plan. A **guest** has no account and came in through a public room lin
 | `SAMEFRAME_STRIPE_SECRET_KEY` | *(unset)* | Enables Stripe Checkout (§7.4) together with the next one. |
 | `SAMEFRAME_STRIPE_WEBHOOK_SECRET` | *(unset)* | Signing secret of the webhook endpoint. |
 
+Amounts: `priceMinor` counts in the fraction digits that `Intl.NumberFormat` reports for
+the currency (2 for USD and EUR, 0 for JPY, and 0 for IRR although ISO 4217 lists 2); the
+plan editor converts with the same rule.
+
 In hosted mode `SAMEFRAME_PUBLIC_URL` should be set (links in the UI, payment return URLs);
 the server logs a warning at start when it is not. Everything else the operator sets in the
 admin UI (§8) and is stored in the database.
@@ -438,7 +442,8 @@ Conventions as in `PROTOCOL.md`. New error codes: `plan_required` 402, `quota_ex
 
 ```ts
 type User       += { email: string | null;      // own user and admin responses, else null
-                     guest: boolean };
+                     guest: boolean;
+                     guestRoomId: string | null }; // own user only: the room a guest belongs to
 type UserRef    += { guest: boolean };
 type RoomSettings += { guestAccess: boolean };
 type RoomInfo   += { capacity: number | null;   // seats; null = unlimited
@@ -460,7 +465,7 @@ new address needs the current password (`400 wrong_password`), `409` when taken.
 |---|---|---|---|
 | GET | `/site` | – | `SiteInfo` |
 | GET | `/site/legal/:doc` | `doc` = `terms` \| `privacy` | `{ text }`; `404` when empty |
-| POST | `/auth/signup` | `{ username, email, password, displayName? }` | `{ user }` + cookie, `201`. Hosted only (`404` in private mode). `403 signup_closed`; `409` when the username or the address is taken (the message says which); `429`. |
+| POST | `/auth/signup` | `{ username, email, password, displayName? }` | `{ user }` + cookie, `201`. Hosted only (`404` in private mode). `403 signup_closed`; `409` when the username or the address is taken — the error object carries `field: "username" \| "email"` next to `code` and `message`; `429`. |
 | GET | `/guest/:token` | – | `{ room: { id, name, owner: UserRef, online, capacity }, full }`; `404` for an unknown token or a room without guest access; `402 plan_required` when the room is suspended |
 | POST | `/guest/:token` | `{ displayName }` (1–40) | `{ user, roomId }` + cookie, `201`. `403 room_full`, `403 forbidden` when the room is locked, `402` when suspended, `429`. With an account session, or as a guest of this room already: `200` with that user, nothing created. A guest of another room is replaced. |
 | POST | `/billing/stripe/webhook` | Stripe event | `200` |
@@ -472,6 +477,7 @@ new address needs the current password (`400 wrong_password`), `409` when taken.
 | GET | `/account` | – | `Account` |
 | POST | `/account/delete` | `{ password }` | `204`, cookie cleared. Wrong password → `400 wrong_password`. The last admin cannot delete themselves. |
 | GET | `/billing/orders` | – | `{ orders: Order[] }` own, newest first, max 50 |
+| GET | `/billing/orders/:id` | – | `{ order }` — own order (the page polls this after a card payment) |
 | POST | `/billing/orders` | `{ planId, provider?: "manual" \| "stripe" }` | `{ order, checkoutUrl?: string }` `201`. Default provider: stripe when active, else manual. `404` plan unknown or not visible; `409` free plan already taken and still active; `400` provider not available. |
 | PATCH | `/billing/orders/:id` | `{ reference }` | `{ order }` — own pending manual order |
 | POST | `/billing/orders/:id/cancel` | – | `{ order }` — own pending order |
@@ -486,6 +492,8 @@ type Account = {
   limits: Limits | null;               // what applies now; null = unlimited (private mode, admins)
                                        // no active plan in hosted mode: all zero / false
   usage: { storageBytes: number; rooms: number };
+  paymentInstructions: string;         // the operator's text for manual payments; "" when
+                                       // manual payments are off or in private mode
 };
 ```
 

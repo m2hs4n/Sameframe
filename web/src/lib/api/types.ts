@@ -25,10 +25,17 @@ export type User = {
 	disabled: boolean;
 	createdAt: number;
 	lastSeenAt: number | null;
+	/** Own user and admin responses; null otherwise (HOSTED §10.1). */
+	email: string | null;
+	/** Came in through a public room link (HOSTED §3.3). */
+	guest: boolean;
 };
 
-/** `name` is the user's displayName. */
-export type UserRef = { id: string; name: string; avatarColor: string };
+/**
+ * `name` is the user's displayName. `guest` (HOSTED §10.1) is absent from servers older than
+ * the hosted edition: read it as false.
+ */
+export type UserRef = { id: string; name: string; avatarColor: string; guest?: boolean };
 
 export type RoomSettings = {
 	/** shown on everyone's dashboard */
@@ -41,6 +48,8 @@ export type RoomSettings = {
 	/** microphone / camera */
 	defaultCall: boolean;
 	autoplayNext: boolean;
+	/** a public link lets people without an account in (HOSTED §3.3) */
+	guestAccess: boolean;
 };
 
 export type MediaKind = 'video' | 'audio';
@@ -58,6 +67,16 @@ export type RoomInfo = {
 	/** connected users right now */
 	online: number;
 	nowPlaying: NowPlaying | null;
+	/** seats (HOSTED §5.2); null = unlimited */
+	capacity: number | null;
+	/** a demo room (HOSTED §6) */
+	demo: boolean;
+	/** the owner's plan ended: nobody can enter (HOSTED §4.3) */
+	suspended: boolean;
+	/** calls are available in this room */
+	calls: boolean;
+	/** "/g/{token}" — owner and admins only, while guest access is on */
+	guestLink: string | null;
 };
 
 export type MediaSource = 'youtube' | 'file' | 'direct' | 'hls';
@@ -261,7 +280,13 @@ export type ErrorCode =
 	| 'rate_limited'
 	| 'no_cues'
 	| 'unavailable'
-	| 'internal';
+	| 'internal'
+	// HOSTED §10
+	| 'plan_required'
+	| 'quota_exceeded'
+	| 'limit_reached'
+	| 'room_full'
+	| 'signup_closed';
 
 export type ErrorBody = { error: { code: ErrorCode; message: string } };
 
@@ -271,12 +296,19 @@ export type ErrorBody = { error: { code: ErrorCode; message: string } };
 
 // 2.1 Health
 export type Health = { status: 'ok'; version: string };
-export type Meta = { version: string; passwordMinLength: number };
+export type Meta = { version: string; passwordMinLength: number; mode?: SiteMode };
 
 // 2.2 Auth
+/** `username` may also be an e-mail address (HOSTED §10.1). */
 export type LoginBody = { username: string; password: string };
 export type UserResponse = { user: User };
-export type UpdateMeBody = { displayName?: string; avatarColor?: string };
+/** A new `email` needs the current `password` (HOSTED §10.1). */
+export type UpdateMeBody = {
+	displayName?: string;
+	avatarColor?: string;
+	email?: string;
+	password?: string;
+};
 export type ChangePasswordBody = { current: string; new: string };
 export type InviteCheck = { valid: boolean };
 export type RegisterBody = {
@@ -344,7 +376,12 @@ export type RoomsList = { mine: RoomInfo[]; listed: RoomInfo[]; recent: RoomInfo
 export type CreateRoomBody = { name: string; settings?: Partial<RoomSettings> };
 export type UpdateRoomBody = { name?: string; settings?: Partial<RoomSettings> };
 export type RoomResponse = { room: RoomInfo };
-export type RoomLookup = { room: RoomInfo; banned: boolean };
+export type RoomLookup = {
+	room: RoomInfo;
+	banned: boolean;
+	/** every seat is taken (HOSTED §5.2) */
+	full?: boolean;
+};
 
 // 2.5 Media resolve
 export type ResolvedMedia = Pick<
@@ -418,7 +455,13 @@ export type RoomMeta = { id: string; name: string; ownerId: string; settings: Ro
 export type PlaybackCause = 'play' | 'pause' | 'seek' | 'rate' | 'media' | 'ended' | 'stop';
 
 export type KickReason =
-	'kick' | 'ban' | 'room_deleted' | 'account_disabled' | 'signed_out' | 'too_many_connections';
+	| 'kick'
+	| 'ban'
+	| 'room_deleted'
+	| 'account_disabled'
+	| 'signed_out'
+	| 'too_many_connections'
+	| 'guest_access_off';
 
 export type WsErrorCode =
 	'forbidden' | 'bad_request' | 'rate_limited' | 'not_found' | 'unsupported';
@@ -555,3 +598,153 @@ export const WS_CLOSE = {
 	GOING_AWAY: 1001,
 	PROTOCOL_VIOLATION: 1008
 } as const;
+
+/* ------------------------------------------------------------------------------------------ */
+/* Hosted edition (docs/HOSTED.md)                                                            */
+/* ------------------------------------------------------------------------------------------ */
+
+export type SiteMode = 'private' | 'hosted';
+
+/** §4.1 */
+export type Plan = {
+	id: string;
+	/** 1–40 */
+	name: string;
+	/** 0–200, one line under the name */
+	description: string;
+	/** 0–8 extra lines for the pricing card */
+	perks: string[];
+	/** integer ≥ 0 in the currency's smallest unit; 0 = free plan */
+	priceMinor: number;
+	/** ISO 4217, upper case */
+	currency: string;
+	/** 0 = never expires */
+	periodDays: number;
+	/** 0 = no storage (streaming only); 1 MB = 2^20 bytes */
+	storageMb: number;
+	/** people in one room at once, the owner included */
+	maxViewers: number;
+	/** rooms owned */
+	maxRooms: number;
+	downloads: boolean;
+	calls: boolean;
+	publicLinks: boolean;
+	/** on the pricing page and buyable */
+	visible: boolean;
+	/** "Most popular"; at most one plan */
+	highlight: boolean;
+	sort: number;
+	createdAt: number;
+	/** admin responses only: active subscriptions */
+	subscribers?: number;
+};
+
+/** §4.2 */
+export type Limits = {
+	storageBytes: number;
+	maxViewers: number;
+	maxRooms: number;
+	downloads: boolean;
+	calls: boolean;
+	publicLinks: boolean;
+};
+
+/** §4.2 — one per user at most; a copy of the plan's limits taken when it was paid. */
+export type Subscription = {
+	/** null if the plan was deleted since */
+	planId: string | null;
+	planName: string;
+	limits: Limits;
+	startedAt: number;
+	/** null = never */
+	expiresAt: number | null;
+	/** expiresAt === null || expiresAt > now (at the time of the response) */
+	active: boolean;
+};
+
+/** §10.3 */
+export type Account = {
+	email: string | null;
+	/** the last one, also when expired; null = never had one */
+	subscription: Subscription | null;
+	/** what applies now; null = unlimited (private mode, admins) */
+	limits: Limits | null;
+	usage: { storageBytes: number; rooms: number };
+};
+
+export type OrderProvider = 'free' | 'manual' | 'voucher' | 'stripe' | 'admin';
+export type OrderStatus = 'pending' | 'paid' | 'cancelled';
+
+/** §7 */
+export type Order = {
+	id: string;
+	planId: string | null;
+	planName: string;
+	amountMinor: number;
+	currency: string;
+	periodDays: number;
+	provider: OrderProvider;
+	status: OrderStatus;
+	/** manual: what the buyer typed; voucher: the code; stripe: the Checkout Session id */
+	reference: string | null;
+	/** admin only */
+	note: string | null;
+	createdAt: number;
+	paidAt: number | null;
+	/** admin responses only */
+	user?: UserRef & { username: string; email: string | null };
+};
+
+/** §8 — `GET /site`, public. */
+export type SiteInfo = {
+	mode: SiteMode;
+	version: string;
+	passwordMinLength: number;
+	siteName: string;
+	tagline: string;
+	/** "" = built-in copy */
+	heroTitle: string;
+	/** "" = built-in copy */
+	heroText: string;
+	showGithub: boolean;
+	githubUrl: string;
+	contact: string;
+	/** false in private mode */
+	signupOpen: boolean;
+	/** a demo is set and enabled */
+	demo: boolean;
+	hasTerms: boolean;
+	hasPrivacy: boolean;
+	payments: { manual: boolean; stripe: boolean };
+	/** visible plans by sort, then price; [] in private mode */
+	plans: Plan[];
+	/**
+	 * Not in HOSTED §8 (yet): the operator's manual payment instructions, which the billing
+	 * page must show with a pending order. Read when the server sends it.
+	 */
+	paymentInstructions?: string;
+};
+
+export type LegalDoc = 'terms' | 'privacy';
+export type LegalText = { text: string };
+
+export type SignupBody = {
+	username: string;
+	email: string;
+	password: string;
+	displayName?: string;
+};
+
+/** `GET /guest/:token` */
+export type GuestLookup = {
+	room: { id: string; name: string; owner: UserRef; online: number; capacity: number | null };
+	full: boolean;
+};
+export type GuestJoin = { user: User; roomId: string };
+
+export type OrdersList = { orders: Order[] };
+export type CreateOrderBody = { planId: string; provider?: 'manual' | 'stripe' };
+export type CreatedOrder = { order: Order; checkoutUrl?: string };
+export type OrderResponse = { order: Order };
+export type RedeemResult = { order: Order; account: Account };
+export type DemoResult = { roomId: string };

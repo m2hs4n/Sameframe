@@ -1,10 +1,12 @@
 <script lang="ts">
+	import { site } from '#lib/site.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import CloudDownload from '@lucide/svelte/icons/cloud-download';
 	import { downloads as api, errorMessage, events, type DownloadJob } from '#lib/api';
-	import { Card, EmptyState, ErrorState, Skeleton, toast } from '#lib/ui';
+	import { Card, EmptyState, ErrorState, Skeleton } from '#lib/ui';
 	import { session } from '#lib/session.svelte.ts';
+	import { notifyError } from '#lib/plan-required.ts';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import AddDownloadForm from '#lib/components/downloads/AddDownloadForm.svelte';
 	import DownloadRow from '#lib/components/downloads/DownloadRow.svelte';
@@ -79,14 +81,14 @@
 				if (jobs) jobs = upsertJob(jobs, next);
 			}
 		} catch (e) {
-			toast.error(errorMessage(e));
+			notifyError(e);
 		} finally {
 			busy[job.id] = null;
 		}
 	}
 </script>
 
-<svelte:head><title>Downloads · Sameframe</title></svelte:head>
+<svelte:head><title>{site.title('Downloads')}</title></svelte:head>
 
 <div class="flex flex-col gap-6">
 	<PageHeader

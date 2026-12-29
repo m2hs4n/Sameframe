@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { site } from '#lib/site.svelte.ts';
 	/**
 	 * The room (DESIGN §6): one RoomStore + one Player for the whole visit. Layout changes
 	 * (desktop / tablet / phone / landscape phone, theatre) are CSS-only so the player is never
@@ -149,7 +150,7 @@
 	/* ---- document / viewport --------------------------------------------------------- */
 
 	$effect(() => {
-		document.title = store.room ? `${store.room.name} · Sameframe` : 'Room · Sameframe';
+		document.title = site.title(store.room ? store.room.name : 'Room');
 	});
 
 	// Toasts ride above the phone composer.

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { site } from '#lib/site.svelte.ts';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import CloudOff from '@lucide/svelte/icons/cloud-off';
 	import Lock from '@lucide/svelte/icons/lock';
@@ -16,7 +17,7 @@
 			: status === 403
 				? 'You don’t have access to this page.'
 				: status === 503
-					? 'Can’t reach Sameframe.'
+					? `Can’t reach ${site.name}.`
 					: 'Something went wrong.'
 	);
 	const text = $derived(
@@ -26,7 +27,7 @@
 	);
 </script>
 
-<svelte:head><title>{title} · Sameframe</title></svelte:head>
+<svelte:head><title>{site.title(title)}</title></svelte:head>
 
 <div class="flex flex-col items-center gap-6 text-center">
 	<div class="flex size-14 items-center justify-center rounded-full bg-surface-2 text-muted">

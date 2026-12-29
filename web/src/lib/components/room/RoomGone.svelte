@@ -20,6 +20,11 @@
 			icon: DoorOpen
 		},
 		ban: { title: 'You are banned from this room.', icon: Ban },
+		guest_access_off: {
+			title: 'The link you came in with no longer works.',
+			description: 'The owner switched it off or made a new one. Ask them for the current link.',
+			icon: DoorOpen
+		},
 		room_deleted: {
 			title: 'This room no longer exists.',
 			description: 'The owner deleted it.',

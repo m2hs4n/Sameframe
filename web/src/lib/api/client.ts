@@ -35,6 +35,7 @@ export function errorMessage(e: unknown, fallback = 'Something went wrong. Pleas
 const STATUS_CODES: Record<number, ErrorCode> = {
 	400: 'bad_request',
 	401: 'unauthorized',
+	402: 'plan_required',
 	403: 'forbidden',
 	404: 'not_found',
 	409: 'conflict',
@@ -49,6 +50,11 @@ const FALLBACK_MESSAGES: Partial<Record<ApiError['code'], string>> = {
 	not_found: 'That no longer exists.',
 	rate_limited: 'Too many attempts. Wait a moment and try again.',
 	too_large: 'That is too large.',
+	plan_required: 'This needs a plan.',
+	quota_exceeded: 'There is not enough room left in your storage.',
+	limit_reached: 'Your plan’s limit is reached.',
+	room_full: 'This room is full.',
+	signup_closed: 'Sign-up is closed.',
 	internal: 'The server ran into a problem. Please try again.',
 	network: 'Can’t reach the server. Check your connection and try again.'
 };

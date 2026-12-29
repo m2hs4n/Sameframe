@@ -33,3 +33,8 @@ export function roomSocketUrl(id: string, loc: Pick<Location, 'protocol' | 'host
 	const proto = loc.protocol === 'https:' ? 'wss:' : 'ws:';
 	return `${proto}//${loc.host}/api/rooms/${seg(id)}/ws`;
 }
+
+/** POST /rooms/:id/guest-link/reset (owner/admin) → a new public link; the room's guests leave. */
+export async function resetGuestLink(id: string): Promise<RoomInfo> {
+	return (await api.post<RoomResponse>(`/rooms/${seg(id)}/guest-link/reset`)).room;
+}

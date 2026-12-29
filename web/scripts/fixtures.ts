@@ -21,7 +21,9 @@ export const admin: User = {
 	canManageLibrary: true,
 	disabled: false,
 	createdAt: NOW - 90 * DAY,
-	lastSeenAt: NOW - 2 * MIN
+	lastSeenAt: NOW - 2 * MIN,
+	email: 'mohsen@example.com',
+	guest: false
 };
 
 export const viewer: User = {
@@ -36,7 +38,9 @@ export const viewer: User = {
 	canManageLibrary: false,
 	disabled: false,
 	createdAt: NOW - 20 * DAY,
-	lastSeenAt: NOW - 3 * HOUR
+	lastSeenAt: NOW - 3 * HOUR,
+	email: 'ava@example.com',
+	guest: false
 };
 
 export const users: User[] = [
@@ -83,7 +87,17 @@ const settings = {
 	defaultQueue: true,
 	defaultChat: true,
 	defaultCall: true,
-	autoplayNext: true
+	autoplayNext: true,
+	guestAccess: false
+};
+
+/** The hosted-edition fields of a room (HOSTED §10.1), private-mode values. */
+const hostedRoom = {
+	capacity: null,
+	demo: false,
+	suspended: false,
+	calls: true,
+	guestLink: null
 };
 
 export function roomsFor(me: User): { mine: RoomInfo[]; listed: RoomInfo[]; recent: RoomInfo[] } {
@@ -96,6 +110,7 @@ export function roomsFor(me: User): { mine: RoomInfo[]; listed: RoomInfo[]; rece
 			settings: { ...settings, listed: true },
 			createdAt: NOW - 10 * DAY,
 			lastActiveAt: NOW - 1 * MIN,
+			...hostedRoom,
 			online: 3,
 			nowPlaying: {
 				title: 'Big Buck Bunny — 4K 60fps official release',
@@ -111,6 +126,7 @@ export function roomsFor(me: User): { mine: RoomInfo[]; listed: RoomInfo[]; rece
 			settings: { ...settings, locked: true },
 			createdAt: NOW - 30 * DAY,
 			lastActiveAt: NOW - 5 * HOUR,
+			...hostedRoom,
 			online: 0,
 			nowPlaying: { title: 'Rainy café — 2 hour mix', thumbnail: null, kind: 'audio' }
 		}
@@ -124,6 +140,7 @@ export function roomsFor(me: User): { mine: RoomInfo[]; listed: RoomInfo[]; rece
 			settings,
 			createdAt: NOW - 50 * DAY,
 			lastActiveAt: NOW - 2 * DAY,
+			...hostedRoom,
 			online: 0,
 			nowPlaying: null
 		}
@@ -137,6 +154,7 @@ export function roomsFor(me: User): { mine: RoomInfo[]; listed: RoomInfo[]; rece
 			settings: { ...settings, listed: true },
 			createdAt: NOW - 3 * DAY,
 			lastActiveAt: NOW - 10 * MIN,
+			...hostedRoom,
 			online: 12,
 			nowPlaying: { title: 'Monaco GP highlights', thumbnail: '/thumbs/f1.svg', kind: 'video' }
 		}

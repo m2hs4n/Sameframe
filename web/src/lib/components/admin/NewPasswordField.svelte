@@ -3,7 +3,7 @@
 	import Wand from '@lucide/svelte/icons/wand-sparkles';
 	import { copyText } from '#lib/clipboard.ts';
 	import { Button, Field, toast } from '#lib/ui';
-	import { serverMeta } from '#lib/meta.svelte.ts';
+	import { site } from '#lib/site.svelte.ts';
 	import { generatePassword, passwordHint } from '#lib/validate.ts';
 	import PasswordInput from '../PasswordInput.svelte';
 
@@ -11,8 +11,7 @@
 	let { value = $bindable(''), label = 'Password', error = null }: Props = $props();
 	let visible = $state(false);
 
-	void serverMeta.load();
-	const hint = $derived(passwordHint(value, serverMeta.passwordMinLength));
+	const hint = $derived(passwordHint(value, site.passwordMinLength));
 
 	function generate() {
 		value = generatePassword(16);

@@ -8,10 +8,12 @@
 	import { theme, type ThemePref } from '#lib/theme.svelte.ts';
 	import { Avatar, Badge, Button, Card, Field, Input, Segmented, toast } from '#lib/ui';
 	import { checkDisplayName, checkPassword, passwordHint } from '#lib/validate.ts';
-	import { serverMeta } from '#lib/meta.svelte.ts';
+	import { site } from '#lib/site.svelte.ts';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import PasswordInput from '#lib/components/PasswordInput.svelte';
 	import ColorSwatches from '#lib/components/settings/ColorSwatches.svelte';
+	import EmailCard from '#lib/components/settings/EmailCard.svelte';
+	import DeleteAccountCard from '#lib/components/settings/DeleteAccountCard.svelte';
 
 	const user = $derived(session.user!);
 
@@ -50,11 +52,9 @@
 	let currentError = $state<string | null>(null);
 	const pwErrors = $derived({
 		current: current ? null : 'Enter your current password.',
-		next: checkPassword(next, serverMeta.passwordMinLength),
+		next: checkPassword(next, site.passwordMinLength),
 		confirm: confirm === next ? null : 'The passwords don’t match.'
 	});
-
-	void serverMeta.load();
 
 	async function changePassword(e: SubmitEvent) {
 		e.preventDefault();
@@ -95,7 +95,7 @@
 	];
 </script>
 
-<svelte:head><title>Profile · Sameframe</title></svelte:head>
+<svelte:head><title>{site.title('Profile')}</title></svelte:head>
 
 <div class="mx-auto flex max-w-2xl flex-col gap-6">
 	<PageHeader title="Profile" />
@@ -146,6 +146,8 @@
 		</form>
 	</Card>
 
+	<EmailCard />
+
 	<Card>
 		<h2 class="text-md font-semibold">Appearance</h2>
 		<div class="mt-3 flex flex-wrap items-center justify-between gap-3">
@@ -185,7 +187,7 @@
 			</Field>
 			<Field
 				label="New password"
-				hint={passwordHint(next, serverMeta.passwordMinLength)}
+				hint={passwordHint(next, site.passwordMinLength)}
 				error={pwTouched ? pwErrors.next : null}
 			>
 				{#snippet children(a)}
@@ -234,4 +236,7 @@
 			</Button>
 		</div>
 	</Card>
+	{#if site.hosted}
+		<DeleteAccountCard />
+	{/if}
 </div>

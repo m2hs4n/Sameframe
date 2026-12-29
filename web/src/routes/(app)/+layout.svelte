@@ -1,11 +1,12 @@
 <script lang="ts">
 	import type { LayoutProps } from './$types';
-	import AppShell from '#lib/components/shell/AppShell.svelte';
-	import UploadTray from '#lib/components/library/UploadTray.svelte';
-	let { children }: LayoutProps = $props();
+	let { data, children }: LayoutProps = $props();
 </script>
 
-<AppShell>
+{#if data.Frame}
+	<data.Frame>
+		{@render children()}
+	</data.Frame>
+{:else}
 	{@render children()}
-</AppShell>
-<UploadTray />
+{/if}

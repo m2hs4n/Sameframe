@@ -102,7 +102,9 @@ export function safeNext(
 	}
 	if (url.origin !== new URL(origin).origin) return fallback;
 	const path = url.pathname + url.search + url.hash;
-	if (path.startsWith('/login') || path.startsWith('/invite/')) return fallback;
+	if (path.startsWith('/login') || path.startsWith('/signup') || path.startsWith('/invite/')) {
+		return fallback;
+	}
 	return path;
 }
 

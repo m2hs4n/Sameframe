@@ -3,6 +3,8 @@ import { ApiError, setUnauthorizedHandler } from './api/client';
 import * as auth from './api/auth';
 import { events } from './api/events';
 import type { CapabilityFlag, User } from './api/types';
+import { site } from './site.svelte';
+import { account } from './account.svelte';
 
 /**
  * The signed-in user.
@@ -31,8 +33,15 @@ export function userCan(user: User | null | undefined, cap: Capability): boolean
 }
 
 /** Paths that must never redirect to /login on a 401. */
-function isPublicPath(path: string) {
-	return path === '/login' || path.startsWith('/invite/');
+export function isPublicPath(path: string) {
+	return (
+		path === '/login' ||
+		path === '/signup' ||
+		path === '/terms' ||
+		path === '/privacy' ||
+		path.startsWith('/invite/') ||
+		path.startsWith('/g/')
+	);
 }
 
 export function loginUrl(next?: string): string {
@@ -90,7 +99,10 @@ class Session {
 	set(user: User | null) {
 		this.user = user;
 		this.status = user ? 'signed-in' : 'signed-out';
-		if (!user) events.close();
+		if (!user) {
+			events.close();
+			account.clear();
+		}
 	}
 
 	async signOut() {
@@ -100,7 +112,8 @@ class Session {
 			/* signed out locally regardless */
 		}
 		this.set(null);
-		await goto('/login', { replace: true });
+		// Hosted: back to the landing page; private: to sign in, as before.
+		await goto(site.hosted ? '/' : '/login', { replace: true });
 	}
 
 	/** Called by the API client on any 401: forget the user and go to sign in. */

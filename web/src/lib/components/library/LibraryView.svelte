@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { site } from '#lib/site.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
@@ -649,7 +650,7 @@
 </script>
 
 <svelte:head>
-	<title>{current ? `${current.name} · Library` : 'Library'} · Sameframe</title>
+	<title>{current ? site.title(current.name, 'Library') : site.title('Library')}</title>
 </svelte:head>
 
 <input

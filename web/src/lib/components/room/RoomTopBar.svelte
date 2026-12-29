@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { site } from '#lib/site.svelte.ts';
 	/**
 	 * Room top bar (DESIGN §6.1 / §6.3). Desktop & tablet: back · name · Invite · sync pill ·
 	 * theatre · account (the avatar stack only in theatre mode — otherwise the people strip
@@ -85,7 +86,7 @@
 		href="/"
 		class="hidden shrink-0 text-md font-semibold tracking-tight text-muted hover:text-text lg:block"
 	>
-		Sameframe
+		{site.name}
 	</a>
 	<span class="hidden h-5 w-px bg-line lg:block" aria-hidden="true"></span>
 

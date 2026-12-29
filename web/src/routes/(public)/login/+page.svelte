@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { site } from '#lib/site.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { auth, errorMessage, isApiError } from '#lib/api';
 	import { session } from '#lib/session.svelte.ts';
@@ -7,6 +8,7 @@
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+	const signupHref = $derived(data.next === '/demo' ? '/signup?demo=1' : '/signup');
 
 	let username = $state('');
 	let password = $state('');
@@ -23,7 +25,9 @@
 		if (busy) return;
 		error = null;
 		if (!username.trim() || !password) {
-			error = 'Enter your username and password.';
+			error = site.hosted
+				? 'Enter your username or e-mail and your password.'
+				: 'Enter your username and password.';
 			return;
 		}
 		busy = true;
@@ -34,7 +38,9 @@
 		} catch (err) {
 			error =
 				isApiError(err) && err.status === 401
-					? 'That username and password don’t match.'
+					? site.hosted
+						? 'That account and password don’t match.'
+						: 'That username and password don’t match.'
 					: errorMessage(err);
 			password = '';
 		} finally {
@@ -43,12 +49,12 @@
 	}
 </script>
 
-<svelte:head><title>Sign in · Sameframe</title></svelte:head>
+<svelte:head><title>{site.title('Sign in')}</title></svelte:head>
 
 <Card class="w-full" padding="none">
 	<form class="flex flex-col gap-4 p-5 sm:p-6" onsubmit={submit} novalidate>
 		<h1 class="text-lg font-semibold">Sign in</h1>
-		<Field label="Username">
+		<Field label={site.hosted ? 'Username or e-mail' : 'Username'}>
 			{#snippet children(a)}
 				<Input
 					{...a}
@@ -72,4 +78,10 @@
 		<Button type="submit" variant="primary" block loading={busy}>Sign in</Button>
 	</form>
 </Card>
-<p class="text-center text-sm text-muted">Accounts are created by an administrator.</p>
+{#if site.hosted && site.info.signupOpen}
+	<p class="text-center text-sm text-muted">
+		New here? <a href={signupHref} class="font-medium text-info hover:underline">Create account</a>
+	</p>
+{:else}
+	<p class="text-center text-sm text-muted">Accounts are created by an administrator.</p>
+{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { site } from '#lib/site.svelte.ts';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import Activity from '@lucide/svelte/icons/activity';
@@ -28,7 +29,7 @@
 	}
 </script>
 
-<svelte:head><title>Admin · Sameframe</title></svelte:head>
+<svelte:head><title>{site.title('Admin')}</title></svelte:head>
 
 <PageHeader title="Admin" description="Accounts, invite links and server health." />
 

@@ -6,7 +6,7 @@ tight sync with friends — on phones and desktops.
 
 Sameframe is for people who want a watch-party tool they run themselves, with the room
 owner firmly in control and nothing to configure. It is one small container with one data volume: no
-external database, no sign-up page, no third party in the middle. Every viewer streams
+external database, no third party in the middle. Every viewer streams
 the media directly at their own best quality; the server only keeps everyone's playback
 position in step.
 
@@ -61,6 +61,21 @@ Screenshots show scenes from Big Buck Bunny / Sintel / Tears of Steel / Elephant
   precompressed, cache-forever assets; the player code loads only inside rooms.
 - **Responsive UI** designed for 360 px phones first, dark and light themes, keyboard
   shortcuts, Media Session (lock-screen controls).
+
+## Two ways to run it
+
+| | **Private** (default) | **Hosted** (`SAMEFRAME_MODE=hosted`) |
+|---|---|---|
+| For | you and your friends | selling access to the public |
+| Accounts | created by the admin or by invite | anyone can sign up |
+| What an account may do | flags the admin sets per user | the plan it bought |
+| Library | one, shared by everyone | private, one per user, with a storage limit per plan |
+| Extras | – | landing page, plans you define, orders, voucher codes, optional Stripe, a demo room |
+
+Same code, same image; the mode is one environment variable. Selling with it is described
+in the [hosted example](examples/hosted/README.md). Both modes have **public room links**:
+the owner switches one on and friends join without an account (in private mode the admin
+allows it first under Admin → Site).
 
 ## Quick start
 
@@ -231,7 +246,8 @@ or downloaded by the server. Files placed in the data directory by hand are igno
 | [Architecture](docs/ARCHITECTURE.md) | how it works: sync design, permissions, media pipeline, data model |
 | [Protocol](docs/PROTOCOL.md) | the REST, SSE and WebSocket contract between server and web app |
 | [Design](docs/DESIGN.md) | the UI specification |
-| [Examples](examples/) | Caddy, Traefik, nginx, bind mount, TURN relay |
+| [Hosted edition](docs/HOSTED.md) | the specification of hosted mode: plans, orders, quotas, guests, its API and UI |
+| [Examples](examples/) | Caddy, Traefik, nginx, bind mount, TURN relay, [selling access (hosted mode)](examples/hosted/README.md) |
 
 ## Tech stack
 
@@ -271,15 +287,15 @@ Ideas, roughly in order of interest — contributions welcome:
 
 - More player adapters: Vimeo, Twitch, SoundCloud.
 - A "wait for everyone" mode that pauses the room while any viewer is buffering.
-- Per-user storage quotas.
+- Password reset and e-mail verification by mail (SMTP) for hosted mode.
+- Recurring billing; more payment providers.
 - Importing an existing media directory into the library.
 - Larger calls via an SFU (a media server that forwards each camera once), beyond the
   peer-to-peer mesh.
 
 Not planned for v1 (see [ARCHITECTURE.md](docs/ARCHITECTURE.md#1-goals-and-non-goals)):
 screen sharing, re-streaming third-party video through the server,
-running several server instances against one data directory, and guests without an
-account.
+and running several server instances against one data directory.
 
 ## Contributing
 

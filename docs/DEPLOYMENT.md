@@ -381,6 +381,12 @@ failing.
       users with Download can make the server fetch from your internal network.
 - [ ] Upload / download size caps (`SAMEFRAME_MAX_UPLOAD_MB`, `SAMEFRAME_MAX_DOWNLOAD_MB`)
       fit your disk.
+- [ ] Hosted mode: the container sits on a network of its own (downloads make the server
+      fetch URLs for strangers), Stripe was tried with test keys before live ones, terms
+      and privacy texts are written, and sign-up is closed when you do not want new
+      accounts. See [examples/hosted](../examples/hosted/README.md).
+- [ ] Public room links are allowed (Admin → Site, private mode) only if you are fine with
+      room owners letting people without an account watch what their room plays.
 - [ ] Backups of the data directory are scheduled and a restore was tested.
 - [ ] The image is rebuilt or pulled regularly for Debian, ffmpeg and yt-dlp updates.
 

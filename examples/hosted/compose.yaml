@@ -1,0 +1,58 @@
+# Sameframe in hosted mode behind Caddy: open sign-up, plans you define, automatic HTTPS.
+#
+#   1. Point a DNS record (e.g. watch.example.com) at this host; open ports 80 and 443.
+#   2. cp .env.example .env   and set SAMEFRAME_DOMAIN (and Stripe keys if you use Stripe).
+#   3. docker compose up -d
+#   4. Sign in as admin and follow the checklist under Admin → Overview.
+#
+# Full guide: README.md in this directory.
+
+name: sameframe-hosted
+
+services:
+  sameframe:
+    build: ../..
+    # image: ghcr.io/OWNER/sameframe:latest
+    restart: unless-stopped
+    environment:
+      SAMEFRAME_MODE: hosted
+      SAMEFRAME_PUBLIC_URL: https://${SAMEFRAME_DOMAIN:-watch.example.com}
+      SAMEFRAME_TRUST_PROXY: "true"
+      SAMEFRAME_STRIPE_SECRET_KEY: ${SAMEFRAME_STRIPE_SECRET_KEY:-}
+      SAMEFRAME_STRIPE_WEBHOOK_SECRET: ${SAMEFRAME_STRIPE_WEBHOOK_SECRET:-}
+      # Per-file caps; each plan's storage is the real limit for subscribers.
+      SAMEFRAME_MAX_UPLOAD_MB: ${SAMEFRAME_MAX_UPLOAD_MB:-20480}
+      SAMEFRAME_MAX_DOWNLOAD_MB: ${SAMEFRAME_MAX_DOWNLOAD_MB:-20480}
+    volumes:
+      - sameframe-data:/data
+    networks:
+      - web
+    # No `ports:` — only Caddy can reach Sameframe.
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - sameframe
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    environment:
+      SAMEFRAME_DOMAIN: ${SAMEFRAME_DOMAIN:-watch.example.com}
+    volumes:
+      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - web
+
+networks:
+  # A network of its own: the Sameframe container can reach the internet (YouTube titles,
+  # downloads, Stripe) and Caddy, and nothing else on this host's Docker networks.
+  web:
+
+volumes:
+  sameframe-data:
+  caddy-data:
+  caddy-config:

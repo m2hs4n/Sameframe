@@ -3,6 +3,12 @@
 The contract between `server/` and `web/`. If the two disagree, this file wins; change it
 first, then the code.
 
+Hosted mode, guests, plans, orders and the fields they add to the shapes below (`User.email`,
+`User.guest`, `UserRef.guest`, `RoomSettings.guestAccess`, `RoomInfo.capacity` / `demo` /
+`suspended` / `calls` / `guestLink`, `GET /site`, `GET /account`, the error codes
+`plan_required`, `quota_exceeded`, `limit_reached`, `room_full`, `signup_closed`,
+`bad_gateway`) are specified in [HOSTED.md](HOSTED.md) §10.
+
 Conventions
 
 - Base path `/api`. Bodies are JSON (`Content-Type: application/json`) unless stated.

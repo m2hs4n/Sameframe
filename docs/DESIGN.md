@@ -4,6 +4,9 @@ The interface spec for `web/`. Dark, calm, cinema-like: the video is the brighte
 screen and the chrome stays out of its way. One warm accent (marquee amber). Dense where
 people work (library, admin), spacious where they watch (room).
 
+The landing page, sign-up, plans, the admin shop, guest join and the room's public-link,
+seat and demo states are specified in [HOSTED.md](HOSTED.md) §12.
+
 ---
 
 ## 1. Principles

@@ -39,6 +39,9 @@ Read by the `sameframe-server` binary (`server/src/config.rs`).
 | `SAMEFRAME_ICE_SERVERS` | Google public STUN | same | JSON array of WebRTC ICE servers handed to call participants; `[]` for none. See [calls](#voice-and-video-calls). |
 | `SAMEFRAME_TURN_URLS` | *(unset)* | *(unset)* | Comma-separated `turn:` / `turns:` URLs of a TURN relay that accepts short-lived credentials (coturn `use-auth-secret`). Needs `SAMEFRAME_TURN_SECRET`. |
 | `SAMEFRAME_TURN_SECRET` | *(unset)* | *(unset)* | The relay's shared secret (coturn `static-auth-secret`). Needs `SAMEFRAME_TURN_URLS`. Used exactly as written (not trimmed). |
+| `SAMEFRAME_MODE` | `private` | `private` | `private`: invite-only, as described in most of these documents. `hosted`: open sign-up, plans, orders, quotas and a landing page — see [hosted mode](#hosted-mode). Any other value stops the server. |
+| `SAMEFRAME_STRIPE_SECRET_KEY` | *(unset)* | *(unset)* | Hosted mode: Stripe secret key (`sk_…`). Card payments are offered when this, the next variable and `SAMEFRAME_PUBLIC_URL` are all set. |
+| `SAMEFRAME_STRIPE_WEBHOOK_SECRET` | *(unset)* | *(unset)* | Hosted mode: signing secret (`whsec_…`) of the Stripe webhook endpoint `{public URL}/api/billing/stripe/webhook`. |
 | `SAMEFRAME_LOG` | `info` | `info` | Log filter: `error`, `warn`, `info`, `debug`, `trace`, or a [tracing filter](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html) such as `info,sameframe_server=debug`. |
 | `SAMEFRAME_FFMPEG_BIN` | `ffmpeg` | `ffmpeg` | ffmpeg executable: a name looked up on `PATH` or a path. |
 | `SAMEFRAME_FFPROBE_BIN` | `ffprobe` | `ffprobe` | ffprobe executable. |
@@ -66,6 +69,26 @@ Examples:
 SAMEFRAME_PUBLIC_URL=https://watch.example.com   # behind an HTTPS reverse proxy
 SAMEFRAME_PUBLIC_URL=http://192.168.1.20:8080      # fixed LAN address, plain http
 ```
+
+### Hosted mode
+
+`SAMEFRAME_MODE=hosted` is the only switch. Everything else about the shop — plans,
+payment instructions, the demo, texts, terms — is set in the admin UI and stored in the
+database. What changes with the variable:
+
+- Sign-up is open (it can be closed again under Admin → Site), and accounts have an
+  e-mail address.
+- `SAMEFRAME_PASSWORD_MIN_LENGTH` defaults to `8` instead of `1`.
+- `SAMEFRAME_PUBLIC_URL` should be set: links and payment return addresses are built from
+  it, and Stripe is not offered without it. The server logs a warning at start when it is
+  missing.
+- `SAMEFRAME_MAX_UPLOAD_MB` and `SAMEFRAME_MAX_DOWNLOAD_MB` stay per-file caps; a
+  subscriber's storage is limited by their plan on top of that.
+- A database from private mode can be switched to hosted mode: accounts and rooms stay,
+  the shared library becomes visible to admins only, and existing users need a plan (grant
+  one under Admin → Users). Switching back is possible too; private mode ignores plans.
+
+The walkthrough is [examples/hosted](../examples/hosted/README.md).
 
 ### Voice and video calls
 

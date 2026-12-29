@@ -95,7 +95,7 @@ async fn create(
     auth: AuthUser,
     Body(req): Body<CreateUpload>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    if !auth.user.caps().upload {
+    if !auth.caps().upload {
         return Err(ApiError::forbidden("You are not allowed to upload files."));
     }
     let name = names::validate_name(&req.name).map_err(ApiError::bad_request)?;

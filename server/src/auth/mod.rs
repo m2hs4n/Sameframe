@@ -23,6 +23,29 @@ pub fn validate_username(u: &str) -> Result<(), ApiError> {
     }
 }
 
+/// Longest e-mail address accepted (RFC 5321 path limit).
+pub const EMAIL_MAX_LENGTH: usize = 254;
+
+/// Trims and checks an e-mail address: `local@domain.tld`, no spaces or control
+/// characters, at most 254 bytes. Deliberately loose; nothing is sent to it (yet).
+pub fn validate_email(e: &str) -> Result<String, ApiError> {
+    let e = e.trim();
+    let ok = (3..=EMAIL_MAX_LENGTH).contains(&e.len())
+        && !e.chars().any(|c| c.is_whitespace() || c.is_control())
+        && e.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && !domain.contains('@')
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+        });
+    if ok {
+        Ok(e.to_owned())
+    } else {
+        Err(ApiError::bad_request("That is not a valid e-mail address."))
+    }
+}
+
 /// Longest password accepted, in characters.
 pub const PASSWORD_MAX_LENGTH: usize = 200;
 
@@ -90,6 +113,13 @@ mod tests {
         assert!(validate_password(&"ä".repeat(9), 10).is_err());
         assert_eq!(validate_display_name("  Sam ").unwrap(), "Sam");
         assert!(validate_display_name("   ").is_err());
+        assert_eq!(validate_email(" a@b.co ").unwrap(), "a@b.co");
+        for bad in [
+            "", "a", "a@b", "@b.co", "a@@b.co", "a b@c.co", "a@b.co.", "a@.co",
+        ] {
+            assert!(validate_email(bad).is_err(), "{bad}");
+        }
+        assert!(validate_email(&format!("{}@b.co", "x".repeat(260))).is_err());
         assert_eq!(validate_color("#FFaa00").unwrap(), "#ffaa00");
         assert!(validate_color("ffaa00").is_err());
         assert!(validate_color("#ffaa0g").is_err());

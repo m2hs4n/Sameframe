@@ -4,11 +4,16 @@ pub mod downloads;
 pub mod files;
 pub mod folders;
 pub mod invites;
+pub mod orders;
+pub mod plans;
 pub mod rooms;
 pub mod sessions;
+pub mod settings;
+pub mod subscriptions;
 pub mod subtitles;
 pub mod uploads;
 pub mod users;
+pub mod vouchers;
 
 use std::path::Path;
 use std::str::FromStr;

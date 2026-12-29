@@ -54,6 +54,30 @@ impl ApiError {
     pub fn rate_limited(message: impl Into<String>) -> Self {
         Self::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", message)
     }
+    /// `402 plan_required` (HOSTED §10): needs an active plan, or one that includes this.
+    pub fn plan_required(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::PAYMENT_REQUIRED, "plan_required", message)
+    }
+    /// `413 quota_exceeded`: the plan's storage is used up.
+    pub fn quota_exceeded(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::PAYLOAD_TOO_LARGE, "quota_exceeded", message)
+    }
+    /// `403 limit_reached`: a count limit of the plan (e.g. `maxRooms`).
+    pub fn limit_reached(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, "limit_reached", message)
+    }
+    /// `403 room_full`: the room has no free seat.
+    pub fn room_full(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, "room_full", message)
+    }
+    /// `403 signup_closed`.
+    pub fn signup_closed() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "signup_closed",
+            "Sign-up is closed on this server.",
+        )
+    }
     pub fn internal() -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,

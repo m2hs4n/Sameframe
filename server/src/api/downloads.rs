@@ -36,7 +36,7 @@ pub fn router() -> Router<AppState> {
 }
 
 fn require_download(auth: &AuthUser) -> ApiResult<()> {
-    if auth.user.caps().download {
+    if auth.caps().download {
         Ok(())
     } else {
         Err(ApiError::forbidden(

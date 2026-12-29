@@ -14,6 +14,9 @@ pub struct UserRef {
     pub id: String,
     pub name: String,
     pub avatar_color: String,
+    /// A guest without an account (HOSTED §3.3). Absent in JSON persisted before 0.2.
+    #[serde(default)]
+    pub guest: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

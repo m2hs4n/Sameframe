@@ -127,6 +127,7 @@ mod tests {
                 manage_library: false,
             },
             avatar_color: "#ffffff",
+            email: None,
         };
         let user = db::users::insert(&db, "u1", &new, 1).await.unwrap();
         let session = [7u8; 32];
@@ -134,7 +135,11 @@ mod tests {
         db::sessions::insert(&db, &session, "u1", 1, far, None)
             .await
             .unwrap();
-        let auth = AuthUser { user, session };
+        let auth = AuthUser {
+            user,
+            session,
+            entitlement: crate::entitlements::Entitlement::unlimited(),
+        };
         let now = util::now_ms();
         assert_eq!(recheck(&db, &session, now).await.unwrap(), Some(false));
         assert_eq!(recheck(&db, &[0u8; 32], now).await.unwrap(), None);

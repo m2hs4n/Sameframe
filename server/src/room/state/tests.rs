@@ -21,6 +21,7 @@ fn user(id: &str, admin: bool) -> UserBrief {
         name: id.to_uppercase(),
         avatar_color: "#ffffff".into(),
         is_admin: admin,
+        guest: false,
     }
 }
 

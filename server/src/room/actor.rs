@@ -720,6 +720,7 @@ mod tests {
                 id: "u1".into(),
                 name: "Sam".into(),
                 avatar_color: "#ffffff".into(),
+                guest: false,
             },
             added_at: 1,
             subtitles: Vec::new(),
@@ -769,6 +770,7 @@ mod tests {
                 manage_library: false,
             },
             avatar_color: "#ffffff",
+            email: None,
         };
         db::users::insert(&db, "u1", &user, 1).await.unwrap();
         db::rooms::insert(&db, "r1", "Room", "u1", &RoomSettings::default(), 1)

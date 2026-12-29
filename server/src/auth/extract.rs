@@ -5,7 +5,8 @@ use axum::http::request::Parts;
 
 use super::session;
 use crate::db;
-use crate::db::users::UserRow;
+use crate::db::users::{Caps, User, UserRow};
+use crate::entitlements::{self, Entitlement};
 use crate::error::ApiError;
 use crate::state::AppState;
 use crate::util;
@@ -16,6 +17,20 @@ pub struct AuthUser {
     pub user: UserRow,
     /// SHA-256 of the session token, to tell this session apart from the user's others.
     pub session: [u8; 32],
+    /// What the user may do, as of this request.
+    pub entitlement: Entitlement,
+}
+
+impl AuthUser {
+    /// Effective capability flags (derived in hosted mode; see `entitlements`).
+    pub fn caps(&self) -> Caps {
+        self.entitlement.caps(&self.user)
+    }
+
+    /// The user's own `User` shape.
+    pub fn to_api(&self) -> User {
+        self.entitlement.user_api(&self.user)
+    }
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -40,9 +55,11 @@ impl FromRequestParts<AppState> for AuthUser {
             let expires = now + session::lifetime_ms(state);
             db::sessions::touch(&state.db, &hash, &found.user.id, now, expires).await?;
         }
+        let entitlement = entitlements::of(&state.db, state.config.mode, &found.user).await?;
         let auth = AuthUser {
             user: found.user,
             session: hash,
+            entitlement,
         };
         parts.extensions.insert(auth.clone());
         Ok(auth)

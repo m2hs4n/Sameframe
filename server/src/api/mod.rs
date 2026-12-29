@@ -1,12 +1,15 @@
 //! REST API under `/api`. Each module contributes a router; `router()` merges them.
 
 pub mod admin;
+pub mod admin_billing;
 pub mod auth;
+pub mod billing;
 pub mod downloads;
 pub mod events;
 pub mod library;
 pub mod media;
 pub mod rooms;
+pub mod site;
 pub mod stream;
 pub mod subtitles;
 pub mod uploads;
@@ -16,6 +19,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
+use crate::config::Mode;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -24,11 +28,15 @@ use crate::state::AppState;
 #[from_request(via(axum::Json), rejection(ApiError))]
 pub struct Body<T>(pub T);
 
-pub fn router() -> Router<AppState> {
-    Router::new()
+/// The API of a server in `mode`. Hosted-only endpoints are not mounted in private mode,
+/// so they answer `404` there whoever asks (HOSTED §10).
+pub fn router(mode: Mode) -> Router<AppState> {
+    let base = Router::new()
         .route("/health", get(health))
         .route("/meta", get(meta))
         .merge(auth::router())
+        .merge(site::router())
+        .merge(billing::router())
         .merge(admin::router())
         .merge(rooms::router())
         .merge(media::router())
@@ -37,8 +45,15 @@ pub fn router() -> Router<AppState> {
         .merge(subtitles::router())
         .merge(uploads::router())
         .merge(downloads::router())
-        .merge(events::router())
-        .fallback(not_found)
+        .merge(events::router());
+    let api = if mode.is_hosted() {
+        base.merge(auth::hosted_router())
+            .merge(billing::hosted_router())
+            .merge(admin_billing::router())
+    } else {
+        base
+    };
+    api.fallback(not_found)
 }
 
 async fn health() -> Json<Value> {
@@ -50,6 +65,7 @@ async fn meta(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "passwordMinLength": state.config.password_min_length,
+        "mode": state.config.mode,
     }))
 }
 

@@ -77,6 +77,8 @@ pub struct UserBrief {
     pub name: String,
     pub avatar_color: String,
     pub is_admin: bool,
+    /// A guest without an account (HOSTED §3.3).
+    pub guest: bool,
 }
 
 impl UserBrief {
@@ -85,6 +87,7 @@ impl UserBrief {
             id: self.id.clone(),
             name: self.name.clone(),
             avatar_color: self.avatar_color.clone(),
+            guest: self.guest,
         }
     }
 }
@@ -558,6 +561,7 @@ impl RoomState {
                 id: user_id.to_owned(),
                 name: "Someone".into(),
                 avatar_color: String::new(),
+                guest: false,
             },
         };
         RtcPeer {
@@ -790,6 +794,7 @@ impl RoomState {
                     id: uid.clone(),
                     name: "Someone".into(),
                     avatar_color: String::new(),
+                    guest: false,
                 });
             self.pending_leaves
                 .insert(uid.clone(), (now + PRESENCE_DEBOUNCE_MS, who));

@@ -15,7 +15,6 @@ use crate::auth::AuthUser;
 use crate::db;
 use crate::db::files::{FAILED, FileRow, PROCESSING};
 use crate::db::folders::FolderRow;
-use crate::db::users::UserRow;
 use crate::error::{ApiError, ApiResult};
 use crate::media::process::{self, Job};
 use crate::media::{names, storage, subtitles};
@@ -43,8 +42,8 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Owner (creator), `canManageLibrary` or admin.
-pub(super) fn may_manage(user: &UserRow, owner: Option<&str>) -> bool {
-    user.caps().manage_library || owner == Some(user.id.as_str())
+pub(super) fn may_manage(auth: &AuthUser, owner: Option<&str>) -> bool {
+    auth.caps().manage_library || owner == Some(auth.user.id.as_str())
 }
 
 fn validate_name(raw: &str) -> ApiResult<String> {
@@ -161,7 +160,7 @@ async fn create_folder(
     auth: AuthUser,
     Body(req): Body<CreateFolder>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    if !auth.user.caps().upload {
+    if !auth.caps().upload {
         return Err(ApiError::forbidden(
             "You are not allowed to create folders.",
         ));
@@ -202,7 +201,7 @@ async fn update_folder(
     Body(req): Body<UpdateFolder>,
 ) -> ApiResult<Json<Value>> {
     let folder = load_folder(&state, &id).await?;
-    if !may_manage(&auth.user, folder.created_by.as_deref()) {
+    if !may_manage(&auth, folder.created_by.as_deref()) {
         return Err(ApiError::forbidden(
             "You are not allowed to change this folder.",
         ));
@@ -247,13 +246,13 @@ async fn delete_folder(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     let folder = load_folder(&state, &id).await?;
-    if !may_manage(&auth.user, folder.created_by.as_deref()) {
+    if !may_manage(&auth, folder.created_by.as_deref()) {
         return Err(ApiError::forbidden(
             "You are not allowed to delete this folder.",
         ));
     }
     // A folder's creator may only take their own content with it.
-    if !auth.user.caps().manage_library
+    if !auth.caps().manage_library
         && db::folders::subtree_has_foreign(&state.db, &id, &auth.user.id).await?
     {
         return Err(ApiError::forbidden(
@@ -292,7 +291,7 @@ struct UpdateFile {
 }
 
 pub(super) fn require_file_rights(auth: &AuthUser, file: &FileRow) -> ApiResult<()> {
-    if may_manage(&auth.user, file.owner_id.as_deref()) {
+    if may_manage(auth, file.owner_id.as_deref()) {
         Ok(())
     } else {
         Err(ApiError::forbidden(

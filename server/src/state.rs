@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use crate::api::uploads::UploadLocks;
-use crate::auth::ratelimit::LoginLimiter;
+use crate::auth::ratelimit::{LoginLimiter, WindowLimiter};
 use crate::config::Config;
 use crate::downloads::worker::Downloads;
 use crate::events::EventBus;
@@ -25,6 +25,10 @@ pub struct Inner {
     /// Live rooms.
     pub rooms: Registry,
     pub login_limiter: LoginLimiter,
+    /// `POST /auth/signup`: 5 per IP per hour (HOSTED §3.1).
+    pub signup_limiter: WindowLimiter,
+    /// `POST /billing/redeem`: 10 per user per 10 minutes (HOSTED §7.3).
+    pub redeem_limiter: WindowLimiter,
     /// Outbound HTTP (YouTube oEmbed only).
     pub http: reqwest::Client,
     /// The `Content-Security-Policy` header value (includes hashes of the SPA's inline scripts).

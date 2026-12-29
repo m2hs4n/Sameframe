@@ -13,8 +13,42 @@ pub const CALL_MAX_RANGE: (u64, u64) = (2, 16);
 /// `SAMEFRAME_PASSWORD_MIN_LENGTH` bounds (characters). The maximum password length is fixed.
 pub const PASSWORD_MIN_RANGE: (u64, u64) = (1, 64);
 
+/// `SAMEFRAME_MODE` (HOSTED §2): read once at start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// Invite-only server (the default).
+    #[default]
+    Private,
+    /// Open sign-up, plans, quotas (HOSTED.md).
+    Hosted,
+}
+
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Private => "private",
+            Mode::Hosted => "hosted",
+        }
+    }
+
+    pub fn is_hosted(self) -> bool {
+        self == Mode::Hosted
+    }
+}
+
+impl serde::Serialize for Mode {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+/// Password minimum in hosted mode when `SAMEFRAME_PASSWORD_MIN_LENGTH` is unset.
+pub const HOSTED_PASSWORD_MIN: usize = 8;
+
 #[derive(Debug, Clone)]
 pub struct Config {
+    /// `SAMEFRAME_MODE`: `private` (default) or `hosted`.
+    pub mode: Mode,
     pub bind: SocketAddr,
     pub data_dir: PathBuf,
     pub static_dir: PathBuf,
@@ -45,6 +79,10 @@ pub struct Config {
     pub call_max: usize,
     /// `SAMEFRAME_ICE_SERVERS`, `SAMEFRAME_TURN_URLS`, `SAMEFRAME_TURN_SECRET`.
     pub ice: IceConfig,
+    /// `SAMEFRAME_STRIPE_SECRET_KEY` and `SAMEFRAME_STRIPE_WEBHOOK_SECRET` (HOSTED §7.4);
+    /// Stripe Checkout is available only when both are set.
+    pub stripe_secret_key: Option<String>,
+    pub stripe_webhook_secret: Option<String>,
 }
 
 impl Config {
@@ -73,6 +111,17 @@ impl Config {
             }
         };
 
+        let mode = match var("SAMEFRAME_MODE")
+            .map(|m| m.to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("private") => Mode::Private,
+            Some("hosted") => Mode::Hosted,
+            Some(_) => bail!(
+                "SAMEFRAME_MODE must be private or hosted, got {:?}",
+                var("SAMEFRAME_MODE").unwrap_or_default()
+            ),
+        };
         let bind = var("SAMEFRAME_BIND")
             .unwrap_or_else(|| "0.0.0.0:8080".into())
             .parse()
@@ -83,6 +132,7 @@ impl Config {
         };
         let (pw_lo, pw_hi) = PASSWORD_MIN_RANGE;
         let password_min_length = match var("SAMEFRAME_PASSWORD_MIN_LENGTH") {
+            None if mode.is_hosted() => HOSTED_PASSWORD_MIN as u64,
             None => pw_lo,
             Some(v) => match v.parse::<u64>() {
                 Ok(n) if (pw_lo..=pw_hi).contains(&n) => n,
@@ -102,7 +152,13 @@ impl Config {
                 .as_deref(),
         )?;
 
+        let secret = |k: &str| {
+            get(k)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
         Ok(Self {
+            mode,
             bind,
             data_dir: var("SAMEFRAME_DATA_DIR")
                 .unwrap_or_else(|| "./data".into())
@@ -131,7 +187,14 @@ impl Config {
             ytdlp_bin: var("SAMEFRAME_YTDLP_BIN").unwrap_or_else(|| "yt-dlp".into()),
             call_max,
             ice,
+            stripe_secret_key: secret("SAMEFRAME_STRIPE_SECRET_KEY"),
+            stripe_webhook_secret: secret("SAMEFRAME_STRIPE_WEBHOOK_SECRET"),
         })
+    }
+
+    /// Stripe Checkout is configured (both variables set).
+    pub fn stripe_enabled(&self) -> bool {
+        self.stripe_secret_key.is_some() && self.stripe_webhook_secret.is_some()
     }
 
     /// Whether cookies must carry `Secure`.
@@ -280,6 +343,40 @@ mod tests {
                 "{bad}: {e:#}"
             );
         }
+    }
+
+    #[test]
+    fn mode() {
+        let c = cfg(&[]).unwrap();
+        assert_eq!(c.mode, Mode::Private);
+        assert!(!c.stripe_enabled());
+        assert_eq!(
+            cfg(&[("SAMEFRAME_MODE", " Hosted ")]).unwrap().mode,
+            Mode::Hosted
+        );
+        assert_eq!(
+            cfg(&[("SAMEFRAME_MODE", "private")]).unwrap().mode,
+            Mode::Private
+        );
+        let e = cfg(&[("SAMEFRAME_MODE", "public")]).unwrap_err();
+        assert!(format!("{e:#}").contains("SAMEFRAME_MODE"), "{e:#}");
+        // Hosted mode raises the default password minimum; an explicit value still wins.
+        let c = cfg(&[("SAMEFRAME_MODE", "hosted")]).unwrap();
+        assert_eq!(c.password_min_length, 8);
+        let c = cfg(&[
+            ("SAMEFRAME_MODE", "hosted"),
+            ("SAMEFRAME_PASSWORD_MIN_LENGTH", "3"),
+        ])
+        .unwrap();
+        assert_eq!(c.password_min_length, 3);
+        let c = cfg(&[("SAMEFRAME_STRIPE_SECRET_KEY", "sk")]).unwrap();
+        assert!(!c.stripe_enabled());
+        let c = cfg(&[
+            ("SAMEFRAME_STRIPE_SECRET_KEY", "sk"),
+            ("SAMEFRAME_STRIPE_WEBHOOK_SECRET", "wh"),
+        ])
+        .unwrap();
+        assert!(c.stripe_enabled());
     }
 
     #[test]

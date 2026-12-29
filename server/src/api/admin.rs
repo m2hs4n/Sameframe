@@ -6,15 +6,17 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, patch};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Body;
 use crate::auth::{
-    AdminUser, password, validate_display_name, validate_password, validate_username,
+    AdminUser, password, validate_display_name, validate_email, validate_password,
+    validate_username,
 };
 use crate::db;
-use crate::db::users::{AdminPatch, Caps, NewUser};
+use crate::db::users::{AdminPatch, Caps, NewUser, User, UserRow};
+use crate::entitlements::{self, Subscription};
 use crate::error::{ApiError, ApiResult};
 use crate::exec;
 use crate::room::actor::SessionFilter;
@@ -39,11 +41,44 @@ fn parse_role(role: &str) -> ApiResult<&'static str> {
     }
 }
 
+/// A user as admins see it (HOSTED §10.4): `User` + subscription + storage used.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminUserView {
+    #[serde(flatten)]
+    pub user: User,
+    pub subscription: Option<Subscription>,
+    pub storage_bytes: i64,
+}
+
+/// The admin view of one user.
+pub async fn admin_user_view(state: &AppState, u: &UserRow) -> ApiResult<AdminUserView> {
+    let ent = entitlements::of(&state.db, state.config.mode, u).await?;
+    let storage_bytes = entitlements::storage_used(&state.db, &u.id).await?;
+    Ok(AdminUserView {
+        user: ent.user_api(u),
+        subscription: ent.subscription,
+        storage_bytes,
+    })
+}
+
 async fn list_users(State(state): State<AppState>, _: AdminUser) -> ApiResult<Json<Value>> {
-    let users: Vec<_> = db::users::list(&state.db)
-        .await?
+    let rows = db::users::list(&state.db).await?;
+    // Three queries for the whole list, never one per user.
+    let mut ents = entitlements::of_many(&state.db, state.config.mode, &rows).await?;
+    let storage = entitlements::storage_used_by_all(&state.db).await?;
+    let users: Vec<_> = rows
         .iter()
-        .map(|u| u.to_api())
+        .map(|u| {
+            let ent = ents
+                .remove(&u.id)
+                .unwrap_or_else(entitlements::Entitlement::unlimited);
+            AdminUserView {
+                user: ent.user_api(u),
+                subscription: ent.subscription,
+                storage_bytes: storage.get(&u.id).copied().unwrap_or(0),
+            }
+        })
         .collect();
     Ok(Json(json!({ "users": users })))
 }
@@ -59,6 +94,7 @@ struct CreateUser {
     can_upload: Option<bool>,
     can_download: Option<bool>,
     can_manage_library: Option<bool>,
+    email: Option<String>,
 }
 
 async fn create_user(
@@ -74,6 +110,10 @@ async fn create_user(
         _ => username.to_owned(),
     };
     let role = parse_role(req.role.as_deref().unwrap_or("user"))?;
+    let email = match req.email.as_deref() {
+        Some(e) if !e.trim().is_empty() => Some(validate_email(e)?),
+        _ => None,
+    };
     let caps = Caps {
         create_rooms: req.can_create_rooms.unwrap_or(true),
         upload: req.can_upload.unwrap_or(false),
@@ -89,9 +129,16 @@ async fn create_user(
         role,
         caps,
         avatar_color: &color,
+        email: email.as_deref(),
     };
     match db::users::insert(&state.db, &util::new_id(), &new, util::now_ms()).await {
-        Ok(u) => Ok((StatusCode::CREATED, Json(json!({ "user": u.to_api() })))),
+        Ok(u) => Ok((
+            StatusCode::CREATED,
+            Json(json!({ "user": admin_user_view(&state, &u).await? })),
+        )),
+        Err(e) if db::users::is_email_violation(&e) => Err(ApiError::conflict(
+            "That e-mail address is already registered.",
+        )),
         Err(e) if db::users::is_unique_violation(&e) => {
             Err(ApiError::conflict("That username is taken."))
         }
@@ -200,7 +247,9 @@ async fn update_user(
     if before.brief() != user.brief() {
         state.rooms.user_updated(user.brief()).await;
     }
-    Ok(Json(json!({ "user": user.to_api() })))
+    Ok(Json(
+        json!({ "user": admin_user_view(&state, &user).await? }),
+    ))
 }
 
 async fn delete_user(
@@ -292,7 +341,12 @@ async fn delete_invite(
 }
 
 async fn stats(State(state): State<AppState>, _: AdminUser) -> ApiResult<Json<Value>> {
+    let now = util::now_ms();
     let users = db::users::count(&state.db).await?;
+    let guests = db::users::count_guests(&state.db).await?;
+    let subscribers = db::subscriptions::count_active(&state.db, now).await?;
+    let pending_orders = db::orders::count_pending(&state.db).await?;
+    let revenue = db::orders::revenue(&state.db, now - 30 * crate::billing::DAY_MS).await?;
     let rooms = db::rooms::count(&state.db).await?;
     let (files, library_bytes) = db::files::totals(&state.db).await?;
     let (free, total) = util::disk_space(&state.config.data_dir).unzip();
@@ -310,6 +364,11 @@ async fn stats(State(state): State<AppState>, _: AdminUser) -> ApiResult<Json<Va
         "version": env!("CARGO_PKG_VERSION"),
         "ffmpegVersion": ffmpeg,
         "ytdlpVersion": ytdlp,
+        "mode": state.config.mode,
+        "subscribers": subscribers,
+        "pendingOrders": pending_orders,
+        "guests": guests,
+        "revenue": revenue,
     })))
 }
 

@@ -176,9 +176,92 @@ impl LoginLimiter {
     }
 }
 
+/// A plain sliding-window counter per key: at most `max` hits per `window_ms`. Used for
+/// sign-ups (per IP) and voucher redemption (per user) (HOSTED §3.1, §7.3).
+pub struct WindowLimiter {
+    max: usize,
+    window_ms: i64,
+    keys: Mutex<HashMap<String, VecDeque<i64>>>,
+}
+
+impl WindowLimiter {
+    pub fn new(max: usize, window_ms: i64) -> Self {
+        Self {
+            max,
+            window_ms,
+            keys: Mutex::default(),
+        }
+    }
+
+    /// Records a hit for `key`; `false` (nothing recorded) when the limit is reached.
+    pub fn hit(&self, key: &str, now: i64) -> bool {
+        let mut map = self.keys.lock().expect("limiter lock");
+        let window = self.window_ms;
+        let trim = |q: &mut VecDeque<i64>| {
+            while q.front().is_some_and(|t| *t <= now - window) {
+                q.pop_front();
+            }
+        };
+        if let Some(q) = map.get_mut(key) {
+            trim(q);
+            if q.len() >= self.max {
+                return false;
+            }
+        }
+        if map.len() >= MAX_KEYS && !map.contains_key(key) {
+            map.retain(|_, q| {
+                trim(q);
+                !q.is_empty()
+            });
+            if map.len() >= MAX_KEYS {
+                let oldest = map
+                    .iter()
+                    .min_by_key(|(_, q)| q.back().copied().unwrap_or(i64::MIN))
+                    .map(|(k, _)| k.clone());
+                if let Some(k) = oldest {
+                    map.remove(&k);
+                }
+            }
+        }
+        map.entry(key.to_owned()).or_default().push_back(now);
+        true
+    }
+
+    /// [`hit`](Self::hit) keyed by client IP (IPv6: its /64).
+    pub fn hit_ip(&self, ip: &str, now: i64) -> bool {
+        self.hit(&ip_key(ip), now)
+    }
+
+    /// Drops keys whose hits have all expired.
+    pub fn prune(&self, now: i64) {
+        let window = self.window_ms;
+        self.keys.lock().expect("limiter lock").retain(|_, q| {
+            while q.front().is_some_and(|t| *t <= now - window) {
+                q.pop_front();
+            }
+            !q.is_empty()
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_limiter() {
+        let l = WindowLimiter::new(2, 100);
+        assert!(l.hit("a", 0));
+        assert!(l.hit("a", 10));
+        assert!(!l.hit("a", 20));
+        assert!(l.hit("b", 20));
+        assert!(l.hit("a", 101));
+        assert!(l.hit_ip("2001:db8:1:2::1", 0));
+        assert!(l.hit_ip("2001:db8:1:2::2", 0));
+        assert!(!l.hit_ip("2001:db8:1:2::3", 0));
+        l.prune(1000);
+        assert!(l.keys.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn limits_and_expires() {

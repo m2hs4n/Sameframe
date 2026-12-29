@@ -21,6 +21,9 @@ pub struct UserRow {
     pub avatar_color: String,
     pub created_at: i64,
     pub last_seen_at: Option<i64>,
+    pub email: Option<String>,
+    /// Set for guests (HOSTED §3.3): the room they belong to.
+    pub guest_room_id: Option<String>,
 }
 
 /// The `User` wire type.
@@ -39,6 +42,9 @@ pub struct User {
     pub disabled: bool,
     pub created_at: i64,
     pub last_seen_at: Option<i64>,
+    /// Only in the user's own and in admin responses (the only places a `User` is sent).
+    pub email: Option<String>,
+    pub guest: bool,
 }
 
 /// Capability flags (admins implicitly have all of them).
@@ -55,7 +61,12 @@ impl UserRow {
         self.role == "admin"
     }
 
-    /// Effective capabilities.
+    pub fn is_guest(&self) -> bool {
+        self.guest_room_id.is_some()
+    }
+
+    /// Capabilities from the stored flags (admins have all). In hosted mode the flags of
+    /// role `user` are derived instead: use `entitlements::Entitlement::caps`.
     pub fn caps(&self) -> Caps {
         let a = self.is_admin();
         Caps {
@@ -66,8 +77,8 @@ impl UserRow {
         }
     }
 
-    pub fn to_api(&self) -> User {
-        let caps = self.caps();
+    /// The wire shape with the effective capabilities `caps` (see `entitlements`).
+    pub fn to_api(&self, caps: Caps) -> User {
         User {
             id: self.id.clone(),
             username: self.username.clone(),
@@ -81,6 +92,8 @@ impl UserRow {
             disabled: self.disabled,
             created_at: self.created_at,
             last_seen_at: self.last_seen_at,
+            email: self.email.clone(),
+            guest: self.is_guest(),
         }
     }
 
@@ -89,6 +102,7 @@ impl UserRow {
             id: self.id.clone(),
             name: self.display_name.clone(),
             avatar_color: self.avatar_color.clone(),
+            guest: self.is_guest(),
         }
     }
 
@@ -98,6 +112,7 @@ impl UserRow {
             name: self.display_name.clone(),
             avatar_color: self.avatar_color.clone(),
             is_admin: self.is_admin(),
+            guest: self.is_guest(),
         }
     }
 }
@@ -110,6 +125,7 @@ pub struct NewUser<'a> {
     pub role: &'a str,
     pub caps: Caps,
     pub avatar_color: &'a str,
+    pub email: Option<&'a str>,
 }
 
 pub async fn get(db: impl SqliteExecutor<'_>, id: &str) -> sqlx::Result<Option<UserRow>> {
@@ -126,14 +142,26 @@ pub async fn by_username(db: &SqlitePool, username: &str) -> sqlx::Result<Option
         .await
 }
 
-pub async fn list(db: &SqlitePool) -> sqlx::Result<Vec<UserRow>> {
-    sqlx::query_as("SELECT * FROM users ORDER BY username COLLATE NOCASE")
-        .fetch_all(db)
+/// The account with this e-mail address (compared case-insensitively).
+pub async fn by_email(db: &SqlitePool, email: &str) -> sqlx::Result<Option<UserRow>> {
+    sqlx::query_as("SELECT * FROM users WHERE email = ? COLLATE NOCASE")
+        .bind(email)
+        .fetch_optional(db)
         .await
 }
 
+/// Accounts (guests are left out), by username.
+pub async fn list(db: &SqlitePool) -> sqlx::Result<Vec<UserRow>> {
+    sqlx::query_as(
+        "SELECT * FROM users WHERE guest_room_id IS NULL ORDER BY username COLLATE NOCASE",
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// Accounts (guests not counted).
 pub async fn count(db: &SqlitePool) -> sqlx::Result<i64> {
-    sqlx::query_scalar("SELECT COUNT(*) FROM users")
+    sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE guest_room_id IS NULL")
         .fetch_one(db)
         .await
 }
@@ -141,6 +169,13 @@ pub async fn count(db: &SqlitePool) -> sqlx::Result<i64> {
 /// Admins that are not disabled.
 pub async fn count_active_admins(db: &SqlitePool) -> sqlx::Result<i64> {
     sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled = 0")
+        .fetch_one(db)
+        .await
+}
+
+/// Guests that currently exist.
+pub async fn count_guests(db: &SqlitePool) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE guest_room_id IS NOT NULL")
         .fetch_one(db)
         .await
 }
@@ -160,8 +195,9 @@ pub async fn insert(
 ) -> sqlx::Result<UserRow> {
     sqlx::query_as(
         "INSERT INTO users (id, username, display_name, password_hash, role, can_create_rooms,
-             can_upload, can_download, can_manage_library, disabled, avatar_color, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+             can_upload, can_download, can_manage_library, disabled, avatar_color, created_at,
+             email)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
          RETURNING *",
     )
     .bind(id)
@@ -175,6 +211,7 @@ pub async fn insert(
     .bind(u.caps.manage_library)
     .bind(u.avatar_color)
     .bind(now)
+    .bind(u.email)
     .fetch_one(db)
     .await
 }
@@ -279,6 +316,12 @@ pub fn is_unique_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(d) if d.is_unique_violation())
 }
 
+/// A unique violation caused by the e-mail address (rather than the username).
+pub fn is_email_violation(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(d)
+        if d.is_unique_violation() && d.message().contains("email"))
+}
+
 /// A pleasant, deterministic-but-varied avatar colour for a new account.
 pub fn pick_avatar_color() -> String {
     const PALETTE: [&str; 12] = [
@@ -309,6 +352,7 @@ mod tests {
                 manage_library: false,
             },
             avatar_color: "#123456",
+            email: None,
         };
         let user = insert(&db, "u1", &new, 1).await.unwrap();
         (dir, db, user)

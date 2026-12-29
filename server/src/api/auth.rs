@@ -11,11 +11,12 @@ use serde_json::{Value, json};
 
 use super::Body;
 use crate::auth::{
-    AuthUser, password, session, validate_color, validate_display_name, validate_password,
-    validate_username,
+    AuthUser, password, session, validate_color, validate_display_name, validate_email,
+    validate_password, validate_username,
 };
 use crate::db;
 use crate::db::users::{NewUser, UserRow};
+use crate::entitlements;
 use crate::error::{ApiError, ApiResult};
 use crate::room::actor::SessionFilter;
 use crate::room::protocol::KickReason;
@@ -38,6 +39,14 @@ pub fn router() -> Router<AppState> {
         .route("/invites/{code}", get(invite_valid))
 }
 
+/// Routes that exist only in hosted mode (absent → `404` in private mode).
+pub fn hosted_router() -> Router<AppState> {
+    Router::new().route(
+        "/auth/signup",
+        post(signup).layer(DefaultBodyLimit::max(CREDENTIALS_BODY_LIMIT)),
+    )
+}
+
 fn wrong_credentials() -> ApiError {
     ApiError::new(
         StatusCode::UNAUTHORIZED,
@@ -46,8 +55,10 @@ fn wrong_credentials() -> ApiError {
     )
 }
 
-fn user_json(u: &UserRow) -> Json<Value> {
-    Json(json!({ "user": u.to_api() }))
+/// `{ user }` with the effective capability flags.
+async fn user_json(state: &AppState, u: &UserRow) -> ApiResult<Json<Value>> {
+    let user = entitlements::user_api(&state.db, state.config.mode, u).await?;
+    Ok(Json(json!({ "user": user })))
 }
 
 fn user_agent(headers: &HeaderMap) -> Option<&str> {
@@ -67,18 +78,30 @@ async fn login(
     Body(req): Body<LoginReq>,
 ) -> ApiResult<impl IntoResponse> {
     let now = util::now_ms();
-    let username = req.username.trim();
-    // No account can have an invalid name: refuse it before it costs a limiter entry or
-    // an Argon2 run.
-    if validate_username(username).is_err() {
+    let login = req.username.trim();
+    // The username or the e-mail address (HOSTED §3.1). No account can have an invalid
+    // name or address: refuse it before it costs a limiter entry or an Argon2 run.
+    let by_email = login.contains('@');
+    let valid = if by_email {
+        validate_email(login).is_ok()
+    } else {
+        validate_username(login).is_ok()
+    };
+    if !valid {
         return Err(wrong_credentials());
     }
-    let Some(attempt) = state.login_limiter.reserve(&ip, username, now) else {
+    let Some(attempt) = state.login_limiter.reserve(&ip, login, now) else {
         return Err(ApiError::rate_limited(
             "Too many sign-in attempts. Try again in a few minutes.",
         ));
     };
-    let user = db::users::by_username(&state.db, username).await?;
+    let user = if by_email {
+        db::users::by_email(&state.db, login).await?
+    } else {
+        db::users::by_username(&state.db, login).await?
+    };
+    // Guests have no usable password; never let one sign in this way.
+    let user = user.filter(|u| !u.is_guest());
     let ok = password::verify(req.password, user.as_ref().map(|u| u.password_hash.clone())).await;
     let user = match user {
         Some(u) if ok => u,
@@ -96,7 +119,7 @@ async fn login(
     let cookie = session::start(&state, &user.id, user_agent(&headers)).await?;
     db::users::touch_seen(&state.db, &user.id, now).await?;
     user.last_seen_at = Some(now);
-    Ok((cookie, user_json(&user)))
+    Ok((cookie, user_json(&state, &user).await?))
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<impl IntoResponse> {
@@ -129,7 +152,7 @@ async fn me(
     if let Some(token) = session::token_from_headers(&headers) {
         h.insert(SET_COOKIE, session::cookie(&state, token));
     }
-    (h, user_json(&auth.user))
+    (h, Json(json!({ "user": auth.to_api() })))
 }
 
 #[derive(Deserialize)]
@@ -160,7 +183,7 @@ async fn update_me(
     .await?
     .ok_or_else(ApiError::unauthorized)?;
     state.rooms.user_updated(user.brief()).await;
-    Ok(user_json(&user))
+    Ok(Json(json!({ "user": auth.entitlement.user_api(&user) })))
 }
 
 #[derive(Deserialize)]
@@ -253,6 +276,7 @@ async fn register(
         role: "user",
         caps: invite.caps(),
         avatar_color: &color,
+        email: None,
     };
     let user = match db::users::insert(&mut *tx, &util::new_id(), &new, now).await {
         Ok(u) => u,
@@ -264,5 +288,76 @@ async fn register(
     tx.commit().await?;
 
     let cookie = session::start(&state, &user.id, user_agent(&headers)).await?;
-    Ok((cookie, user_json(&user)))
+    Ok((cookie, user_json(&state, &user).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignupReq {
+    username: String,
+    email: String,
+    password: String,
+    display_name: Option<String>,
+}
+
+/// `POST /auth/signup` (hosted only, HOSTED §3.1): open sign-up with an e-mail address.
+async fn signup(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Body(req): Body<SignupReq>,
+) -> ApiResult<impl IntoResponse> {
+    let site = crate::site::load(&state.db).await?;
+    if !site.signup_open {
+        return Err(ApiError::signup_closed());
+    }
+    let username = req.username.trim();
+    validate_username(username)?;
+    let email = validate_email(&req.email)?;
+    validate_password(&req.password, state.config.password_min_length)?;
+    let display_name = match req.display_name.as_deref() {
+        Some(d) if !d.trim().is_empty() => validate_display_name(d)?,
+        _ => username.to_owned(),
+    };
+    // Counted after validation: a typo in the form does not use up the hour's sign-ups,
+    // but every attempt that reaches the database (also a taken name) does.
+    let now = util::now_ms();
+    if !state.signup_limiter.hit_ip(&ip, now) {
+        return Err(ApiError::rate_limited(
+            "Too many sign-ups from your network. Try again later.",
+        ));
+    }
+    let username_taken = || ApiError::conflict("That username is taken.");
+    let email_taken = || ApiError::conflict("That e-mail address is already registered.");
+    if db::users::by_username(&state.db, username).await?.is_some() {
+        return Err(username_taken());
+    }
+    if db::users::by_email(&state.db, &email).await?.is_some() {
+        return Err(email_taken());
+    }
+    let hash = password::hash(req.password).await?;
+    let color = db::users::pick_avatar_color();
+    // The stored flags are ignored for role `user` in hosted mode (derived from the plan).
+    let new = NewUser {
+        username,
+        display_name: &display_name,
+        password_hash: &hash,
+        role: "user",
+        caps: db::users::Caps {
+            create_rooms: false,
+            upload: false,
+            download: false,
+            manage_library: false,
+        },
+        avatar_color: &color,
+        email: Some(&email),
+    };
+    let user = match db::users::insert(&state.db, &util::new_id(), &new, now).await {
+        Ok(u) => u,
+        Err(e) if db::users::is_email_violation(&e) => return Err(email_taken()),
+        Err(e) if db::users::is_unique_violation(&e) => return Err(username_taken()),
+        Err(e) => return Err(e.into()),
+    };
+    let cookie = session::start(&state, &user.id, user_agent(&headers)).await?;
+    Ok((StatusCode::CREATED, cookie, user_json(&state, &user).await?))
 }

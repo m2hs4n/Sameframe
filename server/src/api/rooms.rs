@@ -101,7 +101,7 @@ async fn create(
     auth: AuthUser,
     Body(req): Body<CreateRoom>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    if !auth.user.caps().create_rooms {
+    if !auth.caps().create_rooms {
         return Err(ApiError::forbidden("You are not allowed to create rooms."));
     }
     let name = validate_room_name(&req.name).map_err(ApiError::bad_request)?;

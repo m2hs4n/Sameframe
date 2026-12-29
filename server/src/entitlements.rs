@@ -1,0 +1,330 @@
+//! What a user may do (HOSTED §3.2, §4.2). This module is the single place that answers it:
+//! every capability check and every `User` / `Account` response goes through an
+//! [`Entitlement`].
+//!
+//! - Private mode and admins: unlimited (`limits: None`); capability flags come from the
+//!   stored columns (admins have all), exactly as before the hosted edition.
+//! - Hosted mode, role `user`: the limits of the active subscription, or [`Limits::NONE`]
+//!   without one; the capability flags are derived from those limits and the stored
+//!   columns are ignored.
+//!
+//! Expiry is evaluated when the entitlement is built (`expiresAt` against now); nothing
+//! flips a flag in the background.
+
+use std::collections::HashMap;
+
+use sqlx::SqlitePool;
+
+use crate::config::Mode;
+use crate::db;
+use crate::db::subscriptions::SubscriptionRow;
+use crate::db::users::{Caps, User, UserRow};
+
+pub use crate::db::subscriptions::{Limits, Subscription};
+
+const NO_CAPS: Caps = Caps {
+    create_rooms: false,
+    upload: false,
+    download: false,
+    manage_library: false,
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entitlement {
+    /// What applies now; `None` = unlimited (private mode, admins).
+    pub limits: Option<Limits>,
+    /// The user's last subscription, also when expired; `None` in private mode and for
+    /// users who never had one.
+    pub subscription: Option<Subscription>,
+    /// The capability flags are derived from `limits` (hosted mode, role `user`).
+    derived: bool,
+    guest: bool,
+}
+
+impl Entitlement {
+    /// No limits, stored capability flags (private mode).
+    pub fn unlimited() -> Self {
+        Self {
+            limits: None,
+            subscription: None,
+            derived: false,
+            guest: false,
+        }
+    }
+
+    /// Builds the entitlement from the user and their subscription row as of `now`.
+    pub fn resolve(mode: Mode, user: &UserRow, sub: Option<&SubscriptionRow>, now: i64) -> Self {
+        let guest = user.is_guest();
+        if !mode.is_hosted() {
+            return Self {
+                guest,
+                ..Self::unlimited()
+            };
+        }
+        let subscription = sub.map(|s| s.to_api(now));
+        if user.is_admin() {
+            return Self {
+                limits: None,
+                subscription,
+                derived: false,
+                guest,
+            };
+        }
+        let limits = match sub {
+            Some(s) if s.is_active(now) => s.limits(),
+            _ => Limits::NONE,
+        };
+        Self {
+            limits: Some(limits),
+            subscription,
+            derived: true,
+            guest,
+        }
+    }
+
+    /// No limits at all (private mode, admins).
+    pub fn is_unlimited(&self) -> bool {
+        self.limits.is_none()
+    }
+
+    /// The last subscription exists and has not expired.
+    pub fn has_active_plan(&self) -> bool {
+        self.subscription.as_ref().is_some_and(|s| s.active)
+    }
+
+    /// Unlimited, or on an active plan. Part 2 uses this for room suspension (§4.3).
+    pub fn in_good_standing(&self) -> bool {
+        self.is_unlimited() || self.has_active_plan()
+    }
+
+    /// The effective capability flags (`User.can*`).
+    pub fn caps(&self, user: &UserRow) -> Caps {
+        if self.guest {
+            return NO_CAPS;
+        }
+        match (&self.limits, self.derived) {
+            (Some(l), true) => {
+                let active = self.has_active_plan();
+                let storage = l.storage_bytes > 0;
+                Caps {
+                    create_rooms: active && l.max_rooms > 0,
+                    upload: active && storage,
+                    download: active && storage && l.downloads,
+                    manage_library: false,
+                }
+            }
+            _ => user.caps(),
+        }
+    }
+
+    /// Bytes the user may store; `None` = unlimited.
+    pub fn storage_limit(&self) -> Option<i64> {
+        self.limits.map(|l| l.storage_bytes)
+    }
+
+    /// Bytes still free given `used`; `None` = unlimited. Never negative.
+    pub fn storage_left(&self, used: i64) -> Option<i64> {
+        self.storage_limit().map(|l| (l - used).max(0))
+    }
+
+    /// Rooms the user may own; `None` = unlimited.
+    pub fn max_rooms(&self) -> Option<i64> {
+        self.limits.map(|l| l.max_rooms)
+    }
+
+    /// Seats in the user's rooms, the owner included; `None` = unlimited.
+    pub fn max_viewers(&self) -> Option<i64> {
+        self.limits.map(|l| l.max_viewers)
+    }
+
+    /// Calls may be used in the user's rooms.
+    pub fn calls_allowed(&self) -> bool {
+        self.limits.is_none_or(|l| l.calls)
+    }
+
+    /// The user's rooms may have a public (guest) link. In private mode the site setting
+    /// `guestLinks` decides in addition (part 2).
+    pub fn public_links_allowed(&self) -> bool {
+        self.limits.is_none_or(|l| l.public_links)
+    }
+
+    /// The `User` wire shape with the effective flags.
+    pub fn user_api(&self, user: &UserRow) -> User {
+        user.to_api(self.caps(user))
+    }
+}
+
+/// The entitlement of `user` now (one query in hosted mode, none in private mode).
+pub async fn of(db: &SqlitePool, mode: Mode, user: &UserRow) -> sqlx::Result<Entitlement> {
+    if !mode.is_hosted() {
+        return Ok(Entitlement::resolve(mode, user, None, 0));
+    }
+    let sub = db::subscriptions::get(db, &user.id).await?;
+    Ok(Entitlement::resolve(
+        mode,
+        user,
+        sub.as_ref(),
+        crate::util::now_ms(),
+    ))
+}
+
+/// The entitlement of the user `user_id` (e.g. a room's owner), with the user row.
+pub async fn of_user_id(
+    db: &SqlitePool,
+    mode: Mode,
+    user_id: &str,
+) -> sqlx::Result<Option<(UserRow, Entitlement)>> {
+    let Some(user) = db::users::get(db, user_id).await? else {
+        return Ok(None);
+    };
+    let ent = of(db, mode, &user).await?;
+    Ok(Some((user, ent)))
+}
+
+/// Entitlements of many users by id, with one query.
+pub async fn of_many(
+    db: &SqlitePool,
+    mode: Mode,
+    users: &[UserRow],
+) -> sqlx::Result<HashMap<String, Entitlement>> {
+    let subs = if mode.is_hosted() {
+        db::subscriptions::all(db).await?
+    } else {
+        HashMap::new()
+    };
+    let now = crate::util::now_ms();
+    Ok(users
+        .iter()
+        .map(|u| {
+            let e = Entitlement::resolve(mode, u, subs.get(&u.id), now);
+            (u.id.clone(), e)
+        })
+        .collect())
+}
+
+/// The `User` wire shape of `user` with their effective flags.
+pub async fn user_api(db: &SqlitePool, mode: Mode, user: &UserRow) -> sqlx::Result<User> {
+    Ok(of(db, mode, user).await?.user_api(user))
+}
+
+/// Storage a user uses (HOSTED §5.1): their library files plus the declared size of their
+/// open uploads.
+///
+/// PART 2: add the bytes on disk of the user's running downloads (the worker knows them).
+pub async fn storage_used(db: &SqlitePool, user_id: &str) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT (SELECT COALESCE(SUM(size), 0) FROM files WHERE owner_id = ?1)
+              + (SELECT COALESCE(SUM(size), 0) FROM uploads WHERE user_id = ?1)",
+    )
+    .bind(user_id)
+    .fetch_one(db)
+    .await
+}
+
+/// [`storage_used`] of every user that uses any, by user id (one query).
+///
+/// PART 2: add running downloads, as in [`storage_used`].
+pub async fn storage_used_by_all(db: &SqlitePool) -> sqlx::Result<HashMap<String, i64>> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT owner, SUM(bytes) FROM (
+             SELECT owner_id AS owner, size AS bytes FROM files WHERE owner_id IS NOT NULL
+             UNION ALL
+             SELECT user_id, size FROM uploads)
+         GROUP BY owner",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Rooms the user owns that count towards `maxRooms` (demo rooms do not).
+pub async fn rooms_owned(db: &SqlitePool, user_id: &str) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM rooms WHERE owner_id = ? AND demo = 0")
+        .bind(user_id)
+        .fetch_one(db)
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn user(role: &str) -> UserRow {
+        UserRow {
+            id: "u".into(),
+            username: "u".into(),
+            display_name: "U".into(),
+            password_hash: String::new(),
+            role: role.into(),
+            can_create_rooms: true,
+            can_upload: true,
+            can_download: true,
+            can_manage_library: true,
+            disabled: false,
+            avatar_color: "#ffffff".into(),
+            created_at: 0,
+            last_seen_at: None,
+            email: None,
+            guest_room_id: None,
+        }
+    }
+
+    fn sub(expires_at: Option<i64>, storage: i64, downloads: bool) -> SubscriptionRow {
+        SubscriptionRow {
+            user_id: "u".into(),
+            plan_id: Some("p".into()),
+            plan_name: "P".into(),
+            storage_bytes: storage,
+            max_viewers: 3,
+            max_rooms: 2,
+            downloads,
+            calls: true,
+            public_links: false,
+            started_at: 0,
+            expires_at,
+        }
+    }
+
+    #[test]
+    fn private_mode_uses_stored_flags() {
+        let mut u = user("user");
+        u.can_upload = false;
+        let e = Entitlement::resolve(Mode::Private, &u, Some(&sub(None, 0, false)), 10);
+        assert!(e.is_unlimited() && e.subscription.is_none());
+        let c = e.caps(&u);
+        assert!(c.create_rooms && !c.upload && c.download && c.manage_library);
+    }
+
+    #[test]
+    fn hosted_flags_are_derived() {
+        let u = user("user");
+        let none = Entitlement::resolve(Mode::Hosted, &u, None, 10);
+        assert_eq!(none.limits, Some(Limits::NONE));
+        assert_eq!(none.caps(&u), NO_CAPS);
+        assert!(!none.in_good_standing());
+
+        let active = Entitlement::resolve(Mode::Hosted, &u, Some(&sub(Some(11), 5, true)), 10);
+        assert!(active.has_active_plan());
+        let c = active.caps(&u);
+        assert!(c.create_rooms && c.upload && c.download && !c.manage_library);
+        assert_eq!(active.storage_left(2), Some(3));
+        assert_eq!(active.storage_left(9), Some(0));
+        assert_eq!(active.max_rooms(), Some(2));
+
+        let streaming = Entitlement::resolve(Mode::Hosted, &u, Some(&sub(None, 0, true)), 10);
+        let c = streaming.caps(&u);
+        assert!(c.create_rooms && !c.upload && !c.download);
+
+        // Expired: the subscription is still reported, the limits are gone.
+        let expired = Entitlement::resolve(Mode::Hosted, &u, Some(&sub(Some(10), 5, true)), 10);
+        assert!(!expired.has_active_plan());
+        assert!(expired.subscription.is_some());
+        assert_eq!(expired.limits, Some(Limits::NONE));
+        assert_eq!(expired.caps(&u), NO_CAPS);
+
+        let admin = user("admin");
+        let e = Entitlement::resolve(Mode::Hosted, &admin, None, 10);
+        assert!(e.is_unlimited());
+        assert!(e.caps(&admin).manage_library);
+    }
+}

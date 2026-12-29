@@ -53,6 +53,7 @@ pub(super) fn user_ref(
             id: id.clone(),
             name: name.clone(),
             avatar_color: color.clone(),
+            guest: false,
         }),
         _ => None,
     }

@@ -43,6 +43,7 @@ impl RoomRow {
             id: self.owner_id.clone(),
             name: self.owner_name.clone(),
             avatar_color: self.owner_color.clone(),
+            guest: false,
         }
     }
 
@@ -240,13 +241,15 @@ struct RosterRow {
     display_name: String,
     avatar_color: String,
     user_role: String,
+    guest: bool,
 }
 
 /// Every known member of a room with their current profile.
 pub async fn roster(db: &SqlitePool, room_id: &str) -> sqlx::Result<Vec<MemberRecord>> {
     let rows: Vec<RosterRow> = sqlx::query_as(
         "SELECT m.user_id, m.role, m.can_control, m.can_queue, m.can_chat, m.can_call, m.banned,
-                u.display_name, u.avatar_color, u.role AS user_role
+                u.display_name, u.avatar_color, u.role AS user_role,
+                u.guest_room_id IS NOT NULL AS guest
          FROM room_members m JOIN users u ON u.id = m.user_id
          WHERE m.room_id = ?",
     )
@@ -261,6 +264,7 @@ pub async fn roster(db: &SqlitePool, room_id: &str) -> sqlx::Result<Vec<MemberRe
                 name: r.display_name,
                 avatar_color: r.avatar_color,
                 is_admin: r.user_role == "admin",
+                guest: r.guest,
             },
             role: if r.role == "moderator" {
                 StoredRole::Moderator

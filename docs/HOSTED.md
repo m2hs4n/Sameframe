@@ -272,7 +272,8 @@ same database transaction. Marking a paid order paid again does nothing.
 ### 7.1 Free plans
 
 `priceMinor = 0`: `POST /billing/orders` returns an order that is already `paid`
-(`provider: "free"`). A user can take a free plan again only after it has expired.
+(`provider: "free"`). A user can take a free plan again only after it has expired (a
+free plan that never expires is therefore taken once).
 
 ### 7.2 Manual payments
 
@@ -412,7 +413,8 @@ type RoomInfo   += { capacity: number | null;   // seats; null = unlimited
                      guestLink: string | null }; // "/g/{token}" — owner and admins only, when on
 ```
 
-`GET /meta` gains `mode`. `GET /rooms/:id` gains `full: boolean`. `kicked.reason` gains
+`GET /meta` gains `mode`. `PATCH /auth/me` accepts `{ email, password }` together: a
+new address needs the current password (`400 wrong_password`), `409` when taken. `GET /rooms/:id` gains `full: boolean`. `kicked.reason` gains
 `"guest_access_off"`. `POST /auth/login` accepts an e-mail address in `username`.
 `PATCH /rooms/:id` with `settings.guestAccess: true` when not allowed → `403 forbidden`
 (`402 plan_required` when a plan without `publicLinks` is the reason).
@@ -473,8 +475,11 @@ All other billing endpoints answer `404` in private mode.
 | DELETE | `/admin/vouchers/:code` | – | `204` |
 | POST | `/admin/users/:id/subscription` | `{ planId: string \| null, expiresAt?: number \| null }` | `{ user }` |
 
-`GET /admin/users`: each user gains `email`, `guest` (guests are left out of the list),
-`subscription: Subscription | null` and `storageBytes`. `POST /admin/users` accepts `email`.
+Admin responses that carry a user (`GET/POST /admin/users`, `PATCH /admin/users/:id`,
+`POST /admin/users/:id/subscription`) use `AdminUser = User & { subscription: Subscription |
+null; storageBytes: number }` with `email` filled in; guests are left out of the list.
+`POST /admin/users` and `PATCH /admin/users/:id` accept `email` (`null` clears it in
+private mode; hosted accounts always have one).
 `GET /admin/stats` gains `mode`, `subscribers`, `pendingOrders`, `guests`, and
 `revenue: { currency, last30Minor, totalMinor }[]` (paid orders, grouped by currency).
 All plan / order / voucher endpoints answer `404` in private mode; `/admin/site` works in

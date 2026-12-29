@@ -410,6 +410,7 @@ mod tests {
                 manage_library: false,
             },
             avatar_color: "#ffffff",
+            email: None,
         };
         db::users::insert(&db, "u1", &new, 1).await.unwrap();
         let (a, b) = ([1u8; 32], [2u8; 32]);

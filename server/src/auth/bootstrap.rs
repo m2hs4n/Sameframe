@@ -49,6 +49,7 @@ pub async fn ensure_admin(db: &SqlitePool, config: &Config) -> anyhow::Result<()
             role: "admin",
             caps: all,
             avatar_color: "#ffb224",
+            email: None,
         },
         util::now_ms(),
     )
